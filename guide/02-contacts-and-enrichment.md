@@ -228,7 +228,7 @@ Events come in through your terminal agent: it creates them with `upsert_event` 
 - **Tags** — companies that have every tag you tick
 - **Without tags** — companies that have none of the tags you tick, for example the ones that aren't tagged as contacted yet
 - **Any niche** — companies that belong to a niche, or where a member of it has a current job stored in Signals. With a niche chosen, you can list only one of the two; a company can be in both.
-- **With or without domain** — choose **Missing: Domain** for the companies that have none
+- **Any domain** — choose **Missing: Domain** for the companies that have none
 
 The filters work together with the search and with each other. The tags and the niche show below as chips: remove one there, or all filters and the search with **Clear filters**. Entries marked as private don't show here, and a private membership or job doesn't count.
 

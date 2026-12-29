@@ -203,7 +203,7 @@ function OrganizationListInner({
 
         {filters.nicheId ? (
           <Select value={filters.link ?? "any"} onValueChange={(value) => updateParams("link", value === "any" ? "" : value)}>
-            <SelectTrigger className="w-56" aria-label="Link to the niche"><SelectValue /></SelectTrigger>
+            <SelectTrigger className="w-64" aria-label="Link to the niche"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="any">Members and employers</SelectItem>
               {ORG_NICHE_LINKS.map((link) => <SelectItem key={link} value={link}>{ORG_NICHE_LINK_LABELS[link]}</SelectItem>)}
@@ -214,7 +214,7 @@ function OrganizationListInner({
         <Select value={filters.missing ?? "any"} onValueChange={(value) => updateParams("missing", value === "any" ? "" : value)}>
           <SelectTrigger className="w-44" aria-label="Domain"><SelectValue /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="any">With or without domain</SelectItem>
+            <SelectItem value="any">Any domain</SelectItem>
             <SelectItem value="domain">Missing: Domain</SelectItem>
           </SelectContent>
         </Select>
