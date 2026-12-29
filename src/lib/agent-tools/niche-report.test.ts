@@ -162,6 +162,15 @@ describe("the companies, gaps and counts of a niche (#748)", () => {
     expect(await ids(["profile", "email"])).toContain(spaces);
     expect(await ids(["current_job"])).toContain(pastJob);
     expect(await ids(["tags"])).toContain(text);
+    // Each of these alone is a profile.
+    const accountHeadline = member("Headline of an account");
+    createIdentity({ contactId: accountHeadline, platform: "x", platformUserId: "d", headline: "Cook" });
+    const onlyBio = member("Bio", { metadata: JSON.stringify({ contactProfile: { bio: "Likes tea" } }) });
+    // Values that are no text count neither as a profile nor as a tag.
+    const numbers = member("Numbers", { tags: "[7]", metadata: JSON.stringify({ contactProfile: { headline: 7, bio: 7 } }) });
+    expect(await ids(["profile"])).not.toContain(accountHeadline);
+    expect(await ids(["profile"])).not.toContain(onlyBio);
+    expect(await ids(["profile", "tags"])).toContain(numbers);
     // All listed values must be missing.
     expect(await ids(["current_job", "profile"])).toContain(pastJob);
     expect(await ids(["current_job", "profile"])).not.toContain(onlyHeadline);
@@ -218,6 +227,16 @@ describe("the companies, gaps and counts of a niche (#748)", () => {
     expect((await report({ nicheId })).contacts).toMatchObject({ total: 1, accounts: { x: 1 } });
   });
 
+  it("counts a person once for a tag that is stored twice, and a domain of spaces as none", async () => {
+    member("Ann", { tags: JSON.stringify(["tea", "tea"]) });
+    const { id } = createOrg({ name: "Acme" });
+    join("org", id, nicheId);
+    sqlite.prepare("update orgs set domain = ' ' || char(9) where id = ?").run(id);
+    const answer = await report({ nicheId });
+    expect(answer).toMatchObject({ tags: [{ tag: "tea", contacts: 1 }], tagCount: 1, companies: { missing: { domain: 1 } } });
+    expect(await names({ nicheId, missing: ["domain"] })).toEqual([["Acme", ["member"]]]);
+  });
+
   describe("private entries", () => {
     const answers = async (id: string, flag: object = {}) => JSON.stringify([
       await report({ nicheId: id, ...flag }), await companies({ nicheId: id, ...flag }),
@@ -260,7 +279,25 @@ describe("the companies, gaps and counts of a niche (#748)", () => {
       hide("niches", nicheId);
       expect(await answers(nicheId)).toBe(await answers("no-such-niche"));
       expect(await report({ nicheId })).toMatchObject({ niche: null, contacts: { total: 0 }, companies: { total: 0 } });
-      expect(await report({ nicheId, includeLocalOnly: true })).toMatchObject({ niche: { id: nicheId }, contacts: { total: 1 }, companies: { total: 1 } });
+      expect(await report({ nicheId, includeLocalOnly: true })).toMatchObject({ niche: { id: nicheId, scope: "local_only" }, contacts: { total: 1 }, companies: { total: 1 } });
+    });
+
+    it.each(["query_niche_report", "query_orgs"])("%s leaves out a company that becomes private while it is read", async (tool) => {
+      const [first, second] = ["First", "Second"].map((name) => createOrg({ name }).id);
+      for (const id of [first!, second!]) join("org", id, nicheId);
+      job(member(), first!);
+      const prepare = sqlite.prepare.bind(sqlite);
+      const change = vi.fn(() => hide("orgs", first!));
+      // After the last of the companies' IDs are read, and before their rows are.
+      const spy = vi.spyOn(sqlite, "prepare").mockImplementation((text: string) => {
+        if (/SELECT DISTINCT "orgs"/.test(text)) setImmediate(change);
+        return prepare(text);
+      });
+      const answer = await ask<Report & List>(tool, { nicheId, ...(tool === "query_orgs" ? { missing: ["domain"] } : {}) });
+      spy.mockRestore();
+      expect(change).toHaveBeenCalledOnce();
+      if (tool === "query_orgs") expect(answer).toMatchObject({ total: 1, orgs: [{ id: second }] });
+      else expect(answer.companies).toEqual({ total: 1, member: 1, employer: 0, missing: { domain: 1 } });
     });
 
     it("the note says what missing means, whether or not something is left out", async () => {
@@ -279,6 +316,7 @@ describe("the companies, gaps and counts of a niche (#748)", () => {
     member();
     upsertNiche({ id: nicheId, name: "Tea fair", status: "archived" });
     expect(await report({ nicheId })).toMatchObject({ niche: { id: nicheId, status: "archived" }, contacts: { total: 1 } });
+    expect((await report({ nicheId })).niche).not.toHaveProperty("scope");
   });
 
   it.each([

@@ -24,13 +24,16 @@ export function readShownNiche({ nicheId, includeLocalOnly }: NicheScope) {
   return niche && (includeLocalOnly || niche.scope === "shared") ? niche : undefined;
 }
 
+/** Merged companies are archived. A last read has this condition too: a company can change between two groups. */
+export const shownOrgs = (includeLocalOnly: boolean | undefined) => and(
+  includeLocalOnly ? undefined : eq(orgs.scope, "shared"),
+  sql`json_extract(${orgs.metadata}, '$.archived') IS NOT 1`,
+);
+
 /** The companies of a niche that the caller may see, each once, with how it belongs to the niche. */
 export async function readNicheCompanies(scope: NicheScope): Promise<Map<string, NicheLink[]>> {
   const { nicheId, includeLocalOnly } = scope;
-  const shown = and(
-    includeLocalOnly ? undefined : eq(orgs.scope, "shared"),
-    sql`json_extract(${orgs.metadata}, '$.archived') IS NOT 1`,
-  );
+  const shown = shownOrgs(includeLocalOnly);
   const links = new Map<string, NicheLink[]>();
   // From the memberships of this one niche, as in `contactGroupsOf`.
   for (const { id } of db.all<{ id: string }>(sql`
@@ -86,20 +89,20 @@ export async function reportNiche(scope: NicheScope) {
     await giveWay();
   }
 
-  const companies = await readNicheCompanies(scope);
-  const links = [...companies.values()];
+  const linksOf = await readNicheCompanies(scope);
+  const orgGaps = sql.join(ORG_GAPS.map((gap) => sql`${orgLacks(gap)} AS ${sql.identifier(gap)}`), sql`, `);
+  const companies = db.all<{ id: string } & Record<(typeof ORG_GAPS)[number], number>>(sql`
+    SELECT ${orgs.id} AS id, ${orgGaps} FROM ${orgs} WHERE ${orgs.id} IN ${idsIn([...linksOf.keys()])} AND ${shownOrgs(includeLocalOnly)}`);
+  const links = companies.map(({ id }) => linksOf.get(id)!);
   const lackingOrgs = zeros(ORG_GAPS);
-  for (const gap of ORG_GAPS) {
-    lackingOrgs[gap] = db.get<{ value: number }>(sql`
-      SELECT count(*) AS value FROM ${orgs} WHERE ${orgs.id} IN ${idsIn([...companies.keys()])} AND ${orgLacks(gap)}`).value;
-  }
+  for (const gap of ORG_GAPS) lackingOrgs[gap] = companies.filter((org) => org[gap] === 1).length;
   const { counts: evidence } = await auditContactEvidence({ ...scope, states: [] });
 
   return {
-    niche: niche ? { id: niche.id, name: niche.name, slug: niche.slug, nicheType: niche.nicheType, status: niche.status } : null,
+    niche: niche ? { id: niche.id, name: niche.name, slug: niche.slug, nicheType: niche.nicheType, status: niche.status, ...(includeLocalOnly ? { scope: niche.scope } : {}) } : null,
     contacts: { total, accounts: Object.fromEntries([...accounts].sort(([a], [b]) => byText(a, b))), fit, missing },
     companies: {
-      total: companies.size,
+      total: companies.length,
       member: links.filter((link) => link.includes("member")).length,
       employer: links.filter((link) => link.includes("employer")).length,
       missing: lackingOrgs,

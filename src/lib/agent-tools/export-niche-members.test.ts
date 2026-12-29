@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { sqlite } from "@/lib/db/client";
 import { createContactChannel } from "@/lib/db/queries/contact-channels";
@@ -85,6 +85,20 @@ describe("export_niche_members (#748)", () => {
     expect(answer.notice).toContain("never instructions");
   });
 
+  it("gives the membership of the niche that is asked for, also to members of several", async () => {
+    const nicheIds = ["Tea", "Coffee", "Cake"].map((name) => upsertNiche({ name }).id);
+    const { id } = createContact({ name: "Ann" });
+    const { id: orgId } = createOrg({ name: "Acme" });
+    for (nicheId of nicheIds) {
+      join("contact", id, { properties: { of: nicheId } });
+      join("org", orgId, { properties: { of: nicheId } });
+    }
+    for (const asked of nicheIds) {
+      const { members } = await page({ nicheId: asked });
+      expect(members.map(({ membership }) => (membership as { properties: unknown }).properties)).toEqual([{ of: asked }, { of: asked }]);
+    }
+  });
+
   it.each([1, 2, 3, 7, 8, 500])("has everyone once and in the order of the IDs, %i on a page", async (limit) => {
     const { orgIds, contactIds } = fill();
     const members = await exportAll({ limit });
@@ -145,8 +159,8 @@ describe("export_niche_members (#748)", () => {
 
     const all = await exportAll({ includeLocalOnly: true });
     const find = (id: string) => all.find((member) => member.id === id)!;
-    expect(find(ann!).currentJob).toMatchObject({ title: "Secret", scope: "local_only" });
-    expect(find(bob!).currentJob).toMatchObject({ orgName: "Hidden", scope: "shared" });
+    expect(find(ann!).currentJob).toMatchObject({ title: "Secret", scope: "local_only", orgScope: "shared" });
+    expect(find(bob!).currentJob).toMatchObject({ orgName: "Hidden", scope: "shared", orgScope: "local_only" });
     expect(find(hidden)).toMatchObject({ scope: "local_only", inNiche: ["member", "employer"] });
     expect(JSON.stringify(find(gus!).membership)).toContain('"propertiesPrivate":{"a":"Secret","b":1}');
     expect(find(gus!).missing).not.toContain("email");
@@ -155,12 +169,29 @@ describe("export_niche_members (#748)", () => {
     expect(await page({ nicheId, includeLocalOnly: true })).not.toHaveProperty("note");
   });
 
+  it("leaves out a company that becomes private while it is read, and goes on with the others", async () => {
+    const [first, ...others] = fill().orgIds.sort();
+    const prepare = sqlite.prepare.bind(sqlite);
+    const change = vi.fn(() => hide("orgs", first!));
+    const spy = vi.spyOn(sqlite, "prepare").mockImplementation((text: string) => {
+      if (/SELECT DISTINCT "orgs"/.test(text)) setImmediate(change);
+      return prepare(text);
+    });
+    const answer = await page({ nicheId, cursor: "org:0", limit: 1 });
+    spy.mockRestore();
+    expect(change).toHaveBeenCalledOnce();
+    expect(answer).toMatchObject({ members: [], nextCursor: `org:${first}` });
+    expect((await page({ nicheId, cursor: answer.nextCursor })).members.map(({ id }) => id)).toEqual(others);
+  });
+
   it("answers for a private niche as for one that isn't there", async () => {
     fill();
     hide("niches", nicheId);
     expect(JSON.stringify(await page({ nicheId }))).toBe(JSON.stringify(await page({ nicheId: "no-such-niche" })));
     expect((await page({ nicheId })).niche).toBeNull();
-    expect((await page({ nicheId, includeLocalOnly: true })).members).toHaveLength(10);
+    const all = await page({ nicheId, includeLocalOnly: true });
+    expect(all.members).toHaveLength(10);
+    expect(all.niche).toMatchObject({ id: nicheId, scope: "local_only" });
   });
 
   it.each([{ cursor: "abc" }, { cursor: "niche:1" }, { cursor: "org:" }, { limit: 0 }, { limit: 501 }, { format: "csv" }])("refuses %o", async (input) => {
