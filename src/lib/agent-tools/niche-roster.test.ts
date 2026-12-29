@@ -258,6 +258,8 @@ describe("query_cohort_reconciliation (#748)", () => {
       expect(await org({ orgId: gone, name: "Acme" })).toEqual(await org({ orgId: "no-such-id", name: "Acme" }));
       sqlite.prepare("insert into orgs (id, name) values ('shared-gone', 'Gone')").run();
       expect(await org({ name: "Gone" })).toMatchObject({ outcome: "not_member", orgId: "shared-gone", foundBy: ["name"] });
+      // The ID leads to a private company of this name: it doesn't decide which one is meant.
+      expect(await org({ orgId: gone, name: "Gone" })).toEqual(await org({ orgId: "no-such-id", name: "Gone" }));
       const row = { kind: "contact", platform: "x", platformUserId: "quiet" };
       await unchanged([row], () => { db.insert(orgIdentities).values({ id: "oi", orgId: first, platform: "x", platformUserId: "quiet" }).run(); });
     });
