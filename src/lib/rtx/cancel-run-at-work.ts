@@ -127,7 +127,10 @@ async function endOwnSession(runId: string, env: EnvLike, fetchImpl: typeof fetc
       // The list of open sessions leaves out a closed one and an unknown one alike.
       const all = (await listThread(true)) ?? [];
       const closed = all.filter(isOwn);
-      return closed.length > 0 && closed.every(hasTerminalSessionEnded) && !isContinued(all) ? "ended" : "unknown";
+      if (closed.length === 0 || !closed.every(hasTerminalSessionEnded) || isContinued(all)) return "unknown";
+      // A new agent can have started since the first list. The full list can't tell: it also has old sessions
+      // from RealTimeX's history, whose status needn't say that they have ended.
+      return (await listThread(false))?.length === 0 ? "ended" : "unknown";
     }
     // A run that can't wait joins an agent that works, so two runs can have one session.
     if (hasNonTerminalOwnerInThread(runId, lifecycle)) return "shared";
