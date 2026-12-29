@@ -51,6 +51,7 @@ async function readPeopleByName() {
     }
     if (people.length < READ_AT_ONCE) return { asWritten, inAnyOrder };
     last = people.at(-1)!.id;
+    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- each read blocks, and other requests get their turn before the next one
     await giveWay();
   }
 }
@@ -64,6 +65,7 @@ async function readCompaniesByName() {
     for (const { id, name } of companies) addTo(byName, orgDedupeKey(name), id);
     if (companies.length < READ_AT_ONCE) return byName;
     last = companies.at(-1)!.place;
+    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- each read blocks, and other requests get their turn before the next one
     await giveWay();
   }
 }
@@ -180,6 +182,7 @@ export async function reconcileRoster({ rows, ...scope }: Input) {
   let since = performance.now();
   for (const row of rows) {
     if (performance.now() - since > MS_AT_ONCE) {
+      // react-doctor-disable-next-line react-doctor/async-await-in-loop -- the comparison blocks, and other requests get their turn in between
       await giveWay();
       since = performance.now();
     }
