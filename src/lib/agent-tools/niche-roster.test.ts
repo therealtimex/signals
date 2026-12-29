@@ -331,6 +331,73 @@ describe("query_cohort_reconciliation (#748)", () => {
     });
   });
 
+  it("finds people and companies beyond the first thousand", async () => {
+    sqlite.transaction(() => {
+      const [contact, company] = [sqlite.prepare("insert into contacts (id, name) values (?, ?)"), sqlite.prepare("insert into orgs (id, name) values (?, ?)")];
+      for (let n = 1000; n < 3001; n += 1) { contact.run(`p${n}`, `Person ${n}`); company.run(`c${n}`, `Company ${n}`); }
+    })();
+    for (const n of [1000, 1999, 2000, 3000]) {
+      expect(await one({ name: `Person ${n}` })).toEqual({ row: 0, outcome: "not_found", possibleDuplicates: [`p${n}`] });
+      expect(await org({ name: `Company ${n}` })).toMatchObject({ outcome: "not_member", orgId: `c${n}` });
+    }
+  });
+
+  it("lets other requests in while it compares many rows", async () => {
+    const team = Array.from({ length: 40 }, (_, n) => person(`Ann Hill ${n}`));
+    for (const id of team) mail(id, "team@example.com");
+    const turns = async (count: number) => {
+      let seen = 0; let over = false;
+      const tick = () => { seen += 1; if (!over) setImmediate(tick); };
+      setImmediate(tick);
+      await compare(Array.from({ length: count }, (_, n) => ({ kind: "contact", name: `Bob Reed ${n}`, email: "team@example.com" })));
+      over = true;
+      return seen;
+    };
+    const few = await turns(1);
+    expect(await turns(60)).toBeGreaterThan(few + 2);
+  });
+
+  it("takes the account before the company, the company before several at an address, and names companies in the order in which they were stored", async () => {
+    const [ann, bob, other, gone] = [person("Ann Hill"), person("Bob Reed"), person("Bob Reed"), person("Bob Reed")];
+    const acme = createOrg({ name: "Acme" }).id;
+    job(bob, acme);
+    createIdentity({ contactId: ann, platform: "x", platformUserId: "ann" });
+    expect(await one({ platform: "x", platformUserId: "ann", name: "Bob Reed", company: "Acme" })).toMatchObject({ contactId: ann, foundBy: ["account"] });
+    for (const id of [bob, other]) mail(id, "team@example.com");
+    expect(await one({ name: "bob reed", email: "team@example.com" })).toMatchObject({ outcome: "several" });
+    expect(await one({ name: "bob reed", email: "team@example.com", company: "Acme" })).toMatchObject({ contactId: bob, foundBy: ["company"] });
+    archiveContact(gone, "test");
+    expect((await one({ name: "Bob Reed" })).possibleDuplicates).not.toContain(gone);
+    expect(await org({ name: "Acme" })).toMatchObject({ orgId: acme, foundBy: ["name"] });
+    expect(await org({ name: "Acme" })).toEqual(await org({ orgId: "no-such-id", name: "Acme" }));
+    namesake("0", "Acme");
+    expect(await org({ name: "Acme" })).toEqual({ row: 0, outcome: "several", orgIds: [acme, "0"] });
+  });
+
+  it("names one person as several when somebody at the address isn't listed and the name doesn't say who it is", async () => {
+    const [bob, actor] = [person("Bob Reed"), person("Reed Bot")];
+    sqlite.prepare("update contacts set metadata = json_object('platformActor', 1) where id = ?").run(actor);
+    for (const id of [bob, actor]) mail(id, "bob@example.com");
+    join("contact", bob);
+    const { rows, counts } = await compare([{ kind: "contact", name: "bob@example.com", email: "bob@example.com" }, { kind: "contact", name: "Bob Reed", email: "bob@example.com" }]);
+    expect(rows[0]).toEqual({ row: 0, outcome: "several", contactIds: [bob] });
+    expect(rows[1]).toMatchObject({ outcome: "member", contactId: bob, foundBy: ["address"] });
+    expect(counts).toMatchObject({ member: 1, several: 1 });
+  });
+
+  it("follows create_contact with a name that names nobody, and with two people of one name at an address", async () => {
+    const [bob, nobody] = [person("Bob Reed"), person("Unknown")];
+    mail(bob, "bob@example.com");
+    mail(nobody, "info@example.com");
+    expect(await one({ name: "bob@example.com", email: "bob@example.com" })).toMatchObject({ contactId: bob, foundBy: ["address"] });
+    expect(await one({ name: "Zed King", email: "info@example.com" })).toMatchObject({ contactId: nobody, foundBy: ["address"] });
+    const newer = person("Bob Reed");
+    sqlite.prepare("update contacts set created_at = created_at + 60 where id = ?").run(newer);
+    mail(newer, "bob@example.com");
+    join("contact", bob);
+    expect(await one({ name: "Bob Reed", email: "bob@example.com" })).toMatchObject({ outcome: "not_member", contactId: newer, foundBy: ["address"] });
+  });
+
   it("goes through all people, accounts and companies once, however many rows there are", async () => {
     const rows = (count: number) => Array.from({ length: count }, (_, n) => (n % 2
       ? { kind: "org", name: `Company ${n}`, domain: `c${n}.example` }
