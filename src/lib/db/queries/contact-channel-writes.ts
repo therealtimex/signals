@@ -10,7 +10,7 @@ import {
   updateContactChannel,
   type CreateContactChannelInput,
 } from "@/lib/db/queries/contact-channels";
-import { importedFrom, noteOfSameValue, pickedBy } from "@/lib/db/import-notes";
+import { canReplace, importedFrom, noteOfSameValue } from "@/lib/db/import-notes";
 import { contactChannels } from "@/lib/db/schema";
 import type { ContactChannel } from "@/lib/db/types";
 
@@ -225,7 +225,7 @@ function hasPage({ metadata }: ContactChannel): boolean {
 
 /**
  * The main email address or phone number of a contact, after all its cards were written: `values` are the first ones on each
- * card. The main one stays while a card has it, or when it wasn't this source that made it the main one (#561). Otherwise the
+ * card. The main one stays while a card has it, or when neither this source nor a mail scan made it the main one (#561). Otherwise the
  * last of them takes over.
  */
 export function applyCardAddresses(contactId: string, channelType: "email" | "phone", values: string[], source: string): void {
@@ -240,7 +240,7 @@ export function applyCardAddresses(contactId: string, channelType: "email" | "ph
   if (onCards.includes(main)) {
     const metadata = noteOfSameValue(main, { isPicked: true }, source);
     if (metadata !== main.metadata) db.update(contactChannels).set({ metadata }).where(eq(contactChannels.id, main.id)).run();
-  } else if (pickedBy(main) === importedFrom(source) && !hasPage(main)) {
+  } else if (canReplace(main, importedFrom(source)) && !hasPage(main)) {
     updateContactChannel(next.id, { isPrimary: true, source });
   }
 }

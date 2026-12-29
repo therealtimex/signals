@@ -15,7 +15,7 @@ import { pickCurrentEmployment, readEmploymentsAsStored } from "@/lib/db/queries
 import { ensureOrgByName, getOrgById } from "@/lib/db/queries/orgs";
 import { listPrivateIds } from "@/lib/db/queries/private-entries";
 import { readJobValuePage } from "@/lib/contacts/field-evidence";
-import { canImportTitle, importedFrom, isTitleDecidedHere, noteAfterWrite, noteOfSameValue, pickedBy } from "@/lib/db/import-notes";
+import { canImportTitle, canReplace, hasFixedTitle, importedFrom, noteAfterWrite, noteOfSameValue, wasAtCompany } from "@/lib/db/import-notes";
 import { normalizeEmploymentTitle } from "@/lib/db/employment-fold";
 import { contactEmployments } from "@/lib/db/schema";
 import type { ContactEmployment } from "@/lib/db/types";
@@ -118,7 +118,7 @@ export function ensureContactEmployment(
     return existing;
   }
 
-  return updateContactEmployment(existing.id, updates) ?? existing;
+  return updateContactEmployment(existing.id, { ...updates, source: input.source }) ?? existing;
 }
 
 function updateEmploymentInPlace(
@@ -333,14 +333,15 @@ function isClosed(jobs: ContactEmployment[]): boolean {
 
 /**
  * Write the jobs on all cards of one contact, in the order of the cards. A job that the contact has, with the same company
- * and title, is used and not added again; a card without a title means any job at its company. So does any card where the title
- * of the job was decided here: typed, cleared or stored with a page (#561).
+ * and title, is used and not added again; a card without a title means any job at its company. Any card means the current job
+ * there, or without one a former one, whose title was decided here or came from the other source (`hasFixedTitle`, #561). A
+ * card with the company that a job had before somebody corrected it here means that job, and changes nothing on it.
  *
  * First it is decided which company is the current one. A company where the contact has no job yet takes over, the last one
  * of several, unless a later card has the company of a current job. Without such a new company, the current jobs stay when
- * any card has the company of one, or a job whose end was recorded. They also stay when anybody but this source made one of
- * them current, and when there is none. Otherwise the job on the last card whose job isn't private becomes current, also with
- * a new title. Of equal former jobs, the one stored last is used.
+ * any card has the company of one, or a job whose end was recorded. They also stay when anybody but this source or a mail scan
+ * made one of them current, and when there is none. Otherwise the job on the last card whose job isn't private becomes
+ * current, also with a new title. Of equal former jobs, the one stored last is used.
  *
  * Then the other cards: when none of the titles on them is stored for their company, the last one replaces the title of the
  * current job there if this source brought that one, or is added as a former job. That one has no end, because no card says
@@ -368,24 +369,28 @@ export function applyCardJobs(
 
     const stored = readEmploymentsAsStored([contactId]);
     const onCards = [...titlesByOrg].map(([orgId, titles]) => {
-      const here = stored.filter((job) => job.orgId === orgId);
+      const atCompany = stored.filter((job) => job.orgId === orgId);
+      const here = atCompany.length > 0 ? atCompany : stored.filter((job) => wasAtCompany(job, orgId));
+      const isCorrected = atCompany.length === 0 && here.length > 0;
       const names = new Set(titles.map(normalizeEmploymentTitle));
       const exact = names.size > 0 ? here.filter((job) => names.has(normalizeEmploymentTitle(job.title))) : here;
-      const same = exact.length > 0 ? exact : here.filter((job) => isTitleDecidedHere(job) || readJobValuePage(job, "title"));
+      const current = pickCurrentEmployment(here);
+      const fixed = (current ? [current] : here).filter((job) => hasFixedTitle(job, from, Boolean(readJobValuePage(job, "title"))));
+      const same = exact.length > 0 ? exact : isCorrected ? here : fixed;
       // Nothing is added beside a private job.
       const isMissing = same.length === 0 && here.every(isSharedEmployment);
-      return { orgId, title: titles.at(-1) ?? null, here, exact, same, isMissing, current: pickCurrentEmployment(here) };
+      return { orgId, title: titles.at(-1) ?? null, here, isCorrected, exact, same, isMissing, current };
     });
     const lastCurrent = onCards.findLastIndex(({ current }) => current);
     const present = stored.filter((job) => job.isCurrent);
-    const isFromHere = present.length > 0 && present.every((job) => pickedBy(job) === from && !readJobValuePage(job, "company"));
+    const isFromHere = present.length > 0 && present.every((job) => canReplace(job, from) && !readJobValuePage(job, "company"));
     const staysAsItIs = isPartial || lastCurrent >= 0 || !isFromHere || onCards.some(({ same }) => isClosed(same));
     const next =
       onCards.findLast(({ here }, at) => here.length === 0 && at > lastCurrent) ??
-      (staysAsItIs ? undefined : onCards.findLast(({ same, isMissing }) => isMissing || same.some(canResume)));
+      (staysAsItIs ? undefined : onCards.findLast(({ same, isMissing, isCorrected }) => !isCorrected && (isMissing || same.some(canResume))));
 
     for (const card of onCards) {
-      if (card.current) {
+      if (card.current && !card.isCorrected) {
         const isSameTitle = card.exact.includes(card.current) && card.title !== null;
         setMetadata(card.current, noteOfSameValue(card.current, { title: isSameTitle ? card.current.title : null, isPicked: true }, source));
       }

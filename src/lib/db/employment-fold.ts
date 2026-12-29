@@ -71,7 +71,13 @@ export function employmentFoldUpdates(
   if (target.endedAt === null && incoming.endedAt !== null) updates.endedAt = incoming.endedAt;
   if (!target.isCurrent && incoming.isCurrent) updates.isCurrent = true;
   const kept = target.metadata ?? null;
-  const metadata = noteOfFold(kept, incoming.metadata ?? null, { title: "title" in updates, isCurrent: "isCurrent" in updates });
+  const metadata = noteOfFold(kept, incoming.metadata ?? null, {
+    takes: { title: "title" in updates, isPicked: "isCurrent" in updates },
+    same: {
+      title: normalizeEmploymentTitle(target.title) === normalizeEmploymentTitle(incoming.title),
+      isPicked: target.isCurrent && incoming.isCurrent,
+    },
+  });
   if (metadata !== kept) updates.metadata = metadata;
   return updates;
 }
