@@ -318,7 +318,7 @@ To store a field only with evidence, name it and give the page that shows it:
     shows now as `evidenceText`: a page stored before is not stored again without a new text). When another company
     has the same name, leave the statement as it is;
   - a membership with `upsert_edge` `properties.evidenceUrl` (send its other `properties` and its `source` too, or they
-    are replaced; a private one also needs `includeLocalOnly: true`);
+    are replaced; a private one, or one in a private niche, also needs `includeLocalOnly: true`);
   - a company's fields with `update_org.fieldSources`.
 
 **How complete is a niche?** Report, lists, correction, report, export:
