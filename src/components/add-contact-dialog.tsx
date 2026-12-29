@@ -19,8 +19,11 @@ import type { DraftContactIdentity } from "@/lib/contact-identity-draft";
 import type { DraftContactChannel } from "@/lib/contact-channel-draft";
 import type { DraftContactEmployment } from "@/lib/contact-employment-draft";
 import { uploadAndAttachContactAvatar } from "@/lib/contact-avatar-client";
-import { SIGNALS_UNREACHABLE, saveErrorMessage } from "@/lib/save-error-message";
+import { saveErrorMessage } from "@/lib/save-error-message";
 import { Plus } from "lucide-react";
+
+/** The save got no answer, or none that can be read. The contact can be there all the same, and a second save would add another. */
+const NO_ANSWER = "Signals didn’t answer. Look in Contacts before you try again: the contact may have been created.";
 
 const defaultFormData = { funnelStage: "prospect" } as const;
 
@@ -45,6 +48,9 @@ export function AddContactDialog({
   const [withoutPicture, setWithoutPicture] = useState<{ id: string; reason: string } | null>(null);
   /** Changes whenever the form opens or closes, so a save can tell its own form from a later one. */
   const formNumber = useRef(0);
+  const isOpen = useRef(false);
+  /** A contact was created, or may have been, and the page behind doesn't show it yet. */
+  const hasNews = useRef(false);
   const [formKey, setFormKey] = useState(0);
   const [displayName, setDisplayName] = useState("");
   const [firstName, setFirstName] = useState("");
@@ -67,18 +73,20 @@ export function AddContactDialog({
     setFormKey((key) => key + 1);
   }
 
-  function announceCreated() {
+  /** The page behind can take the dialog away once it has the contact, so it hears of it when no form is open. */
+  function announceNews() {
+    if (isOpen.current || !hasNews.current) return;
+    hasNews.current = false;
     onCreated?.();
     router.refresh();
   }
 
   function handleOpenChange(nextOpen: boolean) {
     formNumber.current += 1;
-    if (!nextOpen) {
-      resetDraft();
-      // The page behind can take the dialog away once it has the contact, so it hears of it when the note was read.
-      if (withoutPicture) announceCreated();
-    }
+    isOpen.current = nextOpen;
+    if (!nextOpen) resetDraft();
+    announceNews();
+    setSaving(false);
     setError(null);
     setWithoutPicture(null);
     setOpen(nextOpen);
@@ -115,7 +123,9 @@ export function AddContactDialog({
         }),
       });
       if (res.ok) {
-        const created = (await res.json()) as { id: string };
+        const created = (await res.json()) as { id?: unknown } | null;
+        if (typeof created?.id !== "string") throw new Error("No contact in the answer");
+        hasNews.current = true;
         if (pendingAvatar) {
           try {
             await uploadAndAttachContactAvatar(created.id, pendingAvatar);
@@ -128,15 +138,17 @@ export function AddContactDialog({
           }
         }
         if (isStillOpen()) handleOpenChange(false);
-        announceCreated();
+        else announceNews();
       } else {
         const message = saveErrorMessage(await res.json().catch(() => null));
         if (isStillOpen()) setError(message);
       }
     } catch {
-      if (isStillOpen()) setError(SIGNALS_UNREACHABLE);
+      hasNews.current = true;
+      if (isStillOpen()) setError(NO_ANSWER);
+      else announceNews();
     } finally {
-      setSaving(false);
+      if (isStillOpen()) setSaving(false);
     }
   }
 
@@ -212,7 +224,9 @@ export function AddContactDialog({
           </Button>
           {withoutPicture ? (
             <Button asChild>
-              <Link href={`/dashboard/contacts/${withoutPicture.id}`}>Open contact</Link>
+              <Link href={`/dashboard/contacts/${withoutPicture.id}`} onClick={() => handleOpenChange(false)}>
+                Open contact
+              </Link>
             </Button>
           ) : (
             <Button onClick={handleSave} disabled={saving}>

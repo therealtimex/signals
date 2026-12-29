@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -29,6 +29,8 @@ import { CRM_IDENTITY_PLATFORMS, platformLabels } from "@/lib/contact-identity-d
 import type { Platform } from "@/lib/db/platforms";
 import { SIGNALS_UNREACHABLE, saveErrorMessage } from "@/lib/save-error-message";
 
+const emptyForm = { platform: "x" as Platform, platformUserId: "", platformHandle: "", platformUrl: "" };
+
 interface IdentitiesSectionProps {
   contactId: string;
   identities: ContactIdentity[];
@@ -52,15 +54,17 @@ export function IdentitiesSection({
   const [open, setOpen] = useState(false);
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [form, setForm] = useState({
-    platform: "x" as Platform,
-    platformUserId: "",
-    platformHandle: "",
-    platformUrl: "",
-  });
+  const [form, setForm] = useState(emptyForm);
+  /** Changes whenever the form opens or closes, so a request can tell its own form from a later one. */
+  const formNumber = useRef(0);
+  const isOpen = useRef(false);
+  /** A request got no answer, so the account can be there although the page doesn't show it. */
+  const isUnanswered = useRef(false);
 
   async function handleAdd() {
     if (!form.platformUserId) return;
+    const sentForm = formNumber.current;
+    const isStillOpen = () => formNumber.current === sentForm;
     setAdding(true);
     setError(null);
     try {
@@ -70,21 +74,30 @@ export function IdentitiesSection({
         body: JSON.stringify(form),
       });
       if (res.ok) {
-        setOpen(false);
-        setForm({ platform: "x", platformUserId: "", platformHandle: "", platformUrl: "" });
+        if (isStillOpen()) handleOpenChange(false);
+        if (!isOpen.current) setForm(emptyForm);
         router.refresh();
       } else {
-        setError(saveErrorMessage(await res.json().catch(() => null), "add the account"));
+        const message = saveErrorMessage(await res.json().catch(() => null), "add the account");
+        if (isStillOpen()) setError(message);
       }
     } catch {
-      setError(SIGNALS_UNREACHABLE);
+      isUnanswered.current = true;
+      if (isStillOpen()) setError(SIGNALS_UNREACHABLE);
     } finally {
-      setAdding(false);
+      if (isStillOpen()) setAdding(false);
     }
   }
 
   function handleOpenChange(nextOpen: boolean) {
+    formNumber.current += 1;
+    isOpen.current = nextOpen;
+    if (!nextOpen && isUnanswered.current) {
+      isUnanswered.current = false;
+      router.refresh();
+    }
     setOpen(nextOpen);
+    setAdding(false);
     setError(null);
   }
 
