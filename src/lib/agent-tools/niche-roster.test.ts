@@ -181,6 +181,12 @@ describe("query_cohort_reconciliation (#748)", () => {
     expect(await reads(20)).toBe(await reads(1));
   });
 
+  it("keeps the companies of two names in one call apart", async () => {
+    const [acme, other] = [createOrg({ name: "Acme" }).id, createOrg({ name: "Other" }).id];
+    const { rows } = await compare([{ kind: "org", name: "Acme" }, { kind: "org", name: "Other" }, { kind: "org", name: "ACME" }]);
+    expect(rows.map(({ orgId }) => orgId)).toEqual([acme, other, acme]);
+  });
+
   it("answers each row for itself and counts rows", async () => {
     const ann = person("Ann Hill");
     join("contact", ann);
@@ -311,6 +317,21 @@ describe("query_cohort_reconciliation (#748)", () => {
       expect(row).toEqual({ row: 0, outcome: "not_found" });
       expect(named).toEqual({ ...(await org({ name: "Acme" })), row: 1 });
       expect(named).toMatchObject({ orgId: other, foundBy: ["name"] });
+    });
+
+    it.each([[{ orgId: "gone", name: "Acme" }], [{ domain: "gone.example", name: "Acme" }], [{ orgId: "gone", name: "Other" }]])("answers %o like an unknown one when the company becomes private meanwhile", async (row) => {
+      const [gone, acme, other] = [namesake("gone", "Acme", "gone.example"), namesake("acme", "Acme"), namesake("other", "Other")];
+      const prepare = sqlite.prepare.bind(sqlite);
+      const change = vi.fn(() => hide("orgs", gone));
+      const spy = vi.spyOn(sqlite, "prepare").mockImplementation((text: string) => {
+        if (/^select "metadata" from "orgs"/.test(text) && change.mock.calls.length === 0) setImmediate(change);
+        return prepare(text);
+      });
+      const seen = await org(row);
+      spy.mockRestore();
+      expect(change).toHaveBeenCalled();
+      expect(seen).toMatchObject({ outcome: "not_member", orgId: row.name === "Acme" ? acme : other, foundBy: ["name"] });
+      expect(seen).toEqual(await org(row));
     });
 
     it("a private membership is none, and a private niche is an unknown one", async () => {
