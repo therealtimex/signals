@@ -385,6 +385,13 @@ describe("query_cohort_reconciliation (#748)", () => {
     expect(counts).toMatchObject({ member: 1, several: 1 });
   });
 
+  it("names possible duplicates with the same words at the company first, and then the newest with the same name", async () => {
+    const [mixed, older, newer] = [person("Nguyễn Anh Hà"), person("Nguyễn Hà Anh"), person("Nguyễn Hà Anh")];
+    job(mixed, createOrg({ name: "Acme" }).id);
+    sqlite.prepare("update contacts set created_at = created_at + 60 where id = ?").run(newer);
+    expect(await one({ name: "Nguyễn Hà Anh", company: "Acme" })).toEqual({ row: 0, outcome: "not_found", possibleDuplicates: [mixed, newer, older] });
+  });
+
   it("follows create_contact with a name that names nobody, and with two people of one name at an address", async () => {
     const [bob, nobody] = [person("Bob Reed"), person("Unknown")];
     mail(bob, "bob@example.com");
