@@ -107,7 +107,9 @@ A **post check** without a usable X API sign-in uses the same tab of Signals' ow
 post once, reads the page until the account, the text and the files are the same twice, half a second or more apart, and leaves the tab blank. It takes a lease
 of 90 seconds, clicks nothing and starts a stopped session, but never creates one. The tab stays as it
 is when a person has taken over, or when it shows anything but the post, X's own sign-in and security
-pages or the browser's own blank and error pages after it has been at the post. The lease goes back at the end. When Signals' tab
+pages or the browser's own blank and error pages after it has been at the post. X's start page then counts
+as another page. If the tab moves to another X page before Signals first sees the post, Signals can mistake
+that page for a redirect and clear it. The lease goes back at the end. When Signals' tab
 didn't appear in time, whether the request for it failed or not, or when Signals stopped during the check, the lease runs out by itself:
 until then another check, or a publish job, finds the session in use.
 

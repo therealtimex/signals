@@ -44,7 +44,8 @@ const essence = (page: PostPage) =>
 
 /**
  * Whether the tab is still Signals' own. Once it has been at the post, only X's own sign-in and security
- * pages can follow; any other address means that somebody uses it. X can also lead to another page at once.
+ * pages can follow; any other address, X's start page too, counts as used by somebody, even if X led there.
+ * Before that, X can have led to its start page or to one other page.
  */
 function watchTab(wanted: WantedPost) {
   let wasAtPost = false;
@@ -54,7 +55,7 @@ function watchTab(wanted: WantedPost) {
     if (/^(about:blank|chrome-error:)/.test(address)) return true;
     const place = placeOf(address, wanted);
     wasAtPost ||= place === "post";
-    if (place !== "elsewhere") return true;
+    if (place === "start" ? !wasAtPost : place !== "elsewhere") return true;
     if (wasAtPost || !urlMatchesPlatformHost(address, "x.com")) return false;
     ledTo ??= address;
     return address === ledTo;

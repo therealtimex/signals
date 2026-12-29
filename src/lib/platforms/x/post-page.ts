@@ -1,5 +1,5 @@
 import * as cheerio from "cheerio";
-import { extractXHandleFromProfileHref, isXLoggedOutUrl, urlMatchesPlatformHost } from "@/lib/platforms/browser-connection";
+import { extractXHandleFromProfileHref, urlMatchesPlatformHost } from "@/lib/platforms/browser-connection";
 import type { XMedia, XTweet } from "@/lib/platforms/x/client";
 import { comparePost, escapeRegExp, type CheckFinding, type PostComparison, type SentPost } from "@/lib/platforms/x/post-compare";
 import { X_PROFILE_HANDLE_SELECTORS, X_SELECTORS } from "@/lib/publish/x-browser/x-publish-selectors";
@@ -55,13 +55,27 @@ function signedInAccount($: cheerio.CheerioAPI): string | null {
 const isAddressOf = (path: string, { handle, id }: WantedPost) =>
   path.replace(/\/$/, "").toLowerCase() === `/${handle}/status/${id}`;
 
-/** Whose page an address is: the post's, one that X itself puts in front of it, or any other. */
-export function placeOf(address: string, wanted: WantedPost): "post" | "signed_out" | "challenge" | "elsewhere" {
+/**
+ * The pages that X itself puts in front of a post, with the pages below them. "/login_x" is a profile.
+ * The onboarding page is a sign-in only with "mode=login". It hasn't been confirmed on the real X.
+ */
+const SIGN_IN = /^\/(login|i\/flow\/(login|signup))(\/|$)/i;
+const ONBOARDING = /^\/i\/jf\/onboarding\/web\/?$/i;
+const CHALLENGE = /^\/account\/access(\/|$)/i;
+
+/**
+ * Whose page an address is: the post's, one that X itself puts in front of it, X's start page, or any
+ * other. X can lead a visitor to its start page, but anybody can open it, too.
+ */
+export function placeOf(address: string, wanted: WantedPost): "post" | "signed_out" | "challenge" | "start" | "elsewhere" {
   const url = URL.parse(address);
   if (!url || !urlMatchesPlatformHost(address, "x.com")) return "elsewhere";
   if (isAddressOf(url.pathname, wanted)) return "post";
-  if (isXLoggedOutUrl(address)) return "signed_out";
-  return url.pathname.startsWith("/account/access") ? "challenge" : "elsewhere";
+  if (!/^((www|mobile)\.)?x\.com$/.test(url.hostname)) return "elsewhere";
+  if (url.pathname === "/") return "start";
+  if (SIGN_IN.test(url.pathname)) return "signed_out";
+  if (ONBOARDING.test(url.pathname) && url.searchParams.get("mode") === "login") return "signed_out";
+  return CHALLENGE.test(url.pathname) ? "challenge" : "elsewhere";
 }
 
 /** The text as X stores it: emoji are pictures on the page, and links have their short address. */
@@ -120,6 +134,7 @@ function readMedia($: cheerio.CheerioAPI, article: Selection): XMedia[] {
  */
 export function readPostPage(html: string, address: string, wanted: WantedPost): PostPage {
   const place = placeOf(address, wanted);
+  if (place === "start") return { state: "signed_out" };
   if (place !== "post") return { state: address.startsWith("chrome-error:") ? "error" : place };
 
   const $ = cheerio.load(html);
