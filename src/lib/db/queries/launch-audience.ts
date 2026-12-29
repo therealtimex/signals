@@ -3,12 +3,11 @@ import { db } from "@/lib/db/client";
 import { niches } from "@/lib/db/schema";
 import { getNicheById } from "@/lib/db/queries/niches";
 import {
-  DEFAULT_SAMPLE_SIZE,
   findNamedContacts,
   listLaunchAudienceContactIds,
   type NamedContact,
 } from "@/lib/db/queries/simulations";
-import { parseAudienceSpec } from "@/lib/launches-display";
+import { DEFAULT_SAMPLE_SIZE, parseAudienceSpec } from "@/lib/launches-display";
 
 /** For the user's own pages only: it names private niches too, so no API or tool may answer with it. */
 export type AudienceNiche = {
@@ -39,8 +38,7 @@ export type LaunchAudience = AudienceInWords & {
 };
 
 export type NewNicheAudience = { nicheId: string; name: string; peopleCount: number };
-export type NewNamedAudience = { contactIds: string[]; peopleCount: number; sampleLimit: number };
-export type NewLaunchAudience = NewNicheAudience | NewNamedAudience;
+export type NewLaunchAudience = NewNicheAudience | { contactIds: string[] };
 
 type StoredAudience = { kind: "nicheIds" | "contactIds"; ids: string[]; sampleSize: number | null };
 
@@ -93,14 +91,6 @@ export function describeLaunchAudience(raw: string | null | undefined): LaunchAu
       sampleLimit: audience.sampleSize ?? DEFAULT_SAMPLE_SIZE,
     }
   );
-}
-
-/** The people that a launch for these contacts would have now, counted as its page and a simulation do. */
-export function countNamedAudience(contactIds: string[]): { peopleCount: number; sampleLimit: number } {
-  return {
-    peopleCount: listLaunchAudienceContactIds(JSON.stringify({ contactIds })).length,
-    sampleLimit: DEFAULT_SAMPLE_SIZE,
-  };
 }
 
 /** A niche a new launch can be made for: the ones the Explore map shows. */

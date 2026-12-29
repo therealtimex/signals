@@ -4,11 +4,10 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { POST as countAudience } from "@/app/api/explore/audience/route";
 import { GET as getMap } from "@/app/api/explore/map/route";
 import { POST as createLaunch } from "@/app/api/launches/route";
 import { ExploreMapView } from "@/components/explore/explore-map-view";
-import { archiveContact, createContact, deleteContact, updateContact } from "@/lib/db/queries/contacts";
+import { createContact, updateContact } from "@/lib/db/queries/contacts";
 import { upsertGraphEdge } from "@/lib/db/queries/graph";
 import { listLaunches } from "@/lib/db/queries/launches";
 import { upsertNiche } from "@/lib/db/queries/niches";
@@ -50,7 +49,6 @@ describe("choosing people on the map", () => {
   const requests = vi.fn(async (url: string, init?: RequestInit) => {
     const request = () => new NextRequest(`http://localhost${url}`, { method: init?.method, body: init?.body as string });
     if (url === "/api/explore/map") return getMap(request());
-    if (url === "/api/explore/audience") return countAudience(request());
     if (url === "/api/launches") return createLaunch(request());
     if (url.endsWith("/explore")) return Response.json({}, { status: 404 });
     return Response.json({ total: 4 });
@@ -152,8 +150,8 @@ describe("choosing people on the map", () => {
     await click(ids.Bo);
     await click(ids.Ana);
     await press("New launch for 2 people");
-    expect(dialog()!.textContent).toContain("For the people you chose: 2 people now.");
-    expect(dialog()!.textContent).not.toContain("You chose 2");
+    expect(dialog()!.textContent).toContain("For 2 people you chose on the map.");
+    expect(dialog()!.textContent).not.toContain("A simulation takes");
     await type("#launch-name", "Spring launch");
     expect(saved()).toEqual([]);
     await press("Create");
@@ -163,18 +161,14 @@ describe("choosing people on the map", () => {
     expect(router.push).toHaveBeenCalledWith(`/dashboard/launches/${saved()[0].id}`);
   });
 
-  it("the dialog counts who is left, and Cancel keeps the choice", async () => {
+  it("Cancel saves nothing and keeps the choice", async () => {
     await press("Choose people");
-    for (const id of Object.values(ids)) await click(id);
-    archiveContact(ids.Ana, "test");
-    deleteContact(ids.Bo);
-    await press("New launch for 3 people");
-    expect(dialog()!.textContent).toContain(
-      "For the people you chose: 1 person now. You chose 3; since then, some were merged, archived or deleted.",
-    );
+    await click(ids.Ana);
+    await press("New launch for 1 person");
     await press("Cancel");
+    expect(dialog()).toBeNull();
     expect(saved()).toEqual([]);
-    expect(map().chosen.size).toBe(3);
+    expect(map().chosen.size).toBe(1);
   });
 
   it("keeps the choice when the map is loaded again, without a person who became the owner", async () => {

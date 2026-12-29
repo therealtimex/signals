@@ -24,7 +24,7 @@ import { LAUNCH_STATUSES } from "@/lib/db/gtm-status";
 import { PLATFORMS } from "@/lib/db/platforms";
 import type { NewLaunchAudience } from "@/lib/db/queries/launch-audience";
 import type { Launch } from "@/lib/db/types";
-import { formatPeopleCount } from "@/lib/launches-display";
+import { DEFAULT_SAMPLE_SIZE, formatPeopleCount } from "@/lib/launches-display";
 
 interface LaunchDialogProps {
   open: boolean;
@@ -60,23 +60,19 @@ function toAudienceSpec(audience: NewLaunchAudience) {
 }
 
 function describeNewAudience(audience: NewLaunchAudience): string {
-  const people = formatPeopleCount(audience.peopleCount);
-  if (!("contactIds" in audience)) {
-    return `For the niche “${audience.name}”: ${
-      audience.peopleCount === 0
-        ? "it has no people now, so a simulation would have nobody to take."
-        : `${people} now, including any the map doesn’t show.`
+  if ("contactIds" in audience) {
+    const { length } = audience.contactIds;
+    return `For ${formatPeopleCount(length)} you chose on the map.${
+      length > DEFAULT_SAMPLE_SIZE
+        ? ` A simulation takes ${DEFAULT_SAMPLE_SIZE} of them, chosen at random, unless it is started with other settings.`
+        : ""
     }`;
   }
-  const { contactIds, peopleCount, sampleLimit } = audience;
-  return [
-    `For the people you chose: ${people} now.`,
-    peopleCount < contactIds.length &&
-      `You chose ${contactIds.length}; since then, some were merged, archived or deleted.`,
-    peopleCount === 0 && "A simulation would have nobody to take.",
-    peopleCount > sampleLimit &&
-      `A simulation takes ${sampleLimit} of them, chosen at random, unless it is started with other settings.`,
-  ].filter(Boolean).join(" ");
+  return `For the niche “${audience.name}”: ${
+    audience.peopleCount === 0
+      ? "it has no people now, so a simulation would have nobody to take."
+      : `${formatPeopleCount(audience.peopleCount)} now, including any the map doesn’t show.`
+  }`;
 }
 
 export function LaunchDialog({

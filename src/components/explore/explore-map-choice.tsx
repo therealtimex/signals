@@ -8,7 +8,6 @@ import { getLaunchDetailHref } from "@/app/dashboard/launches/launches-list-util
 import { ExplorePeopleDialog } from "@/components/explore/explore-people-dialog";
 import type { ChosenPeople, ExploreMapPerson } from "@/components/explore/explore-map-utils";
 import { Button } from "@/components/ui/button";
-import type { NewNamedAudience } from "@/lib/db/queries/launch-audience";
 import { formatPeopleCount } from "@/lib/launches-display";
 import { cn } from "@/lib/utils";
 
@@ -18,52 +17,24 @@ export type ChoiceMode = "off" | "choose" | "area";
 /** Over the drawn map, a see-through button can't be read. */
 const OVER_MAP = "dark:bg-background dark:hover:bg-accent";
 
-/** Asks for the number that the launch's page will show, and then opens the dialog. */
 function NewLaunchButton({ contactIds }: { contactIds: string[] }) {
   const router = useRouter();
   const buttonRef = useRef<HTMLButtonElement>(null);
-  const [audience, setAudience] = useState<NewNamedAudience | null>(null);
   const [isOpen, setIsOpen] = useState(false);
-  const [request, setRequest] = useState<"idle" | "running" | "failed">("idle");
-
-  async function openDialog() {
-    setRequest("running");
-    try {
-      const res = await fetch("/api/explore/audience", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ contactIds }),
-      });
-      if (!res.ok) throw new Error(`Request failed (${res.status})`);
-      const counted = (await res.json()) as Omit<NewNamedAudience, "contactIds">;
-      setAudience({ ...counted, contactIds });
-      setIsOpen(true);
-      setRequest("idle");
-    } catch {
-      setRequest("failed");
-    }
-  }
 
   return (
     <>
-      <Button ref={buttonRef} size="sm" disabled={request === "running"} onClick={() => void openDialog()}>
+      <Button ref={buttonRef} size="sm" onClick={() => setIsOpen(true)}>
         <Rocket aria-hidden />
         New launch for {formatPeopleCount(contactIds.length)}
       </Button>
-      {request === "failed" ? (
-        <p role="alert" className="rounded-md border border-border bg-background px-2 py-1 text-sm text-destructive">
-          Signals couldn’t count these people. Please try again.
-        </p>
-      ) : null}
-      {audience ? (
-        <LaunchDialog
-          open={isOpen}
-          onOpenChange={setIsOpen}
-          audience={audience}
-          returnFocusTo={buttonRef}
-          onSuccess={(launchId) => router.push(getLaunchDetailHref(launchId))}
-        />
-      ) : null}
+      <LaunchDialog
+        open={isOpen}
+        onOpenChange={setIsOpen}
+        audience={{ contactIds }}
+        returnFocusTo={buttonRef}
+        onSuccess={(launchId) => router.push(getLaunchDetailHref(launchId))}
+      />
     </>
   );
 }

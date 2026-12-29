@@ -6,7 +6,6 @@ import { mergeContacts } from "@/lib/contacts/dedupe/merge";
 import { archiveContact, createContact, deleteContact, restoreContact } from "@/lib/db/queries/contacts";
 import { upsertGraphEdge } from "@/lib/db/queries/graph";
 import {
-  countNamedAudience,
   describeAudience,
   describeLaunchAudience,
   getNewLaunchAudience,
@@ -127,7 +126,7 @@ describe("the audience of a launch", () => {
     const merge = (primaryContactId: string, ...secondaryContactIds: string[]) =>
       mergeContacts({ primaryContactId, secondaryContactIds });
 
-    it("is these people and no others, and the page, the dialog and a run agree on it", () => {
+    it("is these people and no others, and the page and a run agree on it", () => {
       const niche = upsertNiche({ name: "Robotics" });
       addMembers(niche.id, 2);
       const [ana, bo, cy, di, ed, flo, gus] = add("Ana", "Bo", "Cy", "Di", "Ed", "Flo", "Gus");
@@ -148,7 +147,6 @@ describe("the audience of a launch", () => {
         missing: 1,
       });
       expect(audience).toMatchObject({ niches: [], namedCount: 6, peopleCount: 2, sampleLimit: 100 });
-      expect(countNamedAudience(contactIds)).toEqual({ peopleCount: 2, sampleLimit: 100 });
       const { run, agents } = simulate(launch);
       expect(agents.map((agent) => agent.contactId)).toEqual([gus, flo]);
       expect(describeAudience(run.populationSpec)?.namedCount).toBe(2);

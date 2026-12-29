@@ -49,6 +49,9 @@ export function parseAudienceSpec(raw: string | null | undefined): Record<string
   }
 }
 
+/** The most people a simulation takes when nothing sets a sample size. */
+export const DEFAULT_SAMPLE_SIZE = 100;
+
 export function formatPeopleCount(count: number): string {
   return `${count} ${count === 1 ? "person" : "people"}`;
 }

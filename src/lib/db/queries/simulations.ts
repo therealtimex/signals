@@ -19,6 +19,7 @@ import { accountLabelForModel, contactNameForModel, NAME_NOT_KNOWN } from "@/lib
 import { pickCurrentEmployerCandidate, resolveContactCareerSummary } from "@/lib/db/queries/contact-employments";
 import { resolveContactProfile } from "@/lib/db/queries/resolve-contact-profile";
 import { isNotProposed } from "@/lib/db/queries/interaction-proposals";
+import { DEFAULT_SAMPLE_SIZE } from "@/lib/launches-display";
 import { isContactArchived } from "@/lib/db/contact-archive";
 import { resolveSurvivingContactId } from "@/lib/contacts/dedupe/merge";
 import { getLaunchById } from "@/lib/db/queries/launches";
@@ -101,9 +102,6 @@ const TERMINAL_STATUSES = new Set<SimulationRun["status"]>([
   "failed",
   "cancelled",
 ]);
-
-/** The most people a simulation takes when nothing sets a sample size. */
-export const DEFAULT_SAMPLE_SIZE = 100;
 
 function nowUnix(): number {
   return Math.floor(Date.now() / 1000);
