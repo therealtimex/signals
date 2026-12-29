@@ -42,7 +42,7 @@ import {
   isCanonicalSignalsDataDir,
   qaTemporaryRoot,
 } from "./signals-qa-local-app.mjs";
-import { execFileSync, spawnSync } from "../lib/child-with-limit.mjs";
+import { closeWithLimit, execFileSync, spawnSync } from "../lib/child-with-limit.mjs";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const orchestrator = join(scriptDir, "qa-local-app.mjs");
@@ -305,7 +305,7 @@ async function ownerAnswers(slot, decision, { after = registrations(slot).length
 }
 
 function run(script, args, env = {}) {
-  return new Promise((resolveRun) => {
+  return new Promise((resolveRun, rejectRun) => {
     const child = track(
       spawn(process.execPath, [script, ...args], {
         env: {
@@ -328,7 +328,7 @@ function run(script, args, env = {}) {
     let stderr = "";
     child.stdout.on("data", (chunk) => (stdout += chunk));
     child.stderr.on("data", (chunk) => (stderr += chunk));
-    child.on("close", (status) => {
+    closeWithLimit(child, { timeout: 5 * 60_000 }).then((status) => {
       let json = null;
       try {
         json = JSON.parse(stdout);
@@ -339,7 +339,7 @@ function run(script, args, env = {}) {
         failuresWithoutNext.push(`${args[0]} -> ${json.errorCode}`);
       }
       resolveRun({ status, stdout, stderr, json });
-    });
+    }).catch(rejectRun);
   });
 }
 

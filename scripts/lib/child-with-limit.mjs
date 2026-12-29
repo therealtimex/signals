@@ -1,9 +1,10 @@
 /**
- * `spawnSync` and `execFileSync` of Node with a time limit, for tests.
+ * `spawnSync` and `execFileSync` of Node with a time limit, for tests, and `closeWithLimit` for a
+ * program that a test started with `spawn`.
  *
  * While a test waits in one of these calls, nothing else runs in its process: no limit of the test
  * runner can end a program that never ends. Here the program is killed after CHILD_LIMIT_MS, or
- * after the `timeout` of the call, and both functions throw. The error names the program, what it
+ * after the `timeout` of the call, and the call throws. The error names the program, what it
  * was given, and everything it printed. Whatever else happens to a program is told as Node tells it.
  *
  * Only the program itself is killed, not the ones that it started.
@@ -63,3 +64,36 @@ export const execFileSync = (command, args, options) => {
     throw error?.code === "ETIMEDOUT" ? limitError(command, given, limited, error) : error;
   }
 };
+
+/**
+ * Waits until a program from `spawn` has ended and its output is complete. Gives its exit code. Call
+ * it in the same turn as `spawn`. `input` and `cwd` are only for the error.
+ *
+ * @param {childProcess.ChildProcess} child
+ * @param {{ timeout?: number, input?: string, cwd?: string }} [options]
+ * @returns {Promise<number | null>}
+ */
+export async function closeWithLimit(child, options = {}) {
+  const limited = { ...options, timeout: options.timeout || CHILD_LIMIT_MS };
+  const output = { stdout: "", stderr: "" };
+  child.stdout?.on("data", (chunk) => (output.stdout += chunk));
+  child.stderr?.on("data", (chunk) => (output.stderr += chunk));
+  let isOver = false;
+  const timer = setTimeout(() => {
+    isOver = true;
+    child.kill("SIGKILL");
+    // A program that it started can hold its output open, and then "close" doesn't come.
+    child.stdout?.destroy();
+    child.stderr?.destroy();
+  }, limited.timeout);
+  try {
+    const code = await new Promise((resolve, reject) => {
+      child.once("close", resolve);
+      child.once("error", reject);
+    });
+    if (isOver) throw limitError(child.spawnfile, child.spawnargs.slice(1), limited, output);
+    return code;
+  } finally {
+    clearTimeout(timer);
+  }
+}

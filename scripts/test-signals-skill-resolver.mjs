@@ -16,7 +16,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { execFileSync } from "./lib/child-with-limit.mjs";
+import { closeWithLimit, execFileSync } from "./lib/child-with-limit.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const skillScripts = join(root, ".claude/skills/realtimex-signals/scripts");
@@ -195,9 +195,7 @@ async function runScript(script, args, env, { realCurl: forward = true, node = "
   let stderr = "";
   child.stdout.on("data", (chunk) => (stdout += chunk));
   child.stderr.on("data", (chunk) => (stderr += chunk));
-  const timer = setTimeout(() => child.kill("SIGKILL"), RUN_TIMEOUT_MS);
-  const status = await new Promise((resolve) => child.on("close", (code) => resolve(code)));
-  clearTimeout(timer);
+  const status = await closeWithLimit(child, { timeout: RUN_TIMEOUT_MS });
   const probed = readFileSync(curlLog, "utf8").split("\n").filter(Boolean);
   return { status, stdout, stderr, probed };
 }

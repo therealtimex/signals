@@ -1,7 +1,7 @@
 // eslint-disable-next-line no-restricted-imports -- Node's own functions, to see what they are given
 import * as childProcess from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
-import { CHILD_LIMIT_MS, execFileSync, spawnSync } from "../../scripts/lib/child-with-limit.mjs";
+import { CHILD_LIMIT_MS, closeWithLimit, execFileSync, spawnSync } from "../../scripts/lib/child-with-limit.mjs";
 
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
@@ -49,6 +49,26 @@ describe.each([
     expect(limit()).toBe(90_000);
     run(node, { input: "" });
     expect(limit()).toBe(CHILD_LIMIT_MS);
+  });
+});
+
+describe("closeWithLimit", () => {
+  it("ends a program that never ends, also when one that it started holds its output open", async () => {
+    const starts = `require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 20000)"], { stdio: "inherit" }); ${ENDLESS}`;
+    const child = childProcess.spawn(node, ["-e", starts, "an argument"]);
+    const begun = Date.now();
+    const error = await closeWithLimit(child, { timeout: 3_000, input: "what it reads" }).catch((reason: Error) => reason);
+
+    expect(Date.now() - begun).toBeLessThan(15_000);
+    expect(error).toMatchObject({
+      message: expect.stringMatching(/was still running after 3 s and was killed\.\n.* "an argument"\n.*\ninput: "what it reads"\nstdout:\nhalf of the answer\n\nstderr:\na warning\n/),
+      status: null,
+    });
+  });
+
+  it("gives the exit code of one that ends, and Node's error for one that can't start", async () => {
+    await expect(closeWithLimit(childProcess.spawn(node, ["-e", "process.exit(3)"]))).resolves.toBe(3);
+    await expect(closeWithLimit(childProcess.spawn("no-such-program-here", []))).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
 

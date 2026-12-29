@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Window } from "happy-dom";
-import { CHILD_LIMIT_MS } from "./lib/child-with-limit.mjs";
+import { CHILD_LIMIT_MS, closeWithLimit } from "./lib/child-with-limit.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const script = join(root, ".claude/skills/signals-publish/scripts/linkedin-publish.cjs");
@@ -66,11 +66,7 @@ async function publish({ site = {}, payload = {}, dryRun = false, mark, taken = 
     let stderr = "";
     child.stdout.on("data", (chunk) => (stdout += chunk));
     child.stderr.on("data", (chunk) => (stderr += chunk));
-    let isOver = false;
-    const limit = setTimeout(() => (isOver = child.kill("SIGKILL")), RUN_LIMIT_MS);
-    await new Promise((resolve) => child.on("close", resolve));
-    clearTimeout(limit);
-    assert.ok(!isOver, `linkedin-publish.cjs was still running after ${RUN_LIMIT_MS / 1000} s with ${JSON.stringify({ site, payload, dryRun })}\n${stdout}${stderr}`);
+    await closeWithLimit(child, { timeout: RUN_LIMIT_MS, input: JSON.stringify({ site, payload }) });
     const state = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, "utf8")) : { clicks: [] };
     const marks = readdirSync(dir).filter((name) => name.startsWith("signals-linkedin-repost-"));
     const requests = existsSync(requestsFile) ? readFileSync(requestsFile, "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];
