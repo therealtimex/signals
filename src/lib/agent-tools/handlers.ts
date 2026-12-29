@@ -65,6 +65,11 @@ import {
   summarizeGoals,
   updateGoal,
 } from "@/lib/db/queries/goals";
+import {
+  countGoalMembers,
+  listGoalMembers,
+  type GoalMemberLink,
+} from "@/lib/db/queries/goal-members";
 import { listContactEvents } from "@/lib/db/queries/events";
 import { nodeExists } from "@/lib/db/queries/graph";
 import { createTask } from "@/lib/db/queries/tasks";
@@ -154,6 +159,7 @@ import type {
   queryContactsSchema,
   resolvePlatformClaimSchema,
   queryContentSchema,
+  queryGoalMembersSchema,
   queryGoalsSchema,
   upsertGoalSchema,
   queryWorkflowsSchema,
@@ -187,8 +193,11 @@ import {
   describePrivateEntry,
   PRIVATE_LAUNCH_ITEM,
   PRIVATE_EVIDENCE_NOTE,
+  PRIVATE_GOAL_MEMBERS_NOTE,
   PRIVATE_MISSING_NOTE,
   PRIVATE_NICHE_MEMBERS_NOTE,
+  readEdgeProperties,
+  readPrivateEdgeProperties,
   withoutAddressOrPhone,
 } from "@/lib/agent-tools/private-data";
 import { AgentToolError, type AgentToolContext, type AgentToolErrorCode } from "@/lib/agent-tools/types";
@@ -2732,6 +2741,38 @@ export async function handleUpsertGoal(input: z.infer<typeof upsertGoalSchema>) 
       message: existing ? `Goal "${goal.name}" updated.` : `Goal "${goal.name}" created.`,
     };
   });
+}
+
+function serializeGoalMemberLink(link: GoalMemberLink, includeLocalOnly: boolean) {
+  return {
+    edgeType: link.edgeType,
+    scope: link.scope,
+    properties: readEdgeProperties(link.properties),
+    ...(includeLocalOnly && link.propertiesPrivate
+      ? { propertiesPrivate: readPrivateEdgeProperties(link.propertiesPrivate) }
+      : {}),
+  };
+}
+
+export async function handleQueryGoalMembers(input: z.infer<typeof queryGoalMembersSchema>) {
+  const { goalId, memberType, role, status, includeLocalOnly = false } = input;
+  if (!getGoalRow(goalId)) throw new AgentToolError("NOT_FOUND", `Goal not found: ${goalId}`);
+  const all = listGoalMembers(goalId, { includeLocalOnly });
+  const found = all.filter((member) =>
+    (memberType === undefined || member.type === memberType) &&
+    (role === undefined || member.role === role) &&
+    (status === undefined || member.status === status));
+  const page = input.page ?? 1;
+  const pageSize = input.pageSize ?? DEFAULT_PAGE_SIZE;
+  return {
+    goalId,
+    total: found.length,
+    members: found.slice((page - 1) * pageSize, page * pageSize).map(({ links, ...member }) => ({
+      ...member, links: links.map((link) => serializeGoalMemberLink(link, includeLocalOnly)),
+    })),
+    counts: countGoalMembers(all),
+    ...(includeLocalOnly ? {} : { note: PRIVATE_GOAL_MEMBERS_NOTE }),
+  };
 }
 
 export async function handleCreateTask(input: z.infer<typeof createTaskSchema>) {

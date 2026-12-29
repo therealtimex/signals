@@ -23,6 +23,10 @@ export const PRIVATE_NICHE_COMPANIES_NOTE =
 /** In every answer that counts or exports a niche without `includeLocalOnly`, whatever is left out. */
 export const PRIVATE_NICHE_NOTE = `Private niches, memberships, companies and jobs are left out. ${PRIVATE_MISSING_NOTE}`;
 
+/** In every `query_goal_members` answer without `includeLocalOnly`, whatever is left out. */
+export const PRIVATE_GOAL_MEMBERS_NOTE =
+  "Private links and private companies are left out of members, total and counts. Pass includeLocalOnly: true to include them.";
+
 /** In every `audit_contact_evidence` answer without `includeLocalOnly`, whatever is left out. */
 export const PRIVATE_EVIDENCE_NOTE =
   "Private jobs, companies, niches and memberships are left out. Pass includeLocalOnly: true to include them.";

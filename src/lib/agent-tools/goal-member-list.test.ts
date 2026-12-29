@@ -130,7 +130,7 @@ describe("without includeLocalOnly", () => {
     expect((await all()).members[0]).toMatchObject({ role: "secret role", status: "secret status", scope: "local_only" });
   });
 
-  it("query_graph hides a goal's links to private companies, whatever their type, and keeps the others", async () => {
+  it("query_graph hides links from a goal to private companies, whatever their type, and keeps the others", async () => {
     const [alder, birch, open] = [org("Alder"), org("Birch"), org("Open")];
     link(alder, {}, { edgeType: "has_member" });
     link(birch, { status: "asked" });
