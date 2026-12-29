@@ -106,6 +106,7 @@ describe("complete_publish after a sync already imported the post", () => {
       filename: "launch.png", storagePath: "launch.png", mimeType: "image/png", fileSize: 10,
     });
     linkMediaToContent(asset.id, item.id);
+    updateContentItem(item.id, { status: "queued" }); // Every send does this when it creates the job.
     expect(await syncPublishedPost(4)).toMatchObject({ added: 1, errors: [] });
     expect(items()).toHaveLength(2);
 

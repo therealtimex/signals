@@ -7,6 +7,7 @@ import { getVariantById } from "@/lib/db/queries/variants";
 import {
   createPublishJob,
   getPublishJobById,
+  listPublishJobsForContentItem,
   markPublishJobLaunchFailed,
   supersedeActiveJobsForContentItem,
   syncItemStatusFromJob,
@@ -14,6 +15,8 @@ import {
 } from "@/lib/db/queries/publish-jobs";
 import type { PublishJobPayload, PublishPlatformTarget } from "@/lib/publish/types";
 import type { PublishJobTarget } from "@/lib/publish/types";
+import { ALREADY_PUBLISHED, isEndedBySignals, isTerminalTarget } from "@/lib/publish/job-state";
+import { isSameProfile, recordedPosts, type RecordedPost } from "@/lib/publish/reported-targets";
 import {
   isPublishPlatformTarget,
   validatePublishJobPayload,
@@ -77,6 +80,9 @@ function object(value: unknown): Record<string, unknown> {
     : {};
 }
 
+/** Whether the post still waits for the send that no agent took. A report can have given it another status since. */
+const isStillQueued = (contentItemId: string) => getContentItem(contentItemId)?.status === "queued";
+
 async function restoreWritingAfterDispatchFailure(input: {
   contentItemId: string;
   env: NodeJS.ProcessEnv;
@@ -92,6 +98,7 @@ async function restoreWritingAfterDispatchFailure(input: {
   }
   try {
     await withPersonalityWritingGuard((guard, tx) => {
+      if (!isStillQueued(input.contentItemId)) return;
       const now = Math.floor(Date.now() / 1_000);
       const variant = contentWriting.variantId
         ? tx.select().from(variants).where(eq(variants.id, contentWriting.variantId)).get()
@@ -129,6 +136,7 @@ async function restoreWritingAfterDispatchFailure(input: {
   } catch {
     try {
       db.transaction((tx) => {
+        if (!isStillQueued(input.contentItemId)) return;
         const now = Math.floor(Date.now() / 1_000);
         tx.update(contentItems)
           .set({ status: "draft", updatedAt: now })
@@ -151,7 +159,7 @@ async function restoreWritingAfterDispatchFailure(input: {
       // best-effort direct status write so restoration failure never reports the
       // content item as approved.
       try {
-        updateContentItem(input.contentItemId, { status: "failed" });
+        if (isStillQueued(input.contentItemId)) updateContentItem(input.contentItemId, { status: "failed" });
       } catch {
         // A fully unavailable database cannot be repaired in this request.
       }
@@ -171,6 +179,8 @@ export type SendToAgentInput = {
   sourcePostId?: string;
   /** Base URL of the running Signals instance (derive from the incoming HTTP request). */
   signalsBaseUrl?: string;
+  /** Retry: sends nothing when a post is recorded for one of the profiles by the time the job is made. */
+  isRetry?: boolean;
 };
 
 export type SendToAgentResult =
@@ -181,6 +191,8 @@ export type SendToAgentResult =
       rtxThreadSlug: string;
       status: "queued";
       payload: PublishJobPayload;
+      /** Posts of this item that are recorded for the profiles of this job. */
+      alreadyPublished?: RecordedPost[];
     }
   | {
       success: false;
@@ -188,6 +200,18 @@ export type SendToAgentResult =
       errorCode: string;
       httpStatus: number;
     };
+
+/**
+ * The answer when a report ended the whole job before an agent had it: every target's post is recorded on another
+ * attempt. Null while something is left to send. The report has set the post's status, which stays.
+ */
+function endedByReport(jobId: string): Extract<SendToAgentResult, { success: false }> | null {
+  const targets = getPublishJobById(jobId)?.targetsParsed ?? [];
+  const ended = targets.find(isEndedBySignals);
+  return ended && targets.every(({ status }) => isTerminalTarget(status) && status !== "published")
+    ? { success: false, error: ended.error ?? "An agent reported this post as published.", errorCode: ALREADY_PUBLISHED, httpStatus: 409 }
+    : null;
+}
 
 export async function sendContentToAgent(
   input: SendToAgentInput,
@@ -426,11 +450,22 @@ export async function sendContentToAgent(
     };
   }
   let payload = payloadResult.payload;
+  let alreadyPublished: RecordedPost[] = [];
 
   const queueOperation = (
     personalityGuard?: PersonalityWritingGuard,
     tx: DbRunner = db,
   ) => {
+    alreadyPublished = recordedPosts(targetSnapshots, listPublishJobsForContentItem(input.contentItemId));
+    if (input.isRetry && alreadyPublished.length > 0) {
+      const isEverywhere = targetSnapshots.every((target) => alreadyPublished.some((post) => isSameProfile(target, post)));
+      return {
+        ok: false as const,
+        refusal: isEverywhere
+          ? { error: "An agent reported this post as published.", errorCode: "retry_published" }
+          : { error: "An agent has just reported this post as published for some of its profiles.", errorCode: "retry_partly_published" },
+      };
+    }
     if (writing) {
       const freshItem = getContentItem(input.contentItemId);
       const freshWritingState = freshItem ? readContentWritingState(freshItem) : null;
@@ -538,7 +573,7 @@ export async function sendContentToAgent(
       }
       payload = freshPayload.payload;
       const refusal = payload.sourcePost ? whyNotSentAgain(input.contentItemId) : null;
-      if (refusal) return { ok: false as const, refusal };
+      if (refusal) return { ok: false as const, refusal: { error: refusal, errorCode: "repost_may_be_out" } };
     }
 
     supersedeActiveJobsForContentItem(input.contentItemId);
@@ -559,10 +594,11 @@ export async function sendContentToAgent(
     : db.transaction((tx) => queueOperation(undefined, tx));
   if (!transactionResult.ok) {
     return transactionResult.refusal !== undefined
-      ? { success: false, error: transactionResult.refusal, errorCode: "repost_may_be_out", httpStatus: 409 }
+      ? { success: false, ...transactionResult.refusal, httpStatus: 409 }
       : gateFailure(transactionResult.gate);
   }
   const job = transactionResult.job;
+  const recorded = alreadyPublished.length > 0 ? { alreadyPublished } : {};
 
   try {
     const workspaceSlug = await ensureRtxWorkspace(
@@ -611,6 +647,10 @@ export async function sendContentToAgent(
           absolutePath: briefWrite.absolutePath,
         }),
         reason: `Publish content item ${input.contentItemId} to ${platforms.join(", ")}`,
+        beforeSend: async () => {
+          const ended = endedByReport(job.id);
+          if (ended) throw new Error(ended.error);
+        },
       },
       env,
       fetchImpl
@@ -619,11 +659,13 @@ export async function sendContentToAgent(
     if (!launch.success) {
       // An agent that has reported on the job has it, whatever RealTimeX says about the dispatch: the job and the
       // post keep what it reported.
-      if (getPublishJobById(job.id)?.targetsParsed.some(({ status }) => status !== "pending")) {
+      if (getPublishJobById(job.id)?.targetsParsed.some((target) => target.status !== "pending" && !isEndedBySignals(target))) {
         const refs = { rtxWorkspaceSlug: workspaceSlug, rtxThreadSlug: threadSlug };
         updatePublishJobRtxRefs(job.id, refs);
-        return { success: true, jobId: job.id, ...refs, status: "queued", payload };
+        return { success: true, jobId: job.id, ...refs, status: "queued", payload, ...recorded };
       }
+      const ended = endedByReport(job.id);
+      if (ended) return ended;
       markPublishJobLaunchFailed(job.id, launch.error, launch.errorCode);
       if (writing) await restoreWritingAfterDispatchFailure({
         contentItemId: input.contentItemId,
@@ -667,8 +709,11 @@ export async function sendContentToAgent(
       rtxThreadSlug: resolvedThread,
       status: "queued",
       payload,
+      ...recorded,
     };
   } catch (error) {
+    const ended = endedByReport(job.id);
+    if (ended) return ended;
     const message = error instanceof Error ? error.message : "Launch failed";
     markPublishJobLaunchFailed(job.id, message, "launch_failed");
     if (writing) await restoreWritingAfterDispatchFailure({

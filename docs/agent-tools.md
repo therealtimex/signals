@@ -1045,6 +1045,37 @@ changes" below).
 
 **Publish lane** (`get_publish_job`, `update_publish_job`, `complete_publish`) coordinates CRM publish jobs with RTX terminal agents. Each job target may snapshot `targetId`, `expectedHandle`, and `sessionName`; callbacks should return `targetId` and the preparation `leaseId`. Browser content manipulation runs in the `signals-publish` skill. Signals owns target activation and live identity verification through `prepare_platform_target`.
 
+**A report after a failure (#832).** `complete_publish` with `success: true`, `handle` and `platformPostId` is stored
+also for a target that is `failed`, whether the person marked the job as failed or the agent had reported a failure.
+Target, job, post row and content item then end as after any success, and the target has its first result in
+`earlierResult`. When the job has several targets of the platform, such a report needs the `targetId`. A LinkedIn repost needs `repostRun` for this; see "The publish job of a LinkedIn repost".
+
+- **A stored success stays.** A failure, or a success with another `platformPostId`, is refused for that target. The same
+  report again changes nothing.
+- **An item that was changed since.** An item normally keeps its status while it is a draft, in review, approved,
+  scheduled or failed when its text or stored media isn't what the job had, and a writing item normally keeps its
+  approval. The same normally holds for a writing item that is now meant for another profile, and for any other draft that
+  is now meant only for other platforms. For this, the order of stored images counts only for writing items. The post is
+  recorded all the same.
+- **A replaced job** (`superseded`) records the report on its target, without a post row, and doesn't make the item
+  `published`. Retry takes it into account.
+- **Other jobs of the item.** Open targets for the same profile end as `failed` with `errorCode: "already_published"`
+  and `alreadyPublished: { jobId, platformUrl, otherContent }`, which names the post that is recorded for this profile.
+  `otherContent: true` says that the ended job had another text or other media. If nothing is
+  left to send, a job that no agent has yet isn't handed over: the send answers `already_published`, which
+  `send_content_to_agent` gives as the error `CONFLICT` with this `errorCode` in its details. The agent of such a
+  target finishes with `complete_publish` as usual. A job with another open target goes on, and one that had failed stays
+  failed. This doesn't apply to LinkedIn reposts.
+- **The item's status** normally comes from the last job that wasn't replaced. While another job of the item is queued or
+  publishing and has had news in the last 30 minutes, the item normally shows that. The item is also `published` when a
+  post with the same content is recorded for every target of the last job, also from another job that wasn't replaced.
+  A changed draft normally keeps its status, and a report for another profile than the last job's normally changes no
+  draft.
+
+**`alreadyPublished` in the answer of a send.** `send_content_to_agent` and `POST /api/content/send-to-agent` answer with
+`alreadyPublished: [{ platform, targetId, platformPostId, platformUrl, jobId }]` when posts of this item are recorded for
+the profiles of the new job. Without such a post the field is left out.
+
 **Checking a published post** (`check_published_post`, X only; also `POST /api/content/{id}/check`, which returns `{ check }`). Input: `contentItemId`, plus `platformPostId` when the item was published more than once on X. One call sends at most one `GET /2/tweets/{id}` with the connected X account that published the post. It changes nothing on X, opens no link and never asks again by itself. A call made while a check of the same post is running gets that check's result. Checks of other posts with the same X account run one after another; a check that has waited 30 seconds for its turn ends without asking X, and so does one that waited for a check that ran out of time without X's answer. A check waits for its turn and for X's answer at most 50 seconds together, and for the answer alone at most 30, so it ends before the command-line client's default limit of 60 seconds.
 
 | Field | Meaning |

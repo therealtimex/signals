@@ -25,6 +25,29 @@ export const MAY_BE_OUT = "Look at the profile first: the post may already be ou
 /** Retry got no answer, so nobody knows whether it was sent. */
 export const RETRY_UNANSWERED = `Signals didn't answer. Check that it is running. ${LOOK_FIRST}`;
 
+/** Why "Mark failed" didn't end an attempt, and what the person can do. `null`: there was no answer. */
+export function markFailedErrorMessage(errorCode: string | null | undefined): string {
+  switch (errorCode) {
+    case null:
+      return "Signals didn't answer. Check that it is running. Then reload the page to see how this post stands.";
+    case "job_not_stale":
+      return "This attempt was sent or had news in the last 30 minutes, so Signals doesn't mark it as failed. Look in RealTimeX at what its agent is doing.";
+    case "job_ended":
+      return "This attempt has ended already, so there is nothing to mark as failed. Reload the page to see how this post stands.";
+    case "not_found":
+      return "Signals can't find this attempt any more. Reload the page.";
+    default:
+      return "Signals couldn't mark this attempt as failed. Reload the page to see how this post stands.";
+  }
+}
+
+/** Under a post that isn't shown as published, although a post is recorded for its last attempt or an earlier one. */
+export function recordedElsewhereMessage({ isOther, isForEditor }: { isOther: boolean; isForEditor: boolean }): string {
+  if (!isOther) return retryErrorMessage({ errorCode: "retry_published" });
+  return "An agent reported this post as published with another text or other media. " +
+    (isForEditor ? "To send what it has now, choose Edit and send it from there." : "To send what it has now, ask your agent.");
+}
+
 /**
  * Why "Retry" didn't send a failed post again, and what the person can do. Of the server's own reasons nothing is
  * shown: they can hold an internal ID, the raw answer of another program or a parser's message.
@@ -51,11 +74,14 @@ export function retryErrorMessage(answer: { errorCode?: string; code?: string; e
     case "retry_text_changed":
       return "The text or images of this draft aren't what was sent, so Retry doesn't send it. Ask your agent to write it as a new draft.";
     case "retry_published":
-      return "An agent reported this post as published, so Signals doesn't send it again. Look at the profile before you publish it another way.";
+    case "already_published":
+      return "An agent reported this post as published, so Retry doesn't send it. Look at the profile before you publish it another way.";
+    case "retry_partly_published":
+      return "An agent has just reported this post as published for some of its profiles. Reload the page to see what is still open.";
     case "repost_may_be_out":
       return "This repost may be out, so Signals doesn't send it again. Look at the activity of your profile on LinkedIn: if the repost is there, give the agent its link; if not, ask for a new draft of it and approve that.";
     case "retry_stalled":
-      return "The last attempt hasn't reported anything for a long time. Check in RealTimeX that no agent is working on this post. Then choose Mark failed here, and press Retry again.";
+      return "An attempt of this post hasn't reported anything for a long time. Check in RealTimeX that no agent is working on this post. Then choose Mark failed here, and press Retry again.";
     case "retry_in_progress":
       return "This post is already being sent. Reload the page to see how it stands.";
     case "retry_not_failed":

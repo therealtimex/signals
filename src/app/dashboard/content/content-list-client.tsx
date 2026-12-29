@@ -45,9 +45,11 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { usePublishJobs } from "@/hooks/use-publish-jobs";
+import { usePublishJobs, type PublishJobSummary } from "@/hooks/use-publish-jobs";
 import type { ContentItemWithPost } from "@/lib/db/types";
-import { MAY_BE_OUT, RETRY_UNANSWERED, retryErrorMessage } from "@/lib/publish/client-errors";
+import {
+  MAY_BE_OUT, markFailedErrorMessage, recordedElsewhereMessage, RETRY_UNANSWERED, retryErrorMessage,
+} from "@/lib/publish/client-errors";
 import { PLATFORM_SHORT_LABELS } from "@/lib/platforms/capabilities";
 import {
   getEngagementMetrics,
@@ -160,6 +162,26 @@ function TargetStatusBadge({ target }: { target: PublishJobTarget }) {
   return <Badge variant="neutral" title={detail} aria-label={`${label}: ${detail}`}><Clock />{label}</Badge>;
 }
 
+/** The address of the post that is recorded for a profile of this job, on this attempt or on another one. */
+function recordedPostOf(item: ContentItemWithPost, job: PublishJobSummary | null | undefined): string | null {
+  for (const { platform, platformUrl, alreadyPublished } of job?.targets ?? []) {
+    const url = alreadyPublished?.platformUrl ?? platformUrl;
+    if (url) return resolveContentPostUrl(platform, { platformUrl: url });
+  }
+  return resolveContentPostUrl(resolveContentPlatform(item), item.post);
+}
+
+/**
+ * Whether a post is recorded for the last job, although the post isn't shown as published. Its text was changed since,
+ * or another attempt was reported. Retry would always be refused.
+ */
+function isRecorded(item: ContentItemWithPost, job: PublishJobSummary | null | undefined): boolean {
+  if (!job || !["failed", "completed", "partial"].includes(job.status)) return false;
+  if (job.status === "failed" && !job.publishedEverywhere) return false;
+  const isEndedBySignals = job.status === "failed" && job.targets?.some(({ alreadyPublished }) => alreadyPublished);
+  return Boolean(isEndedBySignals) || (item.status === "failed" && !isFromWritingWorkflow(item.platformData));
+}
+
 function ContentListInner({
   content,
   total,
@@ -177,6 +199,7 @@ function ContentListInner({
   const [sentBanner, setSentBanner] = useState<SentBanner | null>(null);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [retryProblem, setRetryProblem] = useState<{ itemId: string; jobId: string; message: string } | null>(null);
+  const [markProblem, setMarkProblem] = useState<{ itemId: string; jobId?: string; message: string } | null>(null);
 
   const contentIds = useMemo(() => content.map((item) => item.id), [content]);
   const { jobsByItemId, fetchJobs, checkTerminalTransitions } = usePublishJobs(contentIds);
@@ -235,6 +258,7 @@ function ContentListInner({
     if (!job) return;
     setActionLoading(`retry-${itemId}`);
     setRetryProblem(null);
+    setMarkProblem(null);
     try {
       const response = await fetch(`/api/content/publish-jobs/${job.id}/retry`, { method: "POST" });
       const data = response.ok ? await response.json() : await response.json().catch(() => ({}));
@@ -256,13 +280,21 @@ function ContentListInner({
     }
   }
 
-  async function markJobFailed(jobId: string) {
-    setActionLoading(`fail-${jobId}`);
+  async function markJobFailed(itemId: string, jobId: string) {
+    setActionLoading(`fail-${itemId}`);
     setRetryProblem(null);
+    setMarkProblem(null);
+    const lastJobId = jobsByItemId[itemId]?.id;
     try {
-      await fetch(`/api/content/publish-jobs/${jobId}/fail`, { method: "POST" });
+      const response = await fetch(`/api/content/publish-jobs/${jobId}/fail`, { method: "POST" });
+      if (!response.ok) {
+        const { errorCode } = await response.json().catch(() => ({}));
+        setMarkProblem({ itemId, jobId: lastJobId, message: markFailedErrorMessage(errorCode) });
+      }
       await fetchJobs();
       router.refresh();
+    } catch {
+      setMarkProblem({ itemId, jobId: lastJobId, message: markFailedErrorMessage(null) });
     } finally {
       setActionLoading(null);
     }
@@ -322,7 +354,7 @@ function ContentListInner({
         destructive: true,
         disabled: loading,
         onSelect: () => {
-          if (job?.id) void markJobFailed(job.id);
+          if (job?.stalledJobId) void markJobFailed(item.id, job.stalledJobId);
         },
       },
     };
@@ -332,16 +364,23 @@ function ContentListInner({
       hasRetryPayload: Boolean(job?.payload),
       hasThread: Boolean(job?.rtxThreadSlug && job.id),
       hasPlatformUrl: Boolean(platformUrl),
-      stale: Boolean(job?.stale),
-      hasJob: Boolean(job?.id),
-      editorLosesPart: job?.status === "failed" && isMoreThanText(job.payload),
+      hasStalledJob: Boolean(job?.stalledJobId),
+      isRecorded: isRecorded(item, job),
+      editorLosesPart: (job?.status === "failed" || item.status === "failed") && isMoreThanText(job?.payload),
       fromWritingWorkflow: isFromWritingWorkflow(item.platformData),
     }).map((kind) => actionDefinitions[kind]);
   }
 
-  /** Why Retry isn't offered on a failed post of the writing workflow, and what to do instead. */
-  function writingNote(item: ContentItemWithPost): string | null {
+  /** Why Retry isn't offered on a post, and what to do instead. */
+  function noteOf(item: ContentItemWithPost): string | null {
     const job = jobsByItemId[item.id];
+    if (isRecorded(item, job) && (item.status === "failed" || item.status === "approved")) {
+      return recordedElsewhereMessage({
+        // A failed post whose last job is published was changed since.
+        isOther: job?.status !== "failed" || job.publishedAsOther,
+        isForEditor: item.status === "failed" && !isFromWritingWorkflow(item.platformData) && !isMoreThanText(job?.payload),
+      });
+    }
     if (!job?.payload || !isFromWritingWorkflow(item.platformData)) return null;
     const status = shownStatus(item.status, job.targets);
     if (status === "unconfirmed") return retryErrorMessage({ errorCode: "repost_may_be_out" });
@@ -473,12 +512,14 @@ function ContentListInner({
                 const job = jobsByItemId[item.id];
                 const threadCount = item.threadId ? threadCounts.get(item.threadId) ?? 0 : 0;
                 const actions = rowActions(item);
-                const note = writingNote(item);
-                // A message is about one attempt, and only while the post can still be sent again.
+                const note = noteOf(item);
+                const recorded = note && (job?.publishedEverywhere || isRecorded(item, job)) ? recordedPostOf(item, job) : null;
+                // A message ends with the next attempt. One of Retry also ends when the post can't be sent again, and one
+                // of Mark failed when it is published.
                 const problem =
                   retryProblem?.itemId === item.id && retryProblem.jobId === job?.id && actions.some(({ label }) => label === "Retry")
                     ? retryProblem.message
-                    : null;
+                    : markProblem?.itemId === item.id && markProblem.jobId === job?.id && item.status !== "published" ? markProblem.message : null;
                 return (
                   <TableRow
                     key={item.id}
@@ -528,7 +569,25 @@ function ContentListInner({
                           )}
                         </div>
                         {problem && <p role="alert" className="text-sm break-words text-danger">{problem}</p>}
-                        {note && <p className="text-sm break-words text-muted-foreground">{note}</p>}
+                        {note && (
+                          <p className="text-sm break-words text-muted-foreground">
+                            {note}
+                            {recorded && (
+                              <>
+                                {" "}
+                                <a
+                                  href={recorded}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="underline underline-offset-2 hover:text-foreground"
+                                  onClick={(event) => event.stopPropagation()}
+                                >
+                                  Open the published post
+                                </a>
+                              </>
+                            )}
+                          </p>
+                        )}
                       </div>
                     </TableCell>
                     <TableCell className="align-top whitespace-normal">

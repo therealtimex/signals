@@ -13,19 +13,35 @@ export type PublishJobSummary = {
     platforms: PublishPlatformTarget[];
     mediaAssetIds: string[];
     kind?: PublishJobKind;
+    sourcePostUrl?: string;
     threadTexts?: string[];
   };
   rtxWorkspaceSlug: string | null;
   rtxThreadSlug: string | null;
   stale: boolean;
+  /** The attempt of this post that hasn't reported anything for a long time: this job or an earlier one. */
+  stalledJobId: string | null;
+  /** An attempt of this post waits or runs: this job or an earlier one. */
+  hasOpenAttempt: boolean;
   /** An agent reported the post as published for every profile of this job, on this attempt or on another one. */
   publishedEverywhere: boolean;
+  /** Every attempt that is reported as published had another text or other media than this job. */
+  publishedAsOther: boolean;
   threadPath: string | null;
   error?: string | null;
   errorCode?: string | null;
 };
 
+type DerivedKey = "stalledJobId" | "hasOpenAttempt" | "publishedAsOther";
+
 const POLL_MS = 5000;
+const isOpen = ({ status }: { status: string }) => status === "queued" || status === "publishing";
+
+const contentOf = ({ payload }: Pick<PublishJobSummary, "payload">) =>
+  JSON.stringify([
+    payload?.kind ?? "original", payload?.sourcePostUrl ?? "", payload?.text?.trim() ?? "", payload?.threadTexts ?? [], payload?.mediaAssetIds ?? [],
+  ]);
+const isSamePost = (one: Pick<PublishJobSummary, "payload">, other: Pick<PublishJobSummary, "payload">) => contentOf(one) === contentOf(other);
 
 /**
  * The last publish job of each item: null when it has none, undefined while that isn't known. A read that fails
@@ -42,7 +58,15 @@ export function usePublishJobs(contentItemIds: string[]) {
           const res = await fetch(`/api/content/publish-jobs?contentItemId=${encodeURIComponent(id)}`);
           if (!res.ok) return [id, undefined] as const;
           const data = await res.json();
-          const latest = (data.jobs?.[0] ?? null) as PublishJobSummary | null;
+          const jobs = (data.jobs ?? []) as Omit<PublishJobSummary, DerivedKey>[];
+          const latest = jobs[0]
+            ? {
+                ...jobs[0],
+                stalledJobId: jobs.find(({ stale }) => stale)?.id ?? null,
+                hasOpenAttempt: jobs.some(isOpen),
+                publishedAsOther: !jobs.some((job) => job.targets.some(({ status }) => status === "published") && isSamePost(job, jobs[0])),
+              }
+            : null;
           return [id, latest] as const;
         } catch {
           return [id, undefined] as const;
@@ -64,7 +88,7 @@ export function usePublishJobs(contentItemIds: string[]) {
 
   const needsPolling = contentItemIds.some((id) => {
     const job = jobsByItemId[id];
-    return job === undefined || job?.status === "queued" || job?.status === "publishing";
+    return job === undefined || Boolean(job?.hasOpenAttempt);
   });
 
   useEffect(() => {
@@ -89,14 +113,15 @@ export function usePublishJobs(contentItemIds: string[]) {
             job.status === "failed" ||
             job.status === "superseded")
         ) {
-          terminal.add(id);
+          // An earlier attempt that ends later changes the post, too.
+          terminal.add(`${id} ${job.hasOpenAttempt}`);
         }
       }
       const prev = prevTerminalRef.current;
       let transitioned = false;
-      for (const id of terminal) {
-        if (!prev.has(id)) {
-          const job = jobsByItemId[id];
+      for (const key of terminal) {
+        if (!prev.has(key)) {
+          const job = jobsByItemId[key.split(" ")[0]];
           if (job && (job.status === "completed" || job.status === "partial" || job.status === "failed")) {
             transitioned = true;
           }

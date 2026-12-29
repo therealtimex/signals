@@ -219,12 +219,48 @@ describe("retryPublishJob (#823)", () => {
       await invokeAgentTool("complete_publish", {
         jobId: second.jobId, platform: "x", success: false, error: "The page didn't load", errorCode: "timeout",
       });
-      expect(getContentItem(itemId)?.status).toBe("failed");
+      expect(getContentItem(itemId)?.status).toBe("published");
       rtx.mockClear();
       expect(await retry(second.jobId)).toMatchObject({ success: false, errorCode: "retry_published", httpStatus: 409 });
       expect(listPublishJobsForContentItem(itemId)).toHaveLength(2);
-      expect(getContentItem(itemId)?.status).toBe("failed");
+      expect(getContentItem(itemId)?.status).toBe("published");
       expect(rtx).not.toHaveBeenCalled();
+    });
+
+    it("sends nothing when the failed profile was merged into the published one", async () => {
+      const [one, two] = [profile("x", "@one"), profile("x", "@two")];
+      const { jobId } = twoAttempts([["x", one.id]], [["x", two.id]]);
+      db.update(platformTargets).set({ status: "merged", mergedIntoTargetId: one.id }).where(eq(platformTargets.id, two.id)).run();
+      expect(await retry(jobId)).toMatchObject({ errorCode: "retry_published" });
+      expect(rtx).not.toHaveBeenCalled();
+    });
+
+    it("knows the report of any attempt, not only of the one before", async () => {
+      const [one, linkedin] = [profile("x", "@one"), profile("linkedin", "in/one")];
+      const { itemId } = twoAttempts([["x", one.id]], [["x", one.id]]);
+      const later = (targets: PublishJobTarget[]) => {
+        const platforms = [...new Set(targets.map(({ platform }) => platform))];
+        const { id } = createPublishJob({
+          contentItemId: itemId, platforms, targets, payload: { kind: "original", text: "Hello", mediaAssetIds: [], platforms, composedAt: 30 },
+        });
+        markPublishJobLaunchFailed(id, "No", "launch_failed");
+        return id;
+      };
+      const x: PublishJobTarget = { platform: "x", targetId: one.id, status: "failed" };
+      expect(await retry(later([x]))).toMatchObject({ errorCode: "retry_published" });
+      expect(rtx).not.toHaveBeenCalled();
+      const both = later([x, { platform: "linkedin", targetId: linkedin.id, status: "failed" }]);
+      expect(await retry(both)).toMatchObject({ success: true, payload: { platforms: ["linkedin"] } });
+      expect(newest(itemId).targetsParsed.map(({ targetId }) => targetId)).toEqual([linkedin.id]);
+    });
+
+    it.each(["pending", "publishing"] as const)("sends to another profile that the failed job shows as %s", async (status) => {
+      const [x, linkedin] = [profile("x", "@one"), profile("linkedin", "in/one")];
+      const { itemId, jobId } = twoAttempts([["x", x.id]], [["x", x.id], ["linkedin", linkedin.id]]);
+      const targets: PublishJobTarget[] = [{ platform: "x", targetId: x.id, status }, { platform: "linkedin", targetId: linkedin.id, status }];
+      db.update(publishJobs).set({ targets: JSON.stringify(targets) }).where(eq(publishJobs.id, jobId)).run();
+      expect(await retry(jobId)).toMatchObject({ success: true, payload: { platforms: ["linkedin"] } });
+      expect(newest(itemId).targetsParsed.map(({ targetId }) => targetId)).toEqual([linkedin.id]);
     });
 
     it("sends nothing to the same profile, also when that attempt was replaced or the profile was merged since", async () => {
@@ -466,7 +502,7 @@ describe("retryErrorMessage", () => {
 
   it.each([
     "standalone", "permission_required", "terminal_dispatch_required", "rtx_unavailable", "launch_failed", "invalid_target",
-    "connection_unavailable", "writing_approval_required", "writing_artifact_stale", "retry_text_changed", "retry_published",
+    "connection_unavailable", "writing_approval_required", "writing_artifact_stale", "retry_text_changed", "retry_published", "retry_partly_published",
     "retry_stalled", "retry_in_progress", "retry_not_failed", "retry_outdated", "repost_may_be_out", "invalid_status", "not_found",
     "capability_unsupported", "invalid_request", "another_code", undefined,
   ])("tells the person what to do for %s, and shows nothing of the raw reason", (errorCode) => {

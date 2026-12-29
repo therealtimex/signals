@@ -8,11 +8,15 @@ export async function POST(_req: Request, context: RouteContext) {
   const { id } = await context.params;
   const job = getPublishJobById(id);
   if (!job) {
-    return NextResponse.json({ success: false, error: "Publish job not found" }, { status: 404 });
+    return NextResponse.json({ success: false, error: "Publish job not found", errorCode: "not_found" }, { status: 404 });
   }
   if (!job.stale) {
     return NextResponse.json(
-      { success: false, error: "Only stale queued/publishing jobs can be marked failed" },
+      {
+        success: false,
+        error: "Only stale queued/publishing jobs can be marked failed",
+        errorCode: job.status === "queued" || job.status === "publishing" ? "job_not_stale" : "job_ended",
+      },
       { status: 400 }
     );
   }

@@ -25,8 +25,10 @@ interface ContentRowActionOptions {
   hasRetryPayload: boolean;
   hasThread: boolean;
   hasPlatformUrl: boolean;
-  stale: boolean;
-  hasJob: boolean;
+  /** An attempt of this post, the last or an earlier one, hasn't reported anything for a long time. */
+  hasStalledJob: boolean;
+  /** A post is recorded for every profile of the last job, or that job is published and the text was changed since. */
+  isRecorded?: boolean;
   /** The last job failed, and the editor would send only a part of it. */
   editorLosesPart?: boolean;
   /** Retry would always be refused. */
@@ -38,18 +40,22 @@ export function getContentRowActionKinds({
   hasRetryPayload,
   hasThread,
   hasPlatformUrl,
-  stale,
-  hasJob,
+  hasStalledJob,
+  isRecorded = false,
   editorLosesPart = false,
   fromWritingWorkflow = false,
 }: ContentRowActionOptions): ContentRowActionKind[] {
   const actions: ContentRowActionKind[] = [];
 
   if (status === "draft") actions.push(editorLosesPart && !fromWritingWorkflow ? "retry" : "edit");
-  if (status === "failed" && hasRetryPayload && !fromWritingWorkflow) actions.push("retry");
+  if (status === "failed" && hasRetryPayload && !fromWritingWorkflow) {
+    // Retry would always be refused then. The editor sends the text as the person has it now.
+    if (!isRecorded) actions.push("retry");
+    else if (!editorLosesPart) actions.push("edit");
+  }
   if (hasThread) actions.push("open-thread");
   if (hasPlatformUrl) actions.push("open-platform");
-  if ((status === "failed" || stale) && hasJob) actions.push("mark-failed");
+  if (hasStalledJob) actions.push("mark-failed");
 
   return actions;
 }
