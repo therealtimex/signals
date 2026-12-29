@@ -12,6 +12,7 @@ import { archiveContact, createContact, getContactById, updateContact } from "@/
 import { createIdentity, updateIdentity } from "@/lib/db/queries/identities";
 import { createOrg, ensureOrgByName } from "@/lib/db/queries/orgs";
 import { mergeOrgs } from "@/lib/orgs/dedupe/merge";
+import { listRejectedCompanies, logUnlinked } from "@/lib/orgs/rejected-links";
 import { assembleRunbookEvidence } from "@/lib/db/queries/runbook-evidence";
 import { completeRunbookJob, startRunbookJob } from "@/lib/db/queries/runbook-jobs";
 import { contactEmployments, contactIdentities, contactRunbooks, interactions, orgIdentities, orgs } from "@/lib/db/schema";
@@ -239,6 +240,17 @@ describe("applying a runbook's suggested changes", () => {
       { field: "title", outcome: "already_applied" },
     ]);
     expect(getContactById(contactId)).toMatchObject({ company: "Weekly Post", title: "Editor at large" });
+  });
+
+  it("a confirmed company that was rejected for the contact comes back (#747)", async () => {
+    const { contactId, runbookId } = researched([COMPANY], "shared", (person) => {
+      const orgId = ensureOrgByName(COMPANY.liveValue).id;
+      logUnlinked({ contactId: person.contactId, orgId, mode: "remove", by: "agent", jobs: [], reason: "Another Ann" });
+      expect(listRejectedCompanies(person.contactId, { showPrivate: true })).toHaveLength(1);
+    });
+    expect((await apply(contactId, runbookId, [COMPANY])).status).toBe(200);
+    expect(getContactById(contactId)?.company).toBe(COMPANY.liveValue);
+    expect(listRejectedCompanies(contactId, { showPrivate: true })).toEqual([]);
   });
 
   it("another spelling of the contact's own organization counts as applied", async () => {
