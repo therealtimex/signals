@@ -167,7 +167,7 @@ export class PlatformAccountConflictError extends Error {
   }
 }
 
-/** What a contact route answers then, whoever has the account: it doesn't say who that is. */
+/** What a contact route answers then, whoever has the account. */
 export const PLATFORM_ACCOUNT_TAKEN = "This platform account is already on a contact or company in Signals.";
 
 /** An organization has the account (the class above), or a contact (the unique index on accounts, no other one). */

@@ -169,10 +169,10 @@ describe("an account that is already in Signals", () => {
 
   it.each<[string, () => void]>([
     ["a contact", onContact],
-    ["a contact with a private address", () => void createIdentity({ contactId: createContact({ name: "Ida Reed", channels: [{ channelType: "email", value: "ida@example.com", scope: "local_only" }] }).id, ...account })],
+    ["a contact with an email address", () => void createIdentity({ contactId: createContact({ name: "Ida Reed", channels: [{ channelType: "email", value: "ida@example.com", scope: "local_only" }] }).id, ...account })],
     ["a company", onCompany("shared")],
-    ["a private company", onCompany("local_only")],
-  ])("gets the same answer from both routes when %s has it", async (_who, hold) => {
+    ["another company", onCompany("local_only")],
+  ])("is refused by both routes with one sentence when %s has it", async (_who, hold) => {
     hold();
     const { id } = createContact({ name: "Ada King" });
     const answers = [
