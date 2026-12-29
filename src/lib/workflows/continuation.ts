@@ -1,7 +1,7 @@
 /**
  * Which runs can be continued (#850), and the one run that continues each.
  *
- * The workflows are listed by name: their agents read and store, and send nothing. The id of the new
+ * The workflows are listed by name: their agents read and store, and send no messages. The id of the new
  * run follows from the earlier one, so its row can be there only once.
  */
 import { createHash } from "node:crypto";
@@ -119,7 +119,7 @@ const OTHER_KIND = "This kind of run can't be continued. You can start it again.
 const NOTHING_TO_CONTINUE = "Only a run that failed, was cancelled or ended incomplete can be continued.";
 
 export const CONTINUED_RUN_FINISHED =
-  "The run that this one continues has finished after all, so Signals cancelled this one. No agent got it.";
+  "An earlier run has finished after all, so Signals cancelled this one. No agent got it.";
 export const WORKFLOW_CHANGED =
   "The workflow was changed while this run waited to continue another one, so Signals cancelled it. No agent got it.";
 
@@ -135,15 +135,28 @@ export function describeRunEnd(run: WorkflowRun): string {
   return isWaitingRun(run) ? "waits for its turn" : "is under way";
 }
 
-function readSubjectRefusal(run: WorkflowRun, config: Record<string, unknown>): Refusal | null {
-  for (const [key, what] of [["contactId", "contact"], ["orgId", "company"]] as const) {
+const SUBJECTS = [["contactId", "contact"], ["orgId", "company"]] as const;
+
+/** Why no run may work on this contact or company any more, as the first half of a sentence. */
+function describeLostSubject(config: Record<string, unknown>): string | null {
+  for (const [key, what] of SUBJECTS) {
     const id = config[key];
     if (typeof id !== "string") continue;
     const contact = key === "contactId" ? getContactById(id) : undefined;
     const org = key === "orgId" ? getOrgById(id) : undefined;
-    if (contact?.isSelf) return { reason: "This contact is you, so the run can't be continued." };
+    if (contact?.isSelf) return "This contact is you";
     const isThere = (contact && !isContactArchived(contact.metadata)) || (org && !mergedIntoOrgId(org.metadata));
-    if (!isThere) return { reason: `This ${what} was deleted, merged or archived, so the run can't be continued.` };
+    if (!isThere) return `This ${what} was deleted, merged or archived`;
+  }
+  return null;
+}
+
+function readSubjectRefusal(run: WorkflowRun, config: Record<string, unknown>): Refusal | null {
+  const lost = describeLostSubject(config);
+  if (lost) return { reason: `${lost}, so the run can't be continued.` };
+  for (const [key, what] of SUBJECTS) {
+    const id = config[key];
+    if (typeof id !== "string") continue;
     const underWay = db.select({ id: workflowRuns.id }).from(workflowRuns).where(and(
       eq(workflowRuns.templateId, run.templateId!),
       inArray(workflowRuns.status, ["pending", "running", "paused"]),
@@ -189,7 +202,7 @@ export function readContinuation(run: WorkflowRun): Continuation {
 
 /**
  * Why a run that waits to continue another one isn't sent any more: an earlier one reported a complete end
- * after all, or the workflow was changed. Null for every other run.
+ * after all, the contact or company is gone, or the workflow was changed. Null for every other run.
  */
 export function readReasonNotToSend(run: WorkflowRun): string | null {
   const earlier = listEarlierRuns(run.config);
@@ -197,6 +210,8 @@ export function readReasonNotToSend(run: WorkflowRun): string | null {
   if (earlier.some(isComplete)) return CONTINUED_RUN_FINISHED;
   const template = run.templateId ? getTemplate(run.templateId) : undefined;
   const sent = readRunStart(run.config)?.config ?? {};
+  const lost = describeLostSubject(sent);
+  if (lost) return `${lost}, so Signals cancelled this run. No agent got it.`;
   return template && !isWorkflowAsBefore(template, sent, earlier) ? WORKFLOW_CHANGED : null;
 }
 

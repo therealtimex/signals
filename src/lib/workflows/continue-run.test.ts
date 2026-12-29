@@ -528,7 +528,7 @@ describe("continuing a run", () => {
     expect(briefOf(-1)).toContain("This conversation shows the earlier work only if it holds the earlier run.");
   });
 
-  it("tells the agent what the earlier runs stored, and what is left of the limit over all of them", async () => {
+  it("tells the agent what Signals knows of the earlier runs, and what is left of the limit over all of them", async () => {
     const old = await ended("failed", { config: { maxResults: 5 } });
     const contactIds = made(2, old.id);
     const orgId = createOrg({ name: "Private Company" }).id;
@@ -549,7 +549,7 @@ describe("continuing a run", () => {
     for (const id of contactIds) expect(section).toContain(id);
     expect(section).toContain(`Companies created: 1. Ids: ${orgId}.`);
     expect(section).toContain("at most 5 new contacts. The earlier ones created 3, so 2 are left. This number replaces the one in the runtime config.");
-    expect(section).toContain("Company signals logged: 1.");
+    expect(section).toContain("Company signals logged with the ID of an earlier run: 1. There can be more.");
     expect(section).not.toContain("Private");
     expect(briefOf(0)).not.toContain("continues an earlier one");
   });

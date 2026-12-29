@@ -81,9 +81,9 @@ function ContinueButton({ runId }: { runId: string }) {
           <AlertDialogHeader>
             <AlertDialogTitle>Continue this run?</AlertDialogTitle>
             <AlertDialogDescription>
-              Signals starts a new run with the same input, normally in the same conversation. It tells the agent
-              what this run has stored, so that the agent can go on from there. A limit you set holds for all these runs
-              together. If the agent is busy, the new run waits for its turn.
+              Signals starts a new run with the same input, normally in the same conversation. It normally tells
+              the agent which contacts and shared companies this run has created, and that a limit you set holds for all
+              these runs together. If the agent is busy, the new run waits for its turn.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

@@ -74,12 +74,12 @@ export function buildContinuedRunSection(templateName: string, config: string | 
   )).get()?.value ?? 0;
   return [
     "## This run continues an earlier one",
-    "A person asked for this on the page of the earlier run. Go on from where it stopped. This is what Signals has stored from it:",
+    "A person asked for this on the page of the earlier run. Go on from where it stopped. This is what Signals knows of it:",
     ...earlier.slice(0, MAX_RUNS).map((run) => `- Earlier run ${run.id}, which ${describeRunEnd(run)}.`),
     earlier.length > MAX_RUNS ? `- And ${earlier.length - MAX_RUNS} more earlier runs.` : null,
     listIds("Contacts created", contactIds),
     listIds("Companies created", orgIds),
-    `- Company signals logged: ${signals}.`,
+    `- Company signals logged with the ID of an earlier run: ${signals}. There can be more.`,
     describeLimit(templateName, parseWorkflowRunConfig(config), earlier, contactIds.length),
     "",
     "- Don't create these contacts and companies again, and don't report them as created by this run.",

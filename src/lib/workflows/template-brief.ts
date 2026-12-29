@@ -244,7 +244,7 @@ export function buildAgentWorkflowBrief(input: {
   sourcePreparation?: SnowballSourcePreparation | null;
   /** The contact's fresh runbook (#733), for this run's agent only: it can be private. */
   contactRunbook?: ContactRunbookView | null;
-  /** For a run that continues another one (#850): what the earlier runs stored, and what is left. */
+  /** For a run that continues another one (#850): what Signals knows of the earlier runs, and what is left. */
   continuedRunSection?: string | null;
 }): string {
   const category = CATEGORY_LABELS[input.template.templateType] ?? input.template.templateType;
