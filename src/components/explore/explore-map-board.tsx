@@ -8,8 +8,10 @@ import { ExploreMapCanvas } from "@/components/explore/explore-map-force-graph";
 import { ExploreMapToolbar } from "@/components/explore/explore-map-toolbar";
 import { ExploreMapChoice, type ChoiceMode } from "@/components/explore/explore-map-choice";
 import {
+  addChosen,
   listExploreMapNiches,
   listExploreMapPeople,
+  toggleChosen,
   type ChosenPeople,
   type ExploreMapLayers,
 } from "@/components/explore/explore-map-utils";
@@ -50,16 +52,13 @@ export function ExploreMapBoard({
   const handleContactClick = (contactId: string) => {
     if (mode === "off") return onContactClick(contactId);
     const person = people.find(({ id }) => id === contactId);
-    if (!person) return;
-    const next = new Map(chosen);
-    if (!next.delete(contactId)) next.set(contactId, person.name);
-    onChosenChange(next);
+    if (person) onChosenChange(toggleChosen(chosen, person));
   };
   const addArea = (contactIds: string[]) => {
     const inside = people.filter(({ id }) => contactIds.includes(id));
     // With nobody in it, the next drag draws another one.
     if (inside.length === 0) return;
-    onChosenChange(new Map([...chosen, ...inside.map(({ id, name }) => [id, name] as const)]));
+    onChosenChange(addChosen(chosen, inside));
     setMode("choose");
   };
 

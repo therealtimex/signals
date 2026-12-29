@@ -17,6 +17,12 @@ export type ChoiceMode = "off" | "choose" | "area";
 /** Over the drawn map, a see-through button can't be read. */
 const OVER_MAP = "dark:bg-background dark:hover:bg-accent";
 
+function ModeButton({ isOn, ...props }: { isOn: boolean; onClick: () => void; children: string }) {
+  return (
+    <Button variant={isOn ? "default" : "outline"} size="sm" className={cn(!isOn && OVER_MAP)} aria-pressed={isOn} {...props} />
+  );
+}
+
 function NewLaunchButton({ contactIds }: { contactIds: string[] }) {
   const router = useRouter();
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -61,26 +67,14 @@ export function ExploreMapChoice({
   const isOn = mode !== "off";
   return (
     <div className="pointer-events-none absolute inset-x-4 bottom-4 z-10 flex flex-wrap items-center gap-2 *:pointer-events-auto">
-      <Button
-        variant={isOn ? "default" : "outline"}
-        size="sm"
-        className={cn(!isOn && OVER_MAP)}
-        aria-pressed={isOn}
-        onClick={() => onModeChange(isOn ? "off" : "choose")}
-      >
+      <ModeButton isOn={isOn} onClick={() => onModeChange(isOn ? "off" : "choose")}>
         Choose people
-      </Button>
+      </ModeButton>
       {isOn ? (
         <>
-          <Button
-            variant={mode === "area" ? "default" : "outline"}
-            size="sm"
-            className={cn(mode !== "area" && OVER_MAP)}
-            aria-pressed={mode === "area"}
-            onClick={() => onModeChange(mode === "area" ? "choose" : "area")}
-          >
+          <ModeButton isOn={mode === "area"} onClick={() => onModeChange(mode === "area" ? "choose" : "area")}>
             Draw an area
-          </Button>
+          </ModeButton>
           <ExplorePeopleDialog people={people} chosen={chosen} onChosenChange={onChosenChange}>
             <Button variant="outline" size="sm" className={OVER_MAP}>
               List

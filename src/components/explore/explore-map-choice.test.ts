@@ -145,13 +145,16 @@ describe("choosing people on the map", () => {
     expect(dialog()!.textContent).toContain("1 person chosen");
   });
 
-  it("saves exactly the chosen people on Create and nothing before", async () => {
+  it("saves exactly the chosen people on Create, and nothing before or on Cancel", async () => {
     await press("Choose people");
     await click(ids.Bo);
     await click(ids.Ana);
     await press("New launch for 2 people");
     expect(dialog()!.textContent).toContain("For 2 people you chose on the map.");
     expect(dialog()!.textContent).not.toContain("A simulation takes");
+    await press("Cancel");
+    expect(dialog()).toBeNull();
+    await press("New launch for 2 people");
     await type("#launch-name", "Spring launch");
     expect(saved()).toEqual([]);
     await press("Create");
@@ -159,16 +162,6 @@ describe("choosing people on the map", () => {
       ["Spring launch", "draft", { contactIds: [ids.Bo, ids.Ana] }],
     ]);
     expect(router.push).toHaveBeenCalledWith(`/dashboard/launches/${saved()[0].id}`);
-  });
-
-  it("Cancel saves nothing and keeps the choice", async () => {
-    await press("Choose people");
-    await click(ids.Ana);
-    await press("New launch for 1 person");
-    await press("Cancel");
-    expect(dialog()).toBeNull();
-    expect(saved()).toEqual([]);
-    expect(map().chosen.size).toBe(1);
   });
 
   it("keeps the choice when the map is loaded again, without a person who became the owner", async () => {

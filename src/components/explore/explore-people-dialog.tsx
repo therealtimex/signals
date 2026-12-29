@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState, type ReactNode } from "react";
-import type { ChosenPeople, ExploreMapPerson } from "@/components/explore/explore-map-utils";
+import { addChosen, toggleChosen, type ChosenPeople, type ExploreMapPerson } from "@/components/explore/explore-map-utils";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -43,12 +43,6 @@ export function ExplorePeopleDialog({ people, chosen, onChosenChange, children }
     [person.name, ...person.nicheNames].some((text) => fold(text).includes(wanted)),
   );
 
-  const toggle = (person: ExploreMapPerson) => {
-    const next = new Map(chosen);
-    if (!next.delete(person.id)) next.set(person.id, person.name);
-    onChosenChange(next);
-  };
-
   return (
     <Dialog>
       <DialogTrigger asChild>{children}</DialogTrigger>
@@ -68,7 +62,7 @@ export function ExplorePeopleDialog({ people, chosen, onChosenChange, children }
           <Button
             variant="outline"
             disabled={shown.length === 0}
-            onClick={() => onChosenChange(new Map([...chosen, ...shown.map(({ id, name }) => [id, name] as const)]))}
+            onClick={() => onChosenChange(addChosen(chosen, shown))}
           >
             Choose all {shown.length} shown
           </Button>
@@ -80,7 +74,7 @@ export function ExplorePeopleDialog({ people, chosen, onChosenChange, children }
                 id={`${id}-${person.id}`}
                 className="mt-0.5"
                 checked={chosen.has(person.id)}
-                onCheckedChange={() => toggle(person)}
+                onCheckedChange={() => onChosenChange(toggleChosen(chosen, person))}
               />
               <label htmlFor={`${id}-${person.id}`} className="min-w-0 flex-1 wrap-anywhere">
                 {person.name.trim() || "Contact without a name"}
