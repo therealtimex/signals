@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  contactListFiltersToSearchParams,
   contactListHasProvenanceFilters,
   describeContactListFilterChips,
   formatContactListCountLabel,
@@ -51,6 +52,17 @@ describe("contact list filter state", () => {
     expect(next.enrichmentTier).toBeUndefined();
     expect(next.minEnrichmentScore).toBeUndefined();
     expect(next.maxEnrichmentScore).toBeUndefined();
+  });
+
+  it("keeps niche, what is missing and fit tier in the address, and shows each as a chip", () => {
+    const filters = parseContactListFilterState({ niche: "n1", missing: "email", fitTier: "unknown" });
+    expect(contactListFiltersToSearchParams(filters).toString()).toBe("niche=n1&missing=email&fitTier=unknown");
+    const labels = (nicheName?: string) => describeContactListFilterChips(filters, { nicheName }).map(({ label }) => label);
+    expect(labels("Tea fair")).toEqual(["Niche: Tea fair", "Missing: Email address", "Fit: Unknown"]);
+    expect(labels()[0]).toBe("Niche: not found");
+    for (const key of ["niche", "missing", "fitTier"] as const) {
+      expect(describeContactListFilterChips(removeContactListFilterKeys(filters, [key])).map(({ id }) => id)).not.toContain(key);
+    }
   });
 
   it("detects provenance-only filters", () => {

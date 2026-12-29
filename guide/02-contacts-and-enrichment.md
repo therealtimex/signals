@@ -218,7 +218,7 @@ Events come in through your terminal agent: it creates them with `upsert_event` 
 
 ## Companies
 
-**Companies** in the sidebar lists your companies, funds and teams, also the ones without linked people. Above the list you can choose, once there are tags or niches:
+**Companies** in the sidebar lists your companies, funds and teams, also the ones without linked people. Above the list you can choose, with tags and niches only once there are any:
 
 - **Tags** — companies that have every tag you tick
 - **Without tags** — companies that have none of the tags you tick, for example the ones that aren't tagged as contacted yet
