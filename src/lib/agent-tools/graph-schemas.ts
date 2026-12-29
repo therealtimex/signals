@@ -219,7 +219,9 @@ export const upsertEdgeSchema = z.object({
   dstId: z.string().min(1),
   edgeType: z.string().min(1),
   weight: z.number().optional(),
-  properties: z.record(z.unknown()).optional(),
+  properties: z.record(z.unknown()).optional().describe(
+    "Replaces the stored properties; on a private edge only with includeLocalOnly: true, otherwise they stay as they are, unless none are stored. For belongs_to_niche, evidenceUrl is the web page that shows the membership; audit_contact_evidence reads it.",
+  ),
   propertiesPrivate: z.record(z.unknown()).optional(),
   scope: z.enum(["shared", "local_only"]).optional().describe(
     "For contact connected_to, explicit local_only narrows every stored orientation in place; omission preserves an existing private connection. A private edge stays private without includeLocalOnly, a private relationship always. New edges use the current type default.",

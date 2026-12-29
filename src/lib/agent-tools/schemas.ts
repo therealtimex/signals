@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { privateFlag } from "@/lib/agent-tools/private-data";
 import { EVIDENCE_ADDRESS_MAX_LENGTH, isEvidenceAddress } from "@/lib/contacts/web-research-page-state";
+import { EVIDENCE_KINDS, EVIDENCE_STATES } from "@/lib/contacts/evidence-states";
 import { PLATFORM_ENUM, PLATFORMS } from "@/lib/db/platforms";
 import { CONTACT_FIT_TIER_ENUM } from "@/lib/contact-fit";
 import {
@@ -65,6 +66,10 @@ export const identityProvenanceInputSchema = z
   .describe(
     "Optional identity provenance. Omit it to leave the stored provenance unchanged; the same or a stronger kind replaces all three fields.",
   );
+
+const requireIdentityEvidenceSchema = z.boolean().optional().describe(
+  "true: a provenance of kind self_declared or agent_verified needs a sourceUrl, an http(s) address without login data; without one, or with login data in it, the call fails with MISSING_DEPENDENCY and writes nothing. An address that isn't http(s), or that Signals recognizes as a sign-in or challenge page, fails with VALIDATION_ERROR, as without this parameter. Signals checks the address only: check yourself what the page shows. inferred, and a call without provenance, go through. An older Signals without this parameter ignores it and writes.",
+);
 
 export const channelInputSchema = z.object({
   id: z.string().min(1).optional(),
@@ -272,6 +277,25 @@ export const getContactSchema = z.object({
   ),
 });
 
+export const auditContactEvidenceSchema = z.object({
+  nicheId: z.string().min(1).optional().describe("Only the members of this niche that query_contacts lists, so no archived ones. A private niche has none without includeLocalOnly."),
+  contactIds: z.array(z.string().trim().min(1)).min(1).max(500).optional().describe(
+    "Only these contacts, at most 500, archived ones too. notFound in the first answer lists the IDs that aren't there. Not together with nicheId.",
+  ),
+  kinds: z.array(z.enum(EVIDENCE_KINDS)).min(1).optional().describe("Only these kinds of statement. Default: all."),
+  states: z.array(z.enum(EVIDENCE_STATES)).min(1).optional().describe(
+    "List the statements in these states, with a page or without. Default: every statement without a page. The counts are the same either way.",
+  ),
+  limit: z.number().int().min(1).max(500).optional().describe(
+    "Default 100, at most 500. A page ends after the contact that reaches it, so it can have a few more statements.",
+  ),
+  cursor: z.string().min(1).optional().describe("nextCursor of the page before, with the same other parameters."),
+  includeLocalOnly: privateFlag("Include private jobs, companies, niches and memberships. Default false."),
+}).strict().refine((input) => !input.nicheId || !input.contactIds, {
+  message: "nicheId and contactIds can't be combined",
+  path: ["contactIds"],
+});
+
 export const getContactArppSchema = getContactSchema.omit({ includeLocalOnly: true, includeEvidence: true, runId: true }).extend({
   includeLocalOnly: privateFlag(
     "Include the contact's private channels and employments in the internal document. Default false.",
@@ -310,8 +334,9 @@ export const createContactSchema = z.object({
   provenance: identityProvenanceInputSchema
     .optional()
     .describe(
-      "Optional provenance for the platform identity created or matched from platform/platformUserId; ignored when no platform identity is given.",
+      "Optional provenance for the platform identity created or matched from platform/platformUserId; ignored when no platform identity is given, but with requireIdentityEvidence self_declared and agent_verified need a page then too.",
     ),
+  requireIdentityEvidence: requireIdentityEvidenceSchema,
   allowUnusualHandle: z.boolean().optional().describe(
     "Accept a handle that passes the platform's syntax but looks like junk: two characters or fewer, or a placeholder such as notwitter or none (#569). Set it only when the value really is the account. It never accepts a URL from another platform or invalid syntax.",
   ),
@@ -555,6 +580,7 @@ export const upsertContactIdentitySchema = z
       "One-use token returned by attest_snowball_linkedin_identity. Required before a Network Snowball run can write a LinkedIn identity.",
     ),
     provenance: identityProvenanceInputSchema.optional(),
+    requireIdentityEvidence: requireIdentityEvidenceSchema,
     allowUnusualHandle: z.boolean().optional().describe(
       "Accept a handle that passes the platform's syntax but looks like junk: two characters or fewer, or a placeholder such as notwitter or none (#569). Set it only when the value really is the account. It never accepts a URL from another platform or invalid syntax.",
     ),

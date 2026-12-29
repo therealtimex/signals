@@ -18,6 +18,7 @@ Invoke body: `{ "tool": "<name>", "input": { ... } }`
 | `query_contacts` | Search/filter active CRM contacts (`email` = exact normalized match, `platformUserId` = exact identity match; `tags[]` = all must match, `nicheId` = `belongs_to_niche` member, `fitTier`, `minFitScore`, `sort: "fitScore"` = best fit first; `name` = same name after normalization, echoed as `nameKey`: compared on Latin letters and digits only (`Đ`/`ø`/`ß`/`Ə`/`Ħ`/`ŋ` folded; a Latin letter it can't fold makes the name match only as typed), so a mixed-script name keys on its Latin part ("张伟 David" matches "David") and a wholly non-Latin name matches by case only; `contactId` = that one contact, archived or not). Each row carries `tags`, `archived`, `mergedIntoContactId` when merged, and ICP fit fields. A private niche matches nobody and private memberships don't count without `includeLocalOnly: true`; the `note` says so in every answer to a `nicheId` |
 | `resolve_platform_claim` | Is a platform account already claimed, by a contact or an org? Use before creating a contact for an imported handle |
 | `get_contact` | Full record by `contactId`, including ICP fit fields (`fitScore`, `fitTier`, `fitProduct`, `fitConfidence`, `fitRationale`, `fitScoreVersion`, `fitScoredAt`), `aliases[]`, per-identity `provenance` (`{kind, sourceUrl, observedAt}` or `null` = unknown), `employments[]` with `isCurrent`, `startedAt`, `endedAt` (unix seconds or `null`), and `events[]` (≤50, newest first, with `roles`) plus `eventsTotal`; with the `runId` of a contact-nurture run also `nextStep` |
+| `audit_contact_evidence` | Which statements about the contacts of a niche (`nicheId`), a list (`contactIds`) or all have a web page as evidence: `counts`, and `statements` without a page with the IDs for a correction. See "Audit the evidence" below |
 | `get_contact_arpp` | Agent-readable ARPP projection by `contactId`; supports `visibility` |
 | `create_contact` | New contact (requires `name`; optional `channels[]`, `employments[]`). Keeps a supplied `headline`, `bio`, `location`, `website` and HTTP(S) `avatarUrl` even without a platform identity; they are shown while no identity has a value for the field. When it reuses a contact (`isExisting: true`), a `title` sent with a company isn't stored on a job at another company |
 | `update_contact` | Overwrite fields on existing contact. A new `company` becomes the current employer and the old one is kept as past (the same employer without `title` keeps its title); clearing `company` ends it without deleting history. An ended stint gets `endedAt` = now unless it had one. `title` alone edits only the current employment (whitespace-only is ignored, `""` clears; no current employment = dropped). Only current employees count as linked to an org (`list_org_contacts { employment: "former" }` lists past ones). `tags` takes a string array, or a string: a JSON array string is stored as that array (`"[]"` clears), `""` clears, any other string is read as `enrich_contact` reads it: a JSON-encoded string is unwrapped first (`"\"gtm\""` → `gtm`), then split on commas (`"gtm, ops"` → two; use an array for a tag with a comma); the string cases that aren't a JSON array are explained in `warnings[]`. A `relationshipGoal` that differs from the stored one starts as `not_started`, unless `relationshipGoalStatus` is sent with it: to keep the old status, send it. Unless it had no status, the stored goal sent again changes neither its status nor its date, and `null` removes the goal with its status. For goal or status updates, include the workflow’s optional `runId`. A tagged goal write returns `CONFLICT` for a settled run or `NOT_FOUND` for an unknown run ID. Setting a non-null status through `update_contact` without a goal returns `VALIDATION_ERROR`. `headline`, `location`, `website` and `bio` are each stored on the one platform identity the value is shown from: the primary identity when it has a value for that field, else the most recently synced identity that has one, else the primary (with none marked primary, the most recently synced one; an identity never synced counts from when it was added). `""`, only spaces or `null` clears it there (the next value by the same rule is then shown). An edit stored on an identity removes the value kept from `create_contact`. With no platform identity the edit is not stored, a value kept from `create_contact` stays, and `warnings[]` names the fields: add one with `upsert_contact_identity`, then send them again. |
@@ -253,7 +254,14 @@ Identity the subject linked themselves (for example from their Luma profile):
 }
 ```
 Provenance strength: `self_declared` > `agent_verified` > `inferred` > null (unknown). The same
-or a stronger kind replaces it; leaving `provenance` out never changes it.
+or a stronger kind replaces it; leaving `provenance` out never changes it. With
+`requireIdentityEvidence: true`, here and in `create_contact`, `self_declared` and `agent_verified` without a
+page in `sourceUrl`, or with login data in its address, fail with `MISSING_DEPENDENCY` and nothing is written;
+`create_contact` asks for the page also without an account. An address that isn't http(s), or that Signals recognizes as a
+sign-in or challenge page, fails with `VALIDATION_ERROR`. Signals checks the address only: look yourself at what the page
+shows before you send it. An older Signals
+ignores the parameter **and writes**; check the tool's parameters first. A stored `platformUrl` stays unless you send
+one, an `identityEvidenceToken`, another `platformHandle` or another `platform`.
 
 **enrich_contact** (fill-gaps — does not overwrite existing fields)
 ```json
@@ -289,6 +297,25 @@ To store a field only with evidence, name it and give the page that shows it:
   A field without evidence isn't written: `missing: "evidence"`. An older Signals ignores this **and writes**; check that
   `enrich_contact` has the parameter first.
 - Give only a page where you saw the value. `get_contact` with `includeEvidence: true` returns the stored pages.
+
+**Audit the evidence** of many contacts with `audit_contact_evidence`:
+```json
+{ "nicheId": "<id>", "kinds": ["identity", "title"] }
+```
+- Go on with `nextCursor` as `cursor` until there is none; a page can be empty. The first answer has the `counts`.
+- `not_recorded` means that nothing is stored that counts as evidence for the value it has now (for org_profile: not for every filled field), not that the value is wrong or that nobody checked it.
+- `states` lists statements by state instead: `self_declared`, `agent_verified`, `inferred`, `page`, `not_recorded`.
+- `basis: "observed_job"`: the page is that of an observed job; the observation keeps neither the company nor the title, so a later
+  change of either may not show.
+- Correct with a page where you saw the value:
+  - an account with `upsert_contact_identity` (`identityId` as `id`, the same or a stronger kind);
+  - a company or title with `enrich_contact.employmentObservations` (`orgName`, `title` and `startedAt` of the current
+    job in `get_contact` `employments[]`; `currentEmployment` has no start. Also `isCurrent: true`, and what the page
+    shows now as `evidenceText`: a page stored before is not stored again without a new text). When another company
+    has the same name, leave the statement as it is;
+  - a membership with `upsert_edge` `properties.evidenceUrl` (send its other `properties` and its `source` too, or they
+    are replaced; a private one also needs `includeLocalOnly: true`);
+  - a company's fields with `update_org.fieldSources`.
 
 Record a name difference as an alias (appended, never replaced):
 ```json
