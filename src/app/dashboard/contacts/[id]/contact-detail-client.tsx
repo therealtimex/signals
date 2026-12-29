@@ -73,6 +73,7 @@ import type { ArppPersonDocument } from "@/lib/arpp/types";
 import { shouldRunWebResearch } from "@/lib/contacts/web-research-router";
 import { EnrichContactButton } from "./enrich-contact-button";
 import { EnrichIdentitiesPrompt } from "./enrich-identities-prompt";
+import { SIGNALS_UNREACHABLE, saveErrorMessage } from "@/lib/save-error-message";
 
 const platformLabels: Record<string, string> = {
   x: "X / Twitter",
@@ -80,20 +81,6 @@ const platformLabels: Record<string, string> = {
   gmail: "Gmail",
   substack: "Substack",
 };
-
-/** The reason a contact route gives: a sentence, or the list of values its schema refused. */
-function saveErrorMessage(payload: unknown): string {
-  const error =
-    typeof payload === "object" && payload !== null && "error" in payload ? payload.error : null;
-  const reason = Array.isArray(error)
-    ? (error as { message: string; path: (string | number)[] }[])
-        .map(({ message, path }) => (path.length > 0 ? `${message} (${path.join(".")})` : message))
-        .join("; ")
-    : error;
-  return typeof reason === "string" && reason
-    ? `Could not save the contact: ${reason}`
-    : "Could not save the contact. Try again.";
-}
 
 interface ContactDetailClientProps {
   contact: ContactWithIdentities;
@@ -218,7 +205,7 @@ export function ContactDetailClient({
       }
     } catch {
       if (isStillOpen()) {
-        setSaveError("Could not reach Signals. Check that it is running and try again.");
+        setSaveError(SIGNALS_UNREACHABLE);
       }
     } finally {
       setSaving(false);

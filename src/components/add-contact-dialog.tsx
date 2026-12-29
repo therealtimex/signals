@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef, type ReactNode } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,6 +19,7 @@ import type { DraftContactIdentity } from "@/lib/contact-identity-draft";
 import type { DraftContactChannel } from "@/lib/contact-channel-draft";
 import type { DraftContactEmployment } from "@/lib/contact-employment-draft";
 import { uploadAndAttachContactAvatar } from "@/lib/contact-avatar-client";
+import { SIGNALS_UNREACHABLE, saveErrorMessage } from "@/lib/save-error-message";
 import { Plus } from "lucide-react";
 
 const defaultFormData = { funnelStage: "prospect" } as const;
@@ -38,6 +40,11 @@ export function AddContactDialog({
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  /** The contact is there, but its picture isn't. The form is done then: saving again would add a second contact. */
+  const [withoutPicture, setWithoutPicture] = useState<{ id: string; reason: string } | null>(null);
+  /** Changes whenever the form opens or closes, so a save can tell its own form from a later one. */
+  const formNumber = useRef(0);
   const [formKey, setFormKey] = useState(0);
   const [displayName, setDisplayName] = useState("");
   const [firstName, setFirstName] = useState("");
@@ -60,10 +67,20 @@ export function AddContactDialog({
     setFormKey((key) => key + 1);
   }
 
+  function announceCreated() {
+    onCreated?.();
+    router.refresh();
+  }
+
   function handleOpenChange(nextOpen: boolean) {
+    formNumber.current += 1;
     if (!nextOpen) {
       resetDraft();
+      // The page behind can take the dialog away once it has the contact, so it hears of it when the note was read.
+      if (withoutPicture) announceCreated();
     }
+    setError(null);
+    setWithoutPicture(null);
     setOpen(nextOpen);
   }
 
@@ -71,7 +88,11 @@ export function AddContactDialog({
     const data = formData.current;
     if (!data.name) return;
 
+    const savedForm = formNumber.current;
+    const isStillOpen = () => formNumber.current === savedForm;
+    const pendingAvatar = avatarFile.current;
     setSaving(true);
+    setError(null);
     try {
       const identities = identitiesData.current.filter(
         (identity) => identity.platformUserId.trim().length > 0,
@@ -95,18 +116,25 @@ export function AddContactDialog({
       });
       if (res.ok) {
         const created = (await res.json()) as { id: string };
-        const pendingAvatar = avatarFile.current;
         if (pendingAvatar) {
           try {
             await uploadAndAttachContactAvatar(created.id, pendingAvatar);
-          } catch {
-            // Contact was created; avatar can be fixed on the detail page.
+          } catch (uploadError) {
+            if (isStillOpen()) {
+              const reason = uploadError instanceof TypeError ? "Signals could not be reached" : (uploadError as Error).message;
+              setWithoutPicture({ id: created.id, reason });
+              return;
+            }
           }
         }
-        handleOpenChange(false);
-        onCreated?.();
-        router.refresh();
+        if (isStillOpen()) handleOpenChange(false);
+        announceCreated();
+      } else {
+        const message = saveErrorMessage(await res.json().catch(() => null));
+        if (isStillOpen()) setError(message);
       }
+    } catch {
+      if (isStillOpen()) setError(SIGNALS_UNREACHABLE);
     } finally {
       setSaving(false);
     }
@@ -132,6 +160,12 @@ export function AddContactDialog({
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
+        {withoutPicture ? (
+          <p role="alert" className="text-sm">
+            The contact is saved, but the picture is not: {withoutPicture.reason}. You can add a picture on the
+            contact&apos;s page.
+          </p>
+        ) : (
         <div key={formKey} className="grid gap-4">
           <ContactAvatarDraftPicker
             displayName={displayName}
@@ -166,13 +200,25 @@ export function AddContactDialog({
           }}
         />
         </div>
+        )}
+        {error ? (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        ) : null}
         <DialogFooter>
           <Button variant="outline" onClick={() => handleOpenChange(false)}>
-            Cancel
+            {withoutPicture ? "Close" : "Cancel"}
           </Button>
-          <Button onClick={handleSave} disabled={saving}>
-            {saving ? "Saving..." : "Save Contact"}
-          </Button>
+          {withoutPicture ? (
+            <Button asChild>
+              <Link href={`/dashboard/contacts/${withoutPicture.id}`}>Open contact</Link>
+            </Button>
+          ) : (
+            <Button onClick={handleSave} disabled={saving}>
+              {saving ? "Saving..." : "Save Contact"}
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

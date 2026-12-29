@@ -27,6 +27,7 @@ import type { ContactIdentity } from "@/lib/db/types";
 import { PlatformMark } from "@/components/platform-mark";
 import { CRM_IDENTITY_PLATFORMS, platformLabels } from "@/lib/contact-identity-draft";
 import type { Platform } from "@/lib/db/platforms";
+import { SIGNALS_UNREACHABLE, saveErrorMessage } from "@/lib/save-error-message";
 
 interface IdentitiesSectionProps {
   contactId: string;
@@ -50,6 +51,7 @@ export function IdentitiesSection({
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState({
     platform: "x" as Platform,
     platformUserId: "",
@@ -60,6 +62,7 @@ export function IdentitiesSection({
   async function handleAdd() {
     if (!form.platformUserId) return;
     setAdding(true);
+    setError(null);
     try {
       const res = await fetch(`/api/contacts/${contactId}/identities`, {
         method: "POST",
@@ -70,10 +73,19 @@ export function IdentitiesSection({
         setOpen(false);
         setForm({ platform: "x", platformUserId: "", platformHandle: "", platformUrl: "" });
         router.refresh();
+      } else {
+        setError(saveErrorMessage(await res.json().catch(() => null), "add the account"));
       }
+    } catch {
+      setError(SIGNALS_UNREACHABLE);
     } finally {
       setAdding(false);
     }
+  }
+
+  function handleOpenChange(nextOpen: boolean) {
+    setOpen(nextOpen);
+    setError(null);
   }
 
   async function handleDelete(identityId: string) {
@@ -96,7 +108,7 @@ export function IdentitiesSection({
             {description ? <p className="text-sm text-muted-foreground">{description}</p> : null}
           </div>
         ) : null}
-        <Dialog open={open} onOpenChange={setOpen}>
+        <Dialog open={open} onOpenChange={handleOpenChange}>
           <DialogTrigger asChild>
             <Button size="sm" variant="outline">
               <Plus className="mr-2 h-4 w-4" />
@@ -158,6 +170,11 @@ export function IdentitiesSection({
                   placeholder="https://..."
                 />
               </div>
+              {error ? (
+                <p role="alert" className="text-sm text-destructive">
+                  {error}
+                </p>
+              ) : null}
               <Button onClick={handleAdd} disabled={adding || !form.platformUserId}>
                 {adding ? "Adding..." : "Add Identity"}
               </Button>
