@@ -95,7 +95,8 @@ function uncertainDispatchLiveOrReported(run: Pick<WorkflowRun, "status">): bool
 }
 
 function reachedDispatch(run: Pick<WorkflowRun, "config">): boolean {
-  return Boolean(readWorkflowTerminalLifecycle(run.config)) || readRunSessionAliases(run).length > 0;
+  const lifecycle = readWorkflowTerminalLifecycle(run.config);
+  return (lifecycle !== null && !lifecycle.dispatch.isHeldBack) || readRunSessionAliases(run).length > 0;
 }
 
 /** RealTimeX took the run and named a session for it. */

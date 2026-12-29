@@ -329,9 +329,9 @@ describe("cancelling a run that an agent works on (#850)", () => {
   it("isn't too late for a run whose message still waits for its turn in Signals", async () => {
     const first = await start();
     let free = () => {};
-    const busy = runtimeSessions.withTerminalThreadAdmission("signals", "thread-2", () =>
+    const busy = runtimeSessions.withTerminalThreadAdmission("signals", first.threadSlug, () =>
       new Promise<void>((resolve) => { free = resolve; }));
-    const starting = runTemplateViaRtx({ templateId, freshThread: true }, process.env, host.fetchImpl);
+    const starting = runTemplateViaRtx({ templateId, cannotWait: true }, process.env, host.fetchImpl);
     const own = () => db.select().from(workflowRuns).all().find(({ id }) => id !== first.id);
     await vi.waitFor(() => expect(readWorkflowTerminalLifecycle(own()?.config)?.dispatch.state).toBe("dispatching"));
     later(11 * MINUTE);
@@ -341,8 +341,15 @@ describe("cancelling a run that an agent works on (#850)", () => {
     await busy;
     expect(await starting).toMatchObject({ success: false });
     expect(host.state.sent.slice(told).filter(({ body }) => !body.skipTerminalDispatch)).toEqual([]);
-    expect(own()!.status).toBe("cancelled");
+    expect(own()).toMatchObject({
+      status: "cancelled",
+      errors: JSON.stringify(["The run ended before Signals handed it over, so no agent got it."]),
+    });
     expect(readWorkflowTerminalLifecycle(own()!.config)?.dispatch.state).toBe("failed");
+    expect(readCancelledAgent(read(own()!.id), read(own()!.id).steps)).toBeNull();
+    // The conversation is as good as before.
+    updateWorkflowRun(first.id, { status: "completed" });
+    expect((await start({ cannotWait: true })).threadSlug).toBe(first.threadSlug);
   });
 
   it("leaves the session to another unfinished run in the conversation, and can try again later", async () => {

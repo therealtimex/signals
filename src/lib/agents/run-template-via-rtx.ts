@@ -60,6 +60,7 @@ import {
 } from "@/lib/rtx/waiting-run-record";
 import { canKindBeContinued } from "@/lib/workflows/continuation";
 import { buildContinuedRunSection } from "@/lib/workflows/continued-run-brief";
+import { wasCancelledAtWork } from "@/lib/rtx/cancelled-agent";
 import { RUN_THREAD_CONFIG_KEY, type RunThreadRecord } from "@/lib/rtx/run-thread-record";
 import { buildSeparateThreadName, describeRunScope } from "@/lib/workflows/run-scope";
 import type { TemplateThreadLiveness } from "@/lib/rtx/template-thread-liveness";
@@ -1326,6 +1327,7 @@ export async function runTemplateViaRtx(
       ),
     });
 
+    let isHeldBack = false;
     const launch = await dispatchTerminalAgentViaSendMessage(
       {
         workspaceSlug,
@@ -1335,7 +1337,8 @@ export async function runTemplateViaRtx(
         beforeSend: async () => {
           if (input.contactRunbook) await settleRunbook();
           // The message can wait for its turn, and a person can cancel the run meanwhile.
-          if (getWorkflowRun(run.id)?.status !== "running") throw new Error(ENDED_BEFORE_HAND_OVER);
+          isHeldBack = getWorkflowRun(run.id)?.status !== "running";
+          if (isHeldBack) throw new Error(ENDED_BEFORE_HAND_OVER);
         },
       },
       env,
@@ -1442,6 +1445,7 @@ export async function runTemplateViaRtx(
           state:
             launch.dispatchState === "uncertain" ? "uncertain" : "failed",
           error: errorMessage,
+          isHeldBack,
         },
       );
       const settledConfig = writeWorkflowTerminalLifecycle(
@@ -1462,7 +1466,12 @@ export async function runTemplateViaRtx(
         config: settledConfig,
       });
       // A run that was cancelled meanwhile stays cancelled, and its hand-over is settled all the same.
-      if (ended?.config !== settledConfig) updateWorkflowRun(run.id, { config: settledConfig });
+      if (ended && ended.config !== settledConfig) {
+        updateWorkflowRun(run.id, {
+          config: settledConfig,
+          ...(isHeldBack && wasCancelledAtWork(ended) ? { errors: JSON.stringify([ENDED_BEFORE_HAND_OVER]) } : {}),
+        });
+      }
       if (launch.dispatchState === "uncertain") {
         requestWorkflowTerminalCleanup(
           run.id,

@@ -48,6 +48,8 @@ export type WorkflowTerminalLifecycle = {
       aliases: string[];
     };
     lastError?: string;
+    /** Signals kept the message back itself, because the run had ended. It says nothing about the thread. */
+    isHeldBack?: boolean;
   };
   cleanup: {
     requested: boolean;
@@ -251,7 +253,7 @@ export function settleWorkflowTerminalDispatch(
   lifecycle: WorkflowTerminalLifecycle,
   result:
     | { state: "accepted"; descriptor: RuntimeSessionDescriptor }
-    | { state: "uncertain" | "failed"; error: string },
+    | { state: "uncertain" | "failed"; error: string; isHeldBack?: boolean },
   now = Date.now(),
 ): WorkflowTerminalLifecycle {
   const cleanupRequired =
@@ -270,7 +272,7 @@ export function settleWorkflowTerminalDispatch(
               aliases: normalizedAliases(result.descriptor),
             },
           }
-        : { lastError: result.error }),
+        : { lastError: result.error, ...(result.isHeldBack ? { isHeldBack: true } : {}) }),
     },
     cleanup: cleanupRequired
       ? {
