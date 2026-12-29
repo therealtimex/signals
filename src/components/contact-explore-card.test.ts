@@ -118,6 +118,7 @@ describe("ContactExploreCardView", () => {
     );
     expect(html).toContain("Visible summary");
     expect(html).toContain("AI Builders");
+    expect(html).toContain('href="/dashboard/niches/niche-1"');
     expect(html).toContain("Regenerate");
     expect(html).not.toContain("Private persona");
   });

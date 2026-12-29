@@ -102,6 +102,16 @@ describe("the filters above the companies (#864)", () => {
     expect(boxes().filter((box) => box.getAttribute("aria-disabled") !== "true")).toHaveLength(20);
   });
 
+  it("links the page of the chosen niche, unless the niche isn't shown", async () => {
+    const link = () => container.querySelector('a[href^="/dashboard/niches/"]');
+    await show("niche=n1", [acme], "Tea fair");
+    expect([link()?.textContent, link()?.getAttribute("href")]).toEqual(["About this niche", "/dashboard/niches/n1"]);
+    await show("niche=gone");
+    expect(link()).toBeNull();
+    await show("");
+    expect(link()).toBeNull();
+  });
+
   it("shows a chip for each tag and the niche, and takes off one or all", async () => {
     await show("tags=a&tags=b&excludeTags=c&niche=n1&sort=name&people=multiple", [acme], "Tea fair");
     expect(container.textContent).toMatch(/Tag: aTag: bWithout tag: cNiche: Tea fair/);

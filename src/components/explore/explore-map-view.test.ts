@@ -427,6 +427,7 @@ describe("ExploreMapView", () => {
     expect(newLaunch()?.textContent).toBe("New launch for Robotics");
     expect(newLaunch()?.getAttribute("href")).toBe("/dashboard/launches?audienceNiche=n1");
     expect(announced()).toContain("starts a launch for Robotics");
+    expect(container.querySelector('a[href="/dashboard/niches/n1"]')?.textContent).toBe("About Robotics");
     expect(chips.map((chip) => chip.getAttribute("aria-pressed"))).toEqual(["false", "true"]);
     await press(chips[0]);
     expect(drawn()[0]).toBe("n2");
