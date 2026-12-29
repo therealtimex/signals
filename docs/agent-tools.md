@@ -355,7 +355,9 @@ Send that when an address found the person and the name fits, or when the user's
 A contact called like its address that has a first and a last name is shown by these instead. The name stays when the new one has more
 in it than a name, such as "Jane (Acme)", or can't belong to the contact: it doesn't fit the stored first or last name, or one of
 its other names, such as an alias or the name of a contact that was merged into this one. A short name also stays when the new one
-has its words in another spelling, or has a comma in it, such as "Hill, Alice", unless only a suffix follows. A full name stays, and a
+only adds an initial, spells its words differently, such as "John" for "Jon", "REED" for "Reed" or "Duc" for "Đức", or has a comma in it, such as
+"Hill, Alice", unless only a suffix follows. "Reed" for "reed" or "REED", and "Đức" for "Duc", complete it. A full name stays;
+"A. Hill", "O Min" and a name that is stored only as a last name count as short ones. A
 `person` that can't be read is ignored. `fields[]` then has an entry `name`. `query_contacts {contactId, person}`
 says beforehand which name that would be: `person: {takesName}` with `{name, nameKey, emails, handles}`, or `null` when the name
 stays. `emails` and `handles` are the addresses at which others are then compared with it. `emails` leaves out private ones unless
@@ -445,8 +447,8 @@ and that one keeps its handle, page address and picture.
 `upsert_contact_identity` and `POST /api/contacts` store the address of a second contact in the same way, and
 `upsert_contact_identity` also a handle that comes as the ID and the handle, unless it is such an ID.
 When `upsert_contact_identity` gets only the address, and the contact already has it, written the same way, as the handle of a "gmail"
-account with another ID, that account is updated and no second one is added. It keeps the profile values it has, such as its page
-address and picture, and gets only those that it doesn't have.
+account with another ID, but as the ID of none, that account is updated and no second one is added. It keeps the profile values it has, such as its page
+address and picture, and gets only those that it doesn't have. `platformData` counts as one value.
 
 When an archived contact has the address or handle as its account ID, `create_contact` still finds a contact in use whose
 name fits. When it finds nobody, the call is a `CONFLICT`. The same goes for the account of a company, but then the contact
