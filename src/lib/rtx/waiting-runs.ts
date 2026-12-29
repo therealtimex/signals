@@ -58,7 +58,7 @@ export function cancelWaitingRun(
   // Both or neither: nothing repairs a goal later whose run was cancelled.
   const isCancelled = db.transaction(() => {
     const run = cancelWaitingRow(runId, reason);
-    if (run) settle(run, reason, "cancelled");
+    if (run) settleGoalOfRun(run, reason, "cancelled");
     return run !== null;
   }, { behavior: "immediate" });
   // No agent will report this end. Nobody waits for the message, and it never fails.
@@ -66,7 +66,12 @@ export function cancelWaitingRun(
   return isCancelled;
 }
 
-function settle(run: WorkflowRun, reason: string, outcome: "failed" | "cancelled"): void {
+/** Undo what the dispatch of a goal's tactic set, for a run that ended before it reported. */
+export function settleGoalOfRun(
+  run: WorkflowRun,
+  reason: string,
+  outcome: "failed" | "cancelled" | "cancelled_at_work",
+): void {
   const dispatch = readGoalTacticDispatchRecord(run.config);
   if (!dispatch) return;
   // A merge moves the task to the contact that stays.
@@ -149,7 +154,7 @@ async function send(
       updateWorkflowRun(run.id, { config: withFailedStart(ended.config) });
     }
     try {
-      settle(run, reason, "failed");
+      settleGoalOfRun(run, reason, "failed");
     } catch (settleError) {
       console.warn(`[waiting-runs] could not undo the dispatch of run ${run.id}:`, settleError);
     }

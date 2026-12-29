@@ -2833,6 +2833,27 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
   if (!run) {
     return { success: false as const, error: `Workflow run ${input.runId} not found` };
   }
+  // No error: the agent has nothing to correct or repeat.
+  if (run.status === "cancelled") {
+    return {
+      success: true as const,
+      runId: run.id,
+      status: run.status,
+      completedAt: run.completedAt,
+      processedItems: run.processedItems,
+      createdContactIds: [],
+      terminalSessionTeardown: { scheduled: false },
+      completionThreadMessage: { posted: false as const },
+      browserSessionTeardown: { stopped: [], failed: [] },
+      // For the type only: the JSON leaves them out.
+      cohortSources: undefined,
+      snowballCandidates: undefined,
+      leaseRelease: undefined,
+      message:
+        `Workflow run ${run.id} was cancelled before this report, so nothing was changed and no follow-on run was started. ` +
+        "Stop working on it, and don't report it again.",
+    };
+  }
 
   const completedAt = Math.floor(Date.now() / 1000);
   // #572: the agent reporting back overrules a watchdog that failed the run as lost or timed out.

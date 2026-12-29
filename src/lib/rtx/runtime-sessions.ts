@@ -295,7 +295,11 @@ function collectRuntimeSessionAliases(session: Record<string, unknown>): string[
   return [...new Set(aliases)];
 }
 
-const terminalThreadAdmissions = new Map<string, Promise<void>>();
+// On globalThis, because a built server can hold this module more than once: a run is sent by the
+// maintenance pass and cancelled by a route.
+const ADMISSIONS_KEY = Symbol.for("signals.rtx.terminal-thread-admissions");
+const admissionStore = globalThis as typeof globalThis & { [ADMISSIONS_KEY]?: Map<string, Promise<void>> };
+const terminalThreadAdmissions = (admissionStore[ADMISSIONS_KEY] ??= new Map());
 
 /** Serialize dispatch and guarded cleanup admission for one exact RTX thread. */
 export async function withTerminalThreadAdmission<T>(
@@ -656,7 +660,10 @@ export function hasTerminalSessionEnded(session: TerminalRuntimeSessionSnapshot)
 
 export type TerminalRuntimeSessionSnapshot = {
   id: string;
+  /** Its ids and those that it shares with the sessions it continues, such as the activity card. */
   aliases?: string[];
+  /** Only the ids of this process. A resumed session is a new one. */
+  ownIds?: string[];
   status?: string;
   workspaceSlug?: string;
   threadSlug?: string;
@@ -708,9 +715,16 @@ function flattenTerminalRuntimeSessions(body: Record<string, unknown>): Terminal
       "";
     if (!id) return;
     const aliases = collectRuntimeSessionAliases(session);
+    const ownIds = collectRuntimeSessionAliases({
+      id,
+      sessionId: session.sessionId,
+      controlSessionId: session.controlSessionId,
+      ptySessionId: session.ptySessionId,
+    });
     const existing = sessionsById.get(id);
     if (existing) {
       existing.aliases = [...new Set([...(existing.aliases ?? []), ...aliases])];
+      existing.ownIds = [...new Set([...(existing.ownIds ?? []), ...ownIds])];
       existing.workspaceSlug ??= scope.workspaceSlug;
       existing.threadSlug ??= scope.threadSlug;
       return;
@@ -732,6 +746,7 @@ function flattenTerminalRuntimeSessions(body: Record<string, unknown>): Terminal
     sessions.push({
       id,
       aliases,
+      ownIds,
       status: typeof session.status === "string" ? session.status : undefined,
       workspaceSlug:
         typeof session.workspaceSlug === "string"

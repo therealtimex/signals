@@ -425,6 +425,14 @@ export function createRunEndFollowOns(
   ) {
     return undefined;
   }
+  // Its agent may report late. Whoever cancelled the run didn't ask for what comes after it.
+  if (run.status === "cancelled") {
+    return {
+      triggered: false,
+      followOnActions,
+      reason: "The run was cancelled, so no follow-on run was started.",
+    };
+  }
   // A run that failed with nothing leaves its follow-ons for the report that says it completed.
   if (run.status === "failed" && cascadeContactIds.length === 0) {
     return {
