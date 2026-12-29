@@ -35,6 +35,7 @@ vi.mock("react-force-graph-2d", async () => {
       zoom: graph.zoom,
       centerAt: graph.centerAt,
       zoomToFit: () => {},
+      graph2ScreenCoords: (x: number, y: number) => ({ x: x / 2 + 100, y: y / 2 + 100 }),
     }));
     return null;
   }
@@ -120,6 +121,7 @@ function open() {
 
 describe("ExploreMapCanvas", () => {
   let root: Root;
+  let container: HTMLElement;
   const onContactClick = vi.fn();
 
   async function render(changed: Partial<ComponentProps<typeof ExploreMapCanvas>> = {}) {
@@ -132,7 +134,10 @@ describe("ExploreMapCanvas", () => {
           height: 600,
           highlightedNicheId: null,
           layers: LAYERS,
+          chosen: new Map(),
           onContactClick,
+          onAreaDrawn: null,
+          onAreaCancel: () => {},
           ...changed,
         }),
       );
@@ -146,7 +151,8 @@ describe("ExploreMapCanvas", () => {
     for (const [name, value] of [["primary", "#3366cc"], ["foreground", "#111111"], ["background", "#ffffff"], ["muted-foreground", "#666666"], ["chart-1", "#22aa88"]]) {
       document.documentElement.style.setProperty(`--${name}`, value);
     }
-    root = createRoot(document.createElement("div"));
+    container = document.createElement("div");
+    root = createRoot(container);
     await render();
   });
   afterEach(() => {
@@ -270,6 +276,45 @@ describe("ExploreMapCanvas", () => {
     await render({ layers: { follows: true, niches: false } });
     expect(shown()).toEqual(["follows", "connected_to"]);
     expect(props().graphData).toBe(before);
+  });
+
+  it("draws a ring around each chosen contact, keeps it bright and draws the frame again", async () => {
+    const before = props();
+    await render({ highlightedNicheId: "ai", chosen: new Map([["b", "Bruno Berg"]]) });
+    const { graphData, nodeColor, onRenderFramePost } = props();
+    expect(graphData).toBe(before.graphData);
+    expect(nodeColor).not.toBe(before.nodeColor);
+    graphData.nodes.forEach((node, index) => Object.assign(node, { x: index * 200, y: 0 }));
+    const bruno = graphData.nodes.find((node) => node.label === "Bruno Berg")!;
+    expect(nodeColor(bruno)).toBe(bruno.color);
+    const arc = vi.fn();
+    const ctx = new Proxy({ arc, measureText: () => ({ width: 10 }) }, { get: (own, key) => Reflect.get(own, key) ?? (() => {}) });
+    onRenderFramePost!(ctx as unknown as CanvasRenderingContext2D, 1);
+    expect(arc.mock.calls.map(([x, y]) => [x, y])).toEqual([[400, 0]]);
+  });
+
+  it("takes the contacts inside a drawn area, from any corner, and Escape cancels it", async () => {
+    const onAreaDrawn = vi.fn();
+    const onAreaCancel = vi.fn();
+    await render({ onAreaDrawn, onAreaCancel });
+    // On the screen: owner 100, Alice 200, Bruno 300, the niches 400 and 500, all at a height of 100.
+    props().graphData.nodes.forEach((node, index) => Object.assign(node, { x: index * 200, y: 0 }));
+    const area = container.querySelector<HTMLElement>('[data-testid="explore-map-area"]')!;
+    // Else the page scrolls with the finger.
+    expect(area.classList).toContain("touch-none");
+    area.setPointerCapture = () => {};
+    const point = (type: string, clientX: number, clientY: number, isPrimary = true) =>
+      act(async () => {
+        area.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, clientX, clientY, isPrimary }));
+      });
+    await point("pointerdown", 420, 150);
+    await point("pointerdown", 0, 0, false);
+    await point("pointermove", 200, 60);
+    await point("pointerup", 150, 50);
+    expect(onAreaDrawn.mock.calls).toEqual([[["a", "b"]]]);
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(onAreaCancel).toHaveBeenCalledOnce();
   });
 
   it("opens a contact on a click, not a niche", () => {

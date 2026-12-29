@@ -10,7 +10,7 @@ import LaunchDetailPage from "@/app/dashboard/launches/[id]/page";
 import LaunchesPage from "@/app/dashboard/launches/page";
 import SimulationRunDetailPage from "@/app/dashboard/simulations/[id]/page";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
-import { createContact } from "@/lib/db/queries/contacts";
+import { archiveContact, createContact, deleteContact } from "@/lib/db/queries/contacts";
 import { upsertGraphEdge } from "@/lib/db/queries/graph";
 import { listLaunches, upsertLaunch } from "@/lib/db/queries/launches";
 import { upsertNiche } from "@/lib/db/queries/niches";
@@ -250,6 +250,53 @@ describe("a launch for a niche of the Explore map", () => {
     expect(dialog()!.textContent).toContain("2 people now");
     await showLaunch(upsertLaunch({ name: "Launch", audienceSpec: { nicheIds: [niche.id] } }).id);
     expect(container.textContent).toContain("2 people now");
+  });
+
+  it("says in words whom a launch names one by one, on its page and on that of its run", async () => {
+    const add = (name: string) => createContact({ name, platform: "x", platformUserId: name }).id;
+    const contactIds = Array.from({ length: 13 }, (_, i) => add(`Named ${i + 1}`));
+    archiveContact(contactIds[1], "test");
+    deleteContact(contactIds[2]);
+    const launch = upsertLaunch({ name: "Launch", audienceSpec: { contactIds } });
+    const variant = upsertVariant({ launchId: launch.id, label: "A", body: "Copy" });
+    await showLaunch(launch.id);
+    expect(container.textContent).toContain("11 people, named one by one");
+    const rows = (part: Element) => [...part.querySelectorAll("li")].map((row) => row.textContent);
+    const others = container.querySelector("details")!;
+    expect(rows(others)).toEqual(["Named 12", "Named 13"]);
+    expect(others.querySelector("summary")!.textContent).toBe("Show 2 more");
+    others.remove();
+    expect(rows(container)).toHaveLength(10);
+    expect(rows(container).slice(0, 3)).toEqual(["Named 1", "Named 2Archived", "Named 4"]);
+    expect(container.querySelector("li a")!.getAttribute("href")).toBe(`/dashboard/contacts/${contactIds[0]}`);
+    expect(container.textContent).toContain("1 of the named contacts no longer exists.");
+    expect(container.textContent).toContain("Archived and deleted contacts don’t count. A simulation takes all of them");
+
+    await showRun(createSimulationRun({ variantId: variant.id }).run.id);
+    expect(container.textContent).toContain("Audience: 11 people, named one by one");
+    await showRun(createSimulationRun({ variantId: variant.id, populationSpec: { sampleSize: 5 } }).run.id);
+    expect(container.textContent).toContain("Audience: 5 of 11 people named one by one, chosen at random");
+    expect(container.textContent).toContain("Sample size: 5");
+
+    // Agents get the IDs, as before, and no names from here.
+    const answers = JSON.stringify([
+      await (await getLaunch(new NextRequest("http://localhost"), { params: Promise.resolve({ id: launch.id }) })).json(),
+      await invokeAgentTool("query_launches", {}),
+      await invokeAgentTool("get_writing_context", { launchId: launch.id }),
+    ]);
+    expect(answers).toContain(contactIds[0]);
+    expect(answers).not.toContain("Named 1");
+  });
+
+  it("says when nobody is left of the contacts that a launch names", async () => {
+    const { id } = createContact({ name: "Gone", platform: "x", platformUserId: "gone" });
+    const launch = upsertLaunch({ name: "Launch", audienceSpec: { contactIds: [id], sampleSize: 5 } });
+    deleteContact(id);
+    await showLaunch(launch.id);
+    expect(container.textContent).toContain("0 people, named one by one");
+    expect(container.textContent).toContain("Sample size: 5");
+    expect(container.textContent).toContain("Nobody is left, so a simulation would have nobody to take.");
+    expect(container.textContent).not.toContain("A simulation takes");
   });
 
   it("marks an archived and a merged niche, and shows an ID that belongs to none", async () => {

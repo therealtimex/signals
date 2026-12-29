@@ -415,7 +415,7 @@ describe("ExploreMapView", () => {
     const drawn = () => JSON.parse(canvas().dataset.drawn!);
     const press = async (element: HTMLElement) => act(async () => element.click());
 
-    const chips = [...container.querySelectorAll<HTMLElement>("button[aria-pressed]")];
+    const chips = [...container.querySelectorAll<HTMLElement>('[aria-label="Highlight a niche"] button')];
     expect(chips.map((chip) => chip.textContent)).toEqual(["AI agents12 members", "Robotics1 member"]);
     expect(drawn()).toEqual([null, true, true]);
     const newLaunch = () => container.querySelector('a[href^="/dashboard/launches"]');

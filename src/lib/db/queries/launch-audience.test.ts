@@ -2,11 +2,13 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { niches } from "@/lib/db/schema";
-import { createContact } from "@/lib/db/queries/contacts";
+import { mergeContacts } from "@/lib/contacts/dedupe/merge";
+import { archiveContact, createContact, deleteContact, restoreContact } from "@/lib/db/queries/contacts";
 import { upsertGraphEdge } from "@/lib/db/queries/graph";
 import {
+  countNamedAudience,
+  describeAudience,
   describeLaunchAudience,
-  describeNicheAudience,
   getNewLaunchAudience,
 } from "@/lib/db/queries/launch-audience";
 import { upsertLaunch } from "@/lib/db/queries/launches";
@@ -91,7 +93,7 @@ describe("the audience of a launch", () => {
   it("says what has become of a niche", () => {
     const niche = upsertNiche({ name: "Robotics" });
     const stored = spec({ nicheIds: [niche.id] });
-    const now = () => describeNicheAudience(stored)!.niches[0];
+    const now = () => describeAudience(stored)!.niches[0];
     upsertNiche({ id: niche.id, name: "Robot makers" });
     expect(now()).toEqual({ id: niche.id, name: "Robot makers", isPrivate: false, closed: null });
     upsertNiche({ id: niche.id, name: "Robot makers", scope: "local_only", status: "archived" });
@@ -107,13 +109,75 @@ describe("the audience of a launch", () => {
     ["no niche", { nicheIds: [] }],
     ["single contacts too", { nicheIds: ["n"], contactIds: ["c"] }],
     ["an unknown field", { nicheIds: ["n"], region: "EU" }],
+    ["no contact", { contactIds: [] }],
+    ["a contact that isn't text", { contactIds: ["c", 7] }],
+    ["contacts and an unknown field", { contactIds: ["c"], seed: 7 }],
     ["a niche that isn't text", { nicheIds: ["n", 7] }],
     ["niches that aren't a list", { nicheIds: "n" }],
     ["a sample size that isn't a number", { nicheIds: ["n"], sampleSize: "10" }],
     ["a sample size of zero", { nicheIds: ["n"], sampleSize: 0 }],
   ])("leaves an audience with %s as it is stored", (_name, stored) => {
     expect(describeLaunchAudience(spec(stored))).toBeNull();
-    expect(describeNicheAudience(spec(stored))).toBeNull();
+    expect(describeAudience(spec(stored))).toBeNull();
+  });
+
+  describe("that names contacts one by one", () => {
+    const add = (...names: string[]) =>
+      names.map((name) => createContact({ name, platform: "x", platformUserId: name }).id);
+    const merge = (primaryContactId: string, ...secondaryContactIds: string[]) =>
+      mergeContacts({ primaryContactId, secondaryContactIds });
+
+    it("is these people and no others, and the page, the dialog and a run agree on it", () => {
+      const niche = upsertNiche({ name: "Robotics" });
+      addMembers(niche.id, 2);
+      const [ana, bo, cy, di, ed, flo, gus] = add("Ana", "Bo", "Cy", "Di", "Ed", "Flo", "Gus");
+      const contactIds = [ana, bo, cy, di, ed, flo];
+      const launch = upsertLaunch({ name: "Launch", audienceSpec: { contactIds } });
+      merge(bo, ana);
+      merge(gus, bo, cy);
+      archiveContact(di, "test");
+      deleteContact(ed);
+
+      const audience = describeLaunchAudience(launch.audienceSpec)!;
+      expect(audience.named).toEqual({
+        contacts: [
+          { id: gus, name: "Gus", isArchived: false },
+          { id: di, name: "Di", isArchived: true },
+          { id: flo, name: "Flo", isArchived: false },
+        ],
+        missing: 1,
+      });
+      expect(audience).toMatchObject({ niches: [], namedCount: 6, peopleCount: 2, sampleLimit: 100 });
+      expect(countNamedAudience(contactIds)).toEqual({ peopleCount: 2, sampleLimit: 100 });
+      const { run, agents } = simulate(launch);
+      expect(agents.map((agent) => agent.contactId)).toEqual([gus, flo]);
+      expect(describeAudience(run.populationSpec)?.namedCount).toBe(2);
+
+      restoreContact(di);
+      expect(describeLaunchAudience(launch.audienceSpec)?.peopleCount).toBe(3);
+      expect(simulate(launch).run.agentCount).toBe(3);
+    });
+
+    it("has a run without people when nobody is left, like a niche without members", () => {
+      const [ana, bo] = add("Ana", "Bo");
+      archiveContact(ana, "test");
+      deleteContact(bo);
+      const named = simulate(upsertLaunch({ name: "Named", audienceSpec: { contactIds: [ana, bo] } }));
+      const empty = simulate(upsertLaunch({ name: "Niche", audienceSpec: { nicheIds: [upsertNiche({ name: "Empty" }).id] } }));
+      for (const { run, agents } of [named, empty]) expect([run.status, run.agentCount, agents]).toEqual(["pending", 0, []]);
+    });
+
+    it("leaves IDs that a caller sends for a run as they are", () => {
+      const [ana, bo, cy] = add("Ana", "Bo", "Cy");
+      const launch = upsertLaunch({ name: "Launch", audienceSpec: { contactIds: [cy] } });
+      const variant = upsertVariant({ launchId: launch.id, label: "A", body: "Copy" });
+      const run = (contactIds: string[]) => createSimulationRun({ variantId: variant.id, populationSpec: { contactIds } });
+      merge(bo, ana);
+      archiveContact(cy, "test");
+      expect(run([ana, cy]).agents.map((agent) => agent.contactId)).toEqual([ana, cy]);
+      deleteContact(cy);
+      expect(() => run([cy])).toThrow(/Contact not found/);
+    });
   });
 
   it("offers a new launch only for a niche that the map shows", () => {
