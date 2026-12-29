@@ -11,6 +11,7 @@ import LaunchesPage from "@/app/dashboard/launches/page";
 import SimulationRunDetailPage from "@/app/dashboard/simulations/[id]/page";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { archiveContact, createContact, deleteContact } from "@/lib/db/queries/contacts";
+import { mergeContacts } from "@/lib/contacts/dedupe/merge";
 import { upsertGraphEdge } from "@/lib/db/queries/graph";
 import { listLaunches, upsertLaunch } from "@/lib/db/queries/launches";
 import { upsertNiche } from "@/lib/db/queries/niches";
@@ -269,7 +270,7 @@ describe("a launch for a niche of the Explore map", () => {
     expect(rows(container)).toHaveLength(10);
     expect(rows(container).slice(0, 3)).toEqual(["Named 1", "Named 2Archived", "Named 4"]);
     expect(container.querySelector("li a")!.getAttribute("href")).toBe(`/dashboard/contacts/${contactIds[0]}`);
-    expect(container.textContent).toContain("1 of the named contacts no longer exists.");
+    expect(container.textContent).toContain("1 of the named contacts isn’t in Signals.");
     expect(container.textContent).toContain("Archived and deleted contacts don’t count. A simulation takes all of them");
 
     await showRun(createSimulationRun({ variantId: variant.id }).run.id);
@@ -297,6 +298,23 @@ describe("a launch for a niche of the Explore map", () => {
     expect(container.textContent).toContain("Sample size: 5");
     expect(container.textContent).toContain("Nobody is left, so a simulation would have nobody to take.");
     expect(container.textContent).not.toContain("A simulation takes");
+  });
+
+  it("promises no simulation of a private launch that names contacts, and says that merged ones count once", async () => {
+    const add = (name: string) => createContact({ name, platform: "x", platformUserId: name }).id;
+    const contactIds = [add("Ana"), add("Bo")];
+    const { id } = upsertLaunch({ name: "Launch", audienceSpec: { contactIds }, scope: "local_only" });
+    await showLaunch(id);
+    expect(container.textContent).toContain("2 people, named one by one");
+    expect(container.textContent).not.toContain("Merged contacts");
+    mergeContacts({ primaryContactId: contactIds[0], secondaryContactIds: [contactIds[1]] });
+    await showLaunch(id);
+    expect(container.textContent).toContain("1 person, named one by one");
+    expect(container.textContent).toContain("Merged contacts count once.");
+    expect(container.textContent).not.toContain("A simulation takes");
+    archiveContact(contactIds[0], "test");
+    await showLaunch(id);
+    expect(container.textContent).toContain("Nobody is left.");
   });
 
   it("marks an archived and a merged niche, and shows an ID that belongs to none", async () => {

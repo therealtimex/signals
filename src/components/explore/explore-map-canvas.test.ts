@@ -314,7 +314,16 @@ describe("ExploreMapCanvas", () => {
     await point("pointerdown", 0, 0, false);
     await point("pointermove", 200, 60);
     await point("pointerup", 150, 50);
-    expect(onAreaDrawn.mock.calls).toEqual([[["a"]]]);
+    await point("pointerdown", 0, 0);
+    await point("pointerup", 250, 60);
+    await point("pointerdown", 0, 120);
+    await point("pointerup", 250, 200);
+    expect(onAreaDrawn.mock.calls).toEqual([[["a"]], [[]], [[]]]);
+
+    // Else the browser takes a fast drag for a flick, which swallows the next tap.
+    const move = new Event("touchmove", { cancelable: true });
+    area.dispatchEvent(move);
+    expect(move.defaultPrevented).toBe(true);
 
     const takenByDialog = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
     takenByDialog.preventDefault();

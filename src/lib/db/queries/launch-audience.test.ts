@@ -155,6 +155,14 @@ describe("the audience of a launch", () => {
       expect(simulate(launch).run.agentCount).toBe(3);
     });
 
+    it("finds the person at the end of a long row of merges", () => {
+      const row = add(...Array.from({ length: 13 }, (_, index) => `Kim ${index}`));
+      const launch = upsertLaunch({ name: "Launch", audienceSpec: { contactIds: [row[0]] } });
+      row.slice(1).forEach((id, index) => merge(id, row[index]));
+      expect(describeLaunchAudience(launch.audienceSpec)).toMatchObject({ peopleCount: 1, named: { contacts: [{ id: row[12] }], missing: 0 } });
+      expect(simulate(launch).agents.map((agent) => agent.contactId)).toEqual([row[12]]);
+    });
+
     it("has a run without people when nobody is left, like a niche without members", () => {
       const [ana, bo] = add("Ana", "Bo");
       archiveContact(ana, "test");
@@ -164,6 +172,11 @@ describe("the audience of a launch", () => {
       for (const { run, agents } of [named, empty]) expect([run.status, run.agentCount, agents]).toEqual(["pending", 0, []]);
       expect(describeAudience(named.run.populationSpec)?.namedCount).toBe(0);
       expect(describeLaunchAudience(spec({ contactIds: [] }))).toBeNull();
+    });
+
+    it("runs with a stored list as it is when something in it is no ID", () => {
+      const launch = upsertLaunch({ name: "Launch", audienceSpec: { contactIds: [add("Ana")[0], 7] } });
+      expect(() => simulate(launch)).toThrow("Contact not found: 7");
     });
 
     it("leaves IDs that a caller sends for a run as they are", () => {

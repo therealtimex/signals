@@ -59,11 +59,11 @@ function toAudienceSpec(audience: NewLaunchAudience) {
   return "contactIds" in audience ? { contactIds: audience.contactIds } : { nicheIds: [audience.nicheId] };
 }
 
-function describeNewAudience(audience: NewLaunchAudience): string {
+function describeNewAudience(audience: NewLaunchAudience, scope: LaunchForm["scope"]): string {
   if ("contactIds" in audience) {
     const { length } = audience.contactIds;
     return `For ${formatPeopleCount(length)} you chose on the map.${
-      length > DEFAULT_SAMPLE_SIZE
+      length > DEFAULT_SAMPLE_SIZE && scope === "shared"
         ? ` A simulation takes ${DEFAULT_SAMPLE_SIZE} of them, chosen at random, unless it is started with other settings.`
         : ""
     }`;
@@ -146,7 +146,7 @@ export function LaunchDialog({
           <DialogTitle>{editLaunch ? "Edit Launch" : "New Launch"}</DialogTitle>
           {audience && (
             <DialogDescription className="wrap-anywhere">
-              {describeNewAudience(audience)}
+              {describeNewAudience(audience, scope)}
             </DialogDescription>
           )}
         </DialogHeader>

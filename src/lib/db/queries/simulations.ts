@@ -121,12 +121,15 @@ function parseJsonRecord(value: string | null | undefined): Record<string, unkno
 
 export type NamedContact = { id: string; name: string; isArchived: boolean };
 
+/** Merges in a row that are followed for a named contact: more than come about, and an end for a circle. */
+const NAMED_CONTACT_MERGE_HOPS = 1_000;
+
 /**
  * The contacts that a launch names one by one, as they are today: a merged one as the contact it was
- * merged into, each once. `missing` counts those that no longer exist.
+ * merged into, each once. `missing` counts those that aren't in Signals.
  */
 export function findNamedContacts(contactIds: string[]): { contacts: NamedContact[]; missing: number } {
-  const ids = [...new Set(contactIds.map((id) => resolveSurvivingContactId(id)))];
+  const ids = [...new Set(contactIds.map((id) => resolveSurvivingContactId(id, NAMED_CONTACT_MERGE_HOPS)))];
   const found = ids.flatMap((id): NamedContact[] => {
     const row = db
       .select({ name: contacts.name, metadata: contacts.metadata })

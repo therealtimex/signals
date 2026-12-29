@@ -6,6 +6,7 @@ import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as getMap } from "@/app/api/explore/map/route";
 import { POST as createLaunch } from "@/app/api/launches/route";
+import { LaunchDialog } from "@/app/dashboard/launches/launch-dialog";
 import { ExploreMapView } from "@/components/explore/explore-map-view";
 import { createContact, updateContact } from "@/lib/db/queries/contacts";
 import { upsertGraphEdge } from "@/lib/db/queries/graph";
@@ -20,6 +21,7 @@ type CanvasProps = {
   chosen: ReadonlyMap<string, string>;
   onContactClick: (contactId: string) => void;
   onAreaDrawn: ((contactIds: string[]) => void) | null;
+  onAreaCancel: () => void;
 };
 const canvas = vi.hoisted(() => ({ props: null as unknown }));
 vi.mock("@/components/explore/explore-map-force-graph", () => ({
@@ -126,6 +128,12 @@ describe("choosing people on the map", () => {
     expect([...map().chosen.keys()]).toEqual([ids.Bo, ids.Ana]);
     expect(map().onAreaDrawn).toBeNull();
 
+    await press("Draw an area");
+    await act(async () => map().onAreaCancel());
+    expect(map().onAreaDrawn).toBeNull();
+    expect(button("Choose people")!.getAttribute("aria-pressed")).toBe("true");
+    expect(map().chosen.size).toBe(2);
+
     await press("Choose people");
     await press("Clear");
     expect(map().chosen.size).toBe(0);
@@ -156,6 +164,8 @@ describe("choosing people on the map", () => {
     expect(dialog()!.textContent).not.toContain("A simulation takes");
     await press("Cancel");
     expect(dialog()).toBeNull();
+    // The dialog gives the focus back a moment after it closed.
+    await vi.waitFor(() => expect(document.activeElement!.textContent).toBe("New launch for 2 people"));
     await press("New launch for 2 people");
     await type("#launch-name", "Spring launch");
     expect(saved()).toEqual([]);
@@ -164,6 +174,24 @@ describe("choosing people on the map", () => {
       ["Spring launch", "draft", { contactIds: [ids.Bo, ids.Ana] }],
     ]);
     expect(router.push).toHaveBeenCalledWith(`/dashboard/launches/${saved()[0].id}`);
+  });
+
+  it("the dialog says that a simulation takes 100 when more are chosen, but not for a private launch", async () => {
+    const show = async (count: number) => {
+      const contactIds = Array.from({ length: count }, (_, i) => `c${i}`);
+      const props = { open: true, onOpenChange: () => {}, onSuccess: () => {}, audience: { contactIds } };
+      await act(async () => root.render(createElement(LaunchDialog, props)));
+      return dialog()!.textContent;
+    };
+    expect(await show(100)).not.toContain("A simulation takes");
+    expect(await show(101)).toContain("A simulation takes 100 of them, chosen at random");
+    const scope = [...dialog()!.querySelectorAll<HTMLElement>('[role="combobox"]')].at(-1)!;
+    const enter = (element: HTMLElement) =>
+      act(async () => element.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await enter(scope);
+    await enter([...document.querySelectorAll<HTMLElement>('[role="option"]')].at(-1)!);
+    expect(scope.textContent).toBe("Private (local only)");
+    expect(dialog()!.textContent).not.toContain("A simulation takes");
   });
 
   it("keeps the choice when the map is loaded again, without a person who became the owner", async () => {
@@ -183,5 +211,7 @@ describe("choosing people on the map", () => {
     const rows = [...dialog()!.querySelectorAll("li")].map((row) => row.textContent);
     expect(rows[0]).toBe("AnaNot on the map now");
     expect(rows).toHaveLength(3);
+    await type("input", "not on");
+    expect(dialog()!.querySelector("li")!.textContent).toBe("Nobody on the map found.");
   });
 });

@@ -40,7 +40,7 @@ export function ExplorePeopleDialog({ people, chosen, onChosenChange, children }
   const [search, setSearch] = useState("");
   const onMap = new Set(people.map((person) => person.id));
   const notOnMap = [...chosen].flatMap(([contactId, name]) =>
-    onMap.has(contactId) ? [] : [{ id: contactId, name, nicheNames: ["Not on the map now"] }],
+    onMap.has(contactId) ? [] : [{ id: contactId, name, nicheNames: [] }],
   );
   const wanted = fold(search.trim());
   const shown = [...notOnMap, ...people].filter((person) => isFound(person, wanted));
@@ -80,13 +80,13 @@ export function ExplorePeopleDialog({ people, chosen, onChosenChange, children }
               />
               <label htmlFor={`${id}-${person.id}`} className="min-w-0 flex-1 wrap-anywhere">
                 {person.name.trim() || "Contact without a name"}
-                {person.nicheNames.length > 0 ? (
-                  <span className="block text-xs text-muted-foreground">{person.nicheNames.join(", ")}</span>
-                ) : null}
+                <span className="block text-xs text-muted-foreground">
+                  {onMap.has(person.id) ? person.nicheNames.join(", ") : "Not on the map now"}
+                </span>
               </label>
             </li>
           ))}
-          {shown.length === 0 ? <li className="py-1 text-sm text-muted-foreground">Nobody found.</li> : null}
+          {shown.length === 0 ? <li className="py-1 text-sm text-muted-foreground">Nobody on the map found.</li> : null}
         </ul>
         <DialogFooter>
           <DialogClose asChild>

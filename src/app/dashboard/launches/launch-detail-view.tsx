@@ -147,13 +147,15 @@ function NamedAudience({
       )}
       {missing > 0 && (
         <p>
-          {missing} of the named contacts no longer {missing === 1 ? "exists" : "exist"}.
+          {missing} of the named contacts {missing === 1 ? "isn’t" : "aren’t"} in Signals.
         </p>
       )}
       {audience.sampleSize !== null && <p>Sample size: {audience.sampleSize}</p>}
       <p className="text-muted-foreground">
         {isAnyoneOut && "Archived and deleted contacts don’t count."}
-        {audience.peopleCount === 0 && " Nobody is left, so a simulation would have nobody to take."}
+        {(audience.namedCount ?? 0) > contacts.length + missing && " Merged contacts count once."}
+        {audience.peopleCount === 0 &&
+          (isPrivate ? " Nobody is left." : " Nobody is left, so a simulation would have nobody to take.")}
         {!isPrivate && simulationText(audience)}
       </p>
     </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useEffectEvent, useState, type PointerEvent } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type PointerEvent } from "react";
 
 /** In pixels from the upper left corner of the map. */
 export type MapArea = { left: number; top: number; right: number; bottom: number };
@@ -13,6 +13,15 @@ function areaBetween(from: Point, to: Point): MapArea {
     top: Math.min(from.y, to.y),
     right: Math.max(from.x, to.x),
     bottom: Math.max(from.y, to.y),
+  };
+}
+
+/** The pointer stays captured outside the map; the area ends at its edge. */
+function pointIn(event: PointerEvent<HTMLDivElement>): Point {
+  const box = event.currentTarget.getBoundingClientRect();
+  return {
+    x: Math.min(Math.max(event.clientX - box.left, 0), box.width),
+    y: Math.min(Math.max(event.clientY - box.top, 0), box.height),
   };
 }
 
@@ -36,17 +45,18 @@ export function ExploreMapArea({ onDrawn, onCancel }: ExploreMapAreaProps) {
     return () => document.removeEventListener("keydown", listener);
   }, []);
 
-  // The pointer stays captured outside the map; the area ends at its edge.
-  const pointIn = (event: PointerEvent<HTMLDivElement>): Point => {
-    const box = event.currentTarget.getBoundingClientRect();
-    return {
-      x: Math.min(Math.max(event.clientX - box.left, 0), box.width),
-      y: Math.min(Math.max(event.clientY - box.top, 0), box.height),
-    };
-  };
+  // Else the browser takes a fast drag for a flick, and the next tap only ends that. React's own listener is passive.
+  const layerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const layer = layerRef.current;
+    const listener = (event: TouchEvent) => event.preventDefault();
+    layer?.addEventListener("touchmove", listener, { passive: false });
+    return () => layer?.removeEventListener("touchmove", listener);
+  }, []);
 
   return (
     <div
+      ref={layerRef}
       aria-hidden
       data-testid="explore-map-area"
       className="absolute inset-0 cursor-crosshair touch-none"

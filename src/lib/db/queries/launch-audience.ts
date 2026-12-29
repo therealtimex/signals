@@ -29,7 +29,7 @@ export type AudienceInWords = {
 };
 
 export type LaunchAudience = AudienceInWords & {
-  /** The named contacts as they are today, and how many no longer exist. Null for niches. */
+  /** The named contacts as they are today, and how many aren't in Signals. Null for niches. */
   named: { contacts: NamedContact[]; missing: number } | null;
   /** The people a simulation would choose from now. */
   peopleCount: number;
