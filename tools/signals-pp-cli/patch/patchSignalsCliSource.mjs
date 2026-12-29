@@ -182,7 +182,7 @@ func isSignalsHealthy(client *http.Client, base string) bool {
   requireReplace(
     rootPath,
     /rootCmd\.AddCommand\(newImportCmd\(flags\)\)\n/,
-    `rootCmd.AddCommand(newSignalsImportCmd(flags))\n\trootCmd.AddCommand(newReconcileCmd(flags))\n\trootCmd.AddCommand(newTargetsCmd(flags))\n\trootCmd.AddCommand(newWorkflowsCmd(flags))\n`,
+    `rootCmd.AddCommand(newSignalsImportCmd(flags))\n\trootCmd.AddCommand(newReconcileCmd(flags))\n\trootCmd.AddCommand(newTargetsCmd(flags))\n\trootCmd.AddCommand(newWorkflowsCmd(flags))\n\trootCmd.AddCommand(newNicheCmd(flags))\n`,
     "transcendence import/reconcile registration"
   );
 
