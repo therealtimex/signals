@@ -15,8 +15,9 @@ export const CANCEL_RUN_TOOL = "cancel_run";
 
 const outputSchema = z.object({
   /**
-   * `ended`: RealTimeX said so. `shared`: another unfinished run has the conversation, so nothing was
-   * ended. `no_session`: RealTimeX named none when the run was handed over, so nothing was ended.
+   * `ended`: RealTimeX said so. `shared`: another unfinished run has the conversation, so nobody
+   * should end a session there. `no_session`: Signals has no id of a session from the hand-over, so
+   * nothing was ended.
    */
   agent: z.enum(["ended", "unknown", "shared", "no_session"]),
 });

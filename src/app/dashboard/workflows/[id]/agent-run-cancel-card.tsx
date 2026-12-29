@@ -25,9 +25,9 @@ const OUTCOMES: Record<CancelledAgent, string> = {
   unknown:
     "This run was cancelled. Signals doesn't know whether the agent has stopped, so it may still work and store results. Open the conversation and stop it there, or try again.",
   shared:
-    "This run was cancelled. Signals didn't end the agent's session, because another unfinished run uses the same conversation. The agent may still work on this run and store results. You can tell it in the conversation to stop.",
+    "This run was cancelled. Another unfinished run uses the same conversation, so Signals doesn't end the session there while that run goes on. An agent may still work on this run and store results. You can tell it in the conversation to stop working on this run, or try again when the other run has ended.",
   no_session:
-    "This run was cancelled. When it was handed over, Signals wasn't told which session the agent has, so it ended none. An agent may still work on this run and store results. Open the conversation and stop it there.",
+    "This run was cancelled. Signals didn't know which session the agent has, so it ended none. An agent may still work on this run and store results. Open the conversation and stop it there.",
 };
 
 function draftsSentence(count: number): string {

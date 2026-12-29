@@ -43,6 +43,8 @@ const BROWSER_CALL_TIMEOUT_MS = 60_000;
 /** After this time a click ends no session any more, and the person gets an answer. */
 export const CLICK_COUNTS_MS = 20_000;
 
+const CLEANUP_REASON = "workflow_cancelled_resumable";
+
 const STEP_STATUS = {
   ended: "completed", unknown: "pending", shared: "skipped", no_session: "skipped",
 } as const satisfies Record<CancelledAgent, string>;
@@ -91,7 +93,7 @@ async function endOwnSession(runId: string, env: EnvLike, fetchImpl: typeof fetc
 
   const isOwn = (session: TerminalRuntimeSessionSnapshot) =>
     (session.ownIds ?? [session.id]).some((id) => withoutPrefix(id) === recorded);
-  /** The agent may go on with the run in another open session. */
+  /** The agent may go on with the run in another session that shares something with its own. */
   const isContinued = (sessions: TerminalRuntimeSessionSnapshot[]) => {
     const shared = new Set([
       ...readRunSessionAliases(run),
@@ -112,12 +114,16 @@ async function endOwnSession(runId: string, env: EnvLike, fetchImpl: typeof fetc
           session.workspaceSlug === workspaceSlug && session.threadSlug === threadSlug)
       : null;
   };
+  let wasAskedToEnd = false;
   // Signals sends into a thread one after the other with this, too.
   const ending = withTerminalThreadAdmission(workspaceSlug, threadSlug, async (): Promise<CancelledAgent> => {
     const open = await listThread(false);
     const own = open?.filter(isOwn) ?? [];
     if (!open || own.length > 1) return "unknown";
     if (own.length === 0) {
+      // Any open one may have taken over: RealTimeX can start a new agent with a briefing, which shares
+      // nothing with the old one.
+      if (open.length > 0) return "unknown";
       // The list of open sessions leaves out a closed one and an unknown one alike.
       const all = (await listThread(true)) ?? [];
       const closed = all.filter(isOwn);
@@ -126,9 +132,10 @@ async function endOwnSession(runId: string, env: EnvLike, fetchImpl: typeof fetc
     // A run that can't wait joins an agent that works, so two runs can have one session.
     if (hasNonTerminalOwnerInThread(runId, lifecycle)) return "shared";
     if (Date.now() - clickedAt >= CLICK_COUNTS_MS) return "unknown";
+    wasAskedToEnd = true;
     // Without the guard: with it, RealTimeX refuses to end a session whose turn is running.
     const result = await terminateTerminalRuntimeSession(own[0]!.id, env, boundedFetch, {
-      reason: "workflow_cancelled_resumable",
+      reason: CLEANUP_REASON,
     });
     return result.success && result.terminated && !isContinued(open) ? "ended" : "unknown";
   });
@@ -136,7 +143,9 @@ async function endOwnSession(runId: string, env: EnvLike, fetchImpl: typeof fetc
   const tooLate = new Promise<CancelledAgent>((resolve) => {
     timer = setTimeout(() => resolve("unknown"), CLICK_COUNTS_MS);
   });
-  return Promise.race([ending, tooLate]).finally(() => clearTimeout(timer));
+  const agent = await Promise.race([ending, tooLate]).finally(() => clearTimeout(timer));
+  // For "unknown", the page asks the person to stop the agent, and here that would be the other run's.
+  return agent === "unknown" && !wasAskedToEnd && hasNonTerminalOwnerInThread(runId, lifecycle) ? "shared" : agent;
 }
 
 /** Stores the outcome of a try, and returns the one that counts: once ended, the session stays ended. */
@@ -165,7 +174,10 @@ async function tidyUp(runId: string, env: EnvLike, fetchImpl: typeof fetch): Pro
     stopRunOwnedBrowserSessions(run, env, withTimeout(fetchImpl, BROWSER_CALL_TIMEOUT_MS)),
     postWorkflowCompletionThreadMessage({ id: runId }, env, fetchImpl),
   ]);
-  requestWorkflowTerminalCleanup(runId, "workflow_cancelled_resumable", env, fetchImpl);
+  // Asked once, it goes on by itself. Asking again would change the run, like a sign of its agent.
+  const cleanup = readWorkflowTerminalLifecycle(getWorkflowRun(runId)?.config)?.cleanup;
+  if (cleanup?.state === "released" || cleanup?.reason === CLEANUP_REASON) return;
+  requestWorkflowTerminalCleanup(runId, CLEANUP_REASON, env, fetchImpl);
 }
 
 /** Call it only for a person who was asked before. For a run that is cancelled already, it tries again. */
