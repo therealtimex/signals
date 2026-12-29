@@ -257,13 +257,16 @@ export function settleFailedGoalTacticDispatch(
   }
 }
 
+/** `cancelled_at_work`: a person cancelled the run after it was handed to an agent. */
+type DispatchEnd = "failed" | "refused" | "cancelled" | "cancelled_at_work";
+
 /**
  * The same for a dispatch whose handoff failed before any run reported back: `runTemplateViaRtx`
  * returned `success: false`, with or without a run id.
  */
 export function settleGoalTacticDispatchFailure(
   record: GoalTacticDispatchRecord,
-  failure: { runId: string | null; reason: string | null; outcome?: "failed" | "refused" | "cancelled" },
+  failure: { runId: string | null; reason: string | null; outcome?: DispatchEnd },
 ): GoalTacticDispatchSettlement {
   return db.transaction(() => {
     if (failure.runId && getWorkflowRun(failure.runId)) {
@@ -283,14 +286,16 @@ export function settleGoalTacticDispatchFailure(
 
 function settleTaskAndGoal(
   record: GoalTacticDispatchRecord,
-  failure: { runId: string | null; reason: string | null; outcome?: "failed" | "refused" | "cancelled" },
+  failure: { runId: string | null; reason: string | null; outcome?: DispatchEnd },
 ): GoalTacticDispatchSettlement {
   // One conditional statement (#623 v3): the task changes only while it is still open and the
   // contact's, and the note is appended in the same write, so a task completed after any earlier
   // read is never set back to blocked.
   const reason = failure.reason?.trim() || "no reason was recorded";
   const subject = failure.runId ? `the dispatch run ${failure.runId}` : "the dispatch";
-  const note = `Blocked: ${subject} ended ${failure.outcome ?? "failed"}, so this tactic was not carried out. Reason: ${reason}`;
+  const note = failure.outcome === "cancelled_at_work"
+    ? `Blocked: ${subject} was cancelled after it was handed to an agent, so this tactic may have been carried out in part.`
+    : `Blocked: ${subject} ended ${failure.outcome ?? "failed"}, so this tactic was not carried out. Reason: ${reason}`;
   const blocked = db
     .update(tasks)
     .set({

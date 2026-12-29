@@ -66,8 +66,12 @@ export function cancelWaitingRun(
   return isCancelled;
 }
 
-/** Undo what the dispatch of a goal's tactic set, for a run that ended without carrying it out. */
-export function settleGoalOfRun(run: WorkflowRun, reason: string, outcome: "failed" | "cancelled"): void {
+/** Undo what the dispatch of a goal's tactic set, for a run that ended before it reported. */
+export function settleGoalOfRun(
+  run: WorkflowRun,
+  reason: string,
+  outcome: "failed" | "cancelled" | "cancelled_at_work",
+): void {
   const dispatch = readGoalTacticDispatchRecord(run.config);
   if (!dispatch) return;
   // A merge moves the task to the contact that stays.

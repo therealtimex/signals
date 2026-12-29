@@ -17,7 +17,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import type { WorkflowStep } from "@/lib/db/types";
-import { readCancelledAgent, readHandOverStart, type CancelledAgent } from "@/lib/rtx/cancelled-agent";
+import { isWithAgent, readCancelledAgent, readHandOverStart, type CancelledAgent } from "@/lib/rtx/cancelled-agent";
 import { isWaitingRun } from "@/lib/rtx/waiting-run-record";
 
 const OUTCOMES: Record<CancelledAgent, string> = {
@@ -27,7 +27,7 @@ const OUTCOMES: Record<CancelledAgent, string> = {
   shared:
     "This run was cancelled. Signals didn't end the agent's session, because another unfinished run uses the same conversation. The agent may still work on this run and store results. You can tell it in the conversation to stop.",
   no_session:
-    "This run was cancelled. Signals has no record of the agent's session, so it ended none. An agent may still work on this run and store results. Open the conversation and stop it there, or try again.",
+    "This run was cancelled. When it was handed over, Signals wasn't told which session the agent has, so it ended none. An agent may still work on this run and store results. Open the conversation and stop it there.",
 };
 
 function draftsSentence(count: number): string {
@@ -78,7 +78,10 @@ export function AgentRunCancelCard({
   }
 
   const label = outcome === null ? "Cancel run" : "Try again";
-  const status = outcome === null ? "An agent has this run." : OUTCOMES[outcome];
+  const beforeCancelling = isWithAgent(run.config)
+    ? "An agent has this run."
+    : "Signals is handing this run to an agent, or doesn't know yet whether one has it.";
+  const status = outcome === null ? beforeCancelling : OUTCOMES[outcome];
   return (
     <Card className="p-4 text-sm" data-testid="agent-run-cancel-card">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -89,7 +92,7 @@ export function AgentRunCancelCard({
           ) : null}
           {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
         </div>
-        {outcome === "ended" ? null : (
+        {outcome === "ended" || outcome === "no_session" ? null : (
           <AlertDialog>
             <AlertDialogTrigger asChild>
               <Button type="button" size="sm" variant="outline" disabled={isCancelling}>

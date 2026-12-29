@@ -16,7 +16,7 @@ export const CANCEL_RUN_TOOL = "cancel_run";
 const outputSchema = z.object({
   /**
    * `ended`: RealTimeX said so. `shared`: another unfinished run has the conversation, so nothing was
-   * ended. `no_session`: the run recorded none, so nothing was ended.
+   * ended. `no_session`: RealTimeX named none when the run was handed over, so nothing was ended.
    */
   agent: z.enum(["ended", "unknown", "shared", "no_session"]),
 });
@@ -25,6 +25,11 @@ export type CancelledAgent = z.infer<typeof outputSchema>["agent"];
 /** When Signals began to hand the run to an agent, in epoch milliseconds. Null for any other run. */
 export function readHandOverStart(config: string | null | undefined): number | null {
   return readWorkflowTerminalLifecycle(config)?.dispatch.startedAt ?? readRunThreadRecord(config)?.claimedAt ?? null;
+}
+
+/** RealTimeX took the run. Before that, or when it didn't confirm, nobody knows whether an agent has it. */
+export function isWithAgent(config: string | null | undefined): boolean {
+  return readWorkflowTerminalLifecycle(config)?.dispatch.state === "accepted";
 }
 
 /** False for a run that was cancelled while it waited: no agent had it. */

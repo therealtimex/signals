@@ -26,11 +26,13 @@ import {
   inspectTerminalRuntimeSessions,
   terminateTerminalRuntimeSession,
   withTerminalThreadAdmission,
+  type TerminalRuntimeSessionSnapshot,
 } from "@/lib/rtx/runtime-sessions";
 import { readRunSessionAliases } from "@/lib/rtx/template-thread-liveness";
 import { settleGoalOfRun } from "@/lib/rtx/waiting-runs";
 import { postWorkflowCompletionThreadMessage } from "@/lib/rtx/workflow-completion-thread";
 import { readWorkflowTerminalLifecycle } from "@/lib/rtx/workflow-terminal-lifecycle";
+import { getRtxRuntimeSessionIdFromRunConfig } from "@/lib/rtx/workflow-run-refs";
 import { hasNonTerminalOwnerInThread, requestWorkflowTerminalCleanup } from "@/lib/rtx/workflow-terminal-reconciler";
 import { releaseContactWebResearchTargetFromRunConfig } from "@/lib/workflows/contact-web-research-target";
 import { releaseNetworkSnowballTargetForRun } from "@/lib/workflows/network-snowball-target";
@@ -67,53 +69,92 @@ function storeEnd(runId: string): CancelRunAtWorkResult["status"] {
       completedAt: Math.floor(Date.now() / 1000),
       errors: JSON.stringify([CANCELLED_AT_WORK]),
     });
-    settleGoalOfRun(run, CANCELLED_AT_WORK, "cancelled");
+    settleGoalOfRun(run, CANCELLED_AT_WORK, "cancelled_at_work");
     return "cancelled";
   }, { behavior: "immediate" });
 }
 
-/** Ends the session that this run recorded, and no other one. */
+/** RealTimeX names a session by the id of its terminal, with and without this prefix. */
+const withoutPrefix = (id: string) => id.trim().replace(/^cli-agent:/, "");
+
+/**
+ * Ends the session that RealTimeX named when it took the run, and no other one. A session that continues
+ * it has its activity card, but may be at work for the person by now.
+ */
 async function endOwnSession(runId: string, env: EnvLike, fetchImpl: typeof fetch): Promise<CancelledAgent> {
   const clickedAt = Date.now();
   const run = getWorkflowRun(runId);
   const lifecycle = readWorkflowTerminalLifecycle(run?.config);
-  const own = new Set(run ? readRunSessionAliases(run) : []);
-  if (!lifecycle || own.size === 0) return "no_session";
+  // Not the session in the lifecycle: the clean-up replaces it with one that continues it.
+  const recorded = withoutPrefix(getRtxRuntimeSessionIdFromRunConfig(run?.config) ?? "");
+  if (!run || !lifecycle || !recorded) return "no_session";
+
+  const isOwn = (session: TerminalRuntimeSessionSnapshot) =>
+    (session.ownIds ?? [session.id]).some((id) => withoutPrefix(id) === recorded);
+  /** The agent may go on with the run in another open session. */
+  const isContinued = (sessions: TerminalRuntimeSessionSnapshot[]) => {
+    const shared = new Set([
+      ...readRunSessionAliases(run),
+      ...sessions.flatMap((session) => (isOwn(session) ? (session.aliases ?? []) : [])),
+    ]);
+    return sessions.some((session) =>
+      !isOwn(session) && !hasTerminalSessionEnded(session)
+      && (session.aliases ?? []).some((alias) => shared.has(alias)));
+  };
 
   const { workspaceSlug, threadSlug } = lifecycle.dispatch.routing;
   const boundedFetch = withTimeout(fetchImpl, CALL_TIMEOUT_MS);
-  const listOwn = async (includeClosed: boolean) => {
+  const listThread = async (includeClosed: boolean) => {
     const { available, sessions } =
       await inspectTerminalRuntimeSessions({ workspaceSlug, threadSlug, includeClosed }, env, boundedFetch);
     return available
       ? sessions.filter((session) =>
-          session.workspaceSlug === workspaceSlug && session.threadSlug === threadSlug
-          && [session.id, ...(session.aliases ?? [])].some((alias) => own.has(alias)))
+          session.workspaceSlug === workspaceSlug && session.threadSlug === threadSlug)
       : null;
   };
   // Signals sends into a thread one after the other with this, too.
   const ending = withTerminalThreadAdmission(workspaceSlug, threadSlug, async (): Promise<CancelledAgent> => {
-    const open = await listOwn(false);
-    if (!open || open.length > 1) return "unknown";
-    if (open.length === 0) {
+    const open = await listThread(false);
+    const own = open?.filter(isOwn) ?? [];
+    if (!open || own.length > 1) return "unknown";
+    if (own.length === 0) {
       // The list of open sessions leaves out a closed one and an unknown one alike.
-      const all = await listOwn(true);
-      return all?.length && all.every(hasTerminalSessionEnded) ? "ended" : "unknown";
+      const all = (await listThread(true)) ?? [];
+      const closed = all.filter(isOwn);
+      return closed.length > 0 && closed.every(hasTerminalSessionEnded) && !isContinued(all) ? "ended" : "unknown";
     }
     // A run that can't wait joins an agent that works, so two runs can have one session.
     if (hasNonTerminalOwnerInThread(runId, lifecycle)) return "shared";
     if (Date.now() - clickedAt >= CLICK_COUNTS_MS) return "unknown";
     // Without the guard: with it, RealTimeX refuses to end a session whose turn is running.
-    const result = await terminateTerminalRuntimeSession(open[0]!.id, env, boundedFetch, {
+    const result = await terminateTerminalRuntimeSession(own[0]!.id, env, boundedFetch, {
       reason: "workflow_cancelled_resumable",
     });
-    return result.success && result.terminated ? "ended" : "unknown";
+    return result.success && result.terminated && !isContinued(open) ? "ended" : "unknown";
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
   const tooLate = new Promise<CancelledAgent>((resolve) => {
     timer = setTimeout(() => resolve("unknown"), CLICK_COUNTS_MS);
   });
   return Promise.race([ending, tooLate]).finally(() => clearTimeout(timer));
+}
+
+/** Stores the outcome of a try, and returns the one that counts: once ended, the session stays ended. */
+function storeOutcome(runId: string, agent: CancelledAgent): CancelledAgent {
+  return db.transaction(() => {
+    const run = getWorkflowRun(runId);
+    if (run && readCancelledAgent(run, run.steps) === "ended") return "ended";
+    createWorkflowStep({
+      workflowRunId: runId,
+      stepIndex: nextStepIndex(runId),
+      stepType: "tool_call",
+      status: STEP_STATUS[agent],
+      tool: CANCEL_RUN_TOOL,
+      output: JSON.stringify({ agent }),
+      durationMs: 0,
+    });
+    return agent;
+  }, { behavior: "immediate" });
 }
 
 /** Nobody waits for this. The clean-up comes last: it can send the next run into the thread. */
@@ -138,19 +179,11 @@ export async function cancelRunAtWork(
   const run = getWorkflowRun(runId)!;
   if (readCancelledAgent(run, run.steps) === "ended") return { status, agent: "ended" };
 
-  const agent = await endOwnSession(runId, env, fetchImpl).catch((error): CancelledAgent => {
+  const outcome = await endOwnSession(runId, env, fetchImpl).catch((error): CancelledAgent => {
     console.warn(`[cancel-run] Could not end the session of run ${runId}:`, error);
     return "unknown";
   });
-  createWorkflowStep({
-    workflowRunId: runId,
-    stepIndex: nextStepIndex(runId),
-    stepType: "tool_call",
-    status: STEP_STATUS[agent],
-    tool: CANCEL_RUN_TOOL,
-    output: JSON.stringify({ agent }),
-    durationMs: 0,
-  });
+  const agent = storeOutcome(runId, outcome);
   if (agent === "ended") {
     // While the agent may still work, its browser stays reserved until the lease runs out.
     releaseContactWebResearchTargetFromRunConfig(run.config);
