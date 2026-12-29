@@ -207,6 +207,10 @@ describe("query_cohort_reconciliation (#748)", () => {
       mergeOrgs({ primaryOrgId: left, secondaryOrgIds: [gone] });
       hide("orgs", left);
       for (const row of [{ orgId: gone }, { name: "Gone" }]) expect(await org(row)).toEqual({ row: 0, ...nobody });
+      // Beside a shared company, the row answers as if the other one weren't there.
+      expect(await org({ orgId: gone, name: "Acme" })).toEqual(await org({ orgId: "no-such-id", name: "Acme" }));
+      sqlite.prepare("insert into orgs (id, name) values ('shared-gone', 'Gone')").run();
+      expect(await org({ name: "Gone" })).toMatchObject({ outcome: "not_member", orgId: "shared-gone", foundBy: ["name"] });
       const row = { kind: "contact", platform: "x", platformUserId: "quiet" };
       await unchanged([row], () => { db.insert(orgIdentities).values({ id: "oi", orgId: first, platform: "x", platformUserId: "quiet" }).run(); });
     });
