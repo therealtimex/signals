@@ -5,8 +5,9 @@ import { act, createElement, type ComponentType } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { AddContactDialog } from "@/components/add-contact-dialog";
 
+const refresh = vi.fn();
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ refresh: vi.fn() }),
+  useRouter: () => ({ refresh }),
 }));
 
 function setInputValue(input: HTMLInputElement, value: string) {
@@ -40,6 +41,7 @@ describe("AddContactDialog", () => {
     document.body.appendChild(container);
     root = createRoot(container);
     fetchMock.mockReset();
+    refresh.mockReset();
     fetchMock.mockResolvedValue({
       ok: true,
       json: async () => ({ id: "contact-id" }),
@@ -237,7 +239,6 @@ describe("AddContactDialog", () => {
     ["the values that were refused", async () => answer(400, { error: [{ message: "Invalid email", path: ["email"] }] }),
       "Could not save the contact: Invalid email (email)"],
     ["no reason", async () => ({ ok: false, status: 500, json: async () => { throw new SyntaxError(); } }), "Could not save the contact. Try again."],
-    ["nothing", async () => { throw new TypeError("fetch failed"); }, "Could not reach Signals. Check that it is running and try again."],
   ])("a save that fails with %s says so, keeps the form and can be repeated", async (_what, reply, message) => {
     const onCreated = vi.fn();
     fetchMock.mockImplementationOnce(reply as () => Promise<unknown>);
@@ -258,7 +259,7 @@ describe("AddContactDialog", () => {
   it.each<[string, () => unknown, string]>([
     ["refused", async () => answer(413, { error: "The file is too large" }), "The file is too large"],
     ["not sent", async () => { throw new TypeError("fetch failed"); }, "Signals could not be reached"],
-  ])("a picture that was %s: the contact is saved, and can't be saved a second time", async (_what, reply, reason) => {
+  ])("a picture that was %s: the contact is saved, can't be saved a second time, and the page behind loads", async (_what, reply, reason) => {
     const onCreated = vi.fn();
     fetchMock.mockResolvedValueOnce(answer(201, { id: "contact-123" })).mockImplementationOnce(reply as () => Promise<unknown>);
     await fillIn(onCreated, true);
@@ -271,6 +272,50 @@ describe("AddContactDialog", () => {
     expect([alertText(), onCreated.mock.calls.length]).toEqual([undefined, 1]);
     await clickButton("Add Contact");
     expect([alertText(), document.querySelector("#firstName") !== null]).toEqual([undefined, true]);
+  });
+
+  const NO_ANSWER = "Signals didn’t answer. Look in Contacts before you try again: the contact may have been created.";
+  const NO_ANSWERS: [string, () => unknown][] = [
+    ["no answer", async () => { throw new TypeError("fetch failed"); }],
+    ["an answer that can't be read", async () => ({ ok: true, status: 201, json: async () => { throw new SyntaxError(); } })],
+    ["an answer without a contact", async () => answer(201, {})],
+  ];
+
+  it.each(NO_ANSWERS)("%s: the form says that the contact may be there, keeps what was typed, and the page loads once it is closed", async (_what, reply) => {
+    const onCreated = vi.fn();
+    fetchMock.mockImplementationOnce(reply as () => Promise<unknown>);
+    await fillIn(onCreated);
+    await clickButton("Save Contact");
+    expect([alertText(), (document.querySelector("#firstName") as HTMLInputElement).value]).toEqual([NO_ANSWER, "Ida"]);
+    expect([onCreated.mock.calls.length, refresh.mock.calls.length]).toEqual([0, 0]);
+    await clickButton("Cancel");
+    expect([onCreated.mock.calls.length, refresh.mock.calls.length]).toEqual([1, 1]);
+    await clickButton("Add Contact");
+    await clickButton("Cancel");
+    expect(onCreated).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([...NO_ANSWERS.slice(0, 1), ["a contact", async () => answer(201, { id: "contact-123" })] as [string, () => unknown]])(
+    "%s that comes when no form is open: the page loads at once", async (_what, reply) => {
+      const onCreated = vi.fn();
+      let finish!: (value: unknown) => void;
+      fetchMock.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }).then(reply));
+      await fillIn(onCreated);
+      await clickButton("Save Contact");
+      await clickButton("Cancel");
+      expect(onCreated).not.toHaveBeenCalled();
+      await act(async () => finish(undefined));
+      expect(onCreated).toHaveBeenCalledTimes(1);
+    });
+
+  it("the page behind also loads when the contact is opened from there", async () => {
+    const onCreated = vi.fn();
+    fetchMock.mockResolvedValueOnce(answer(201, { id: "contact-123" })).mockResolvedValueOnce(answer(413, { error: "The file is too large" }));
+    await fillIn(onCreated, true);
+    await clickButton("Save Contact");
+    const link = document.querySelector<HTMLAnchorElement>('a[href="/dashboard/contacts/contact-123"]')!;
+    await act(async () => link.click());
+    expect([onCreated.mock.calls.length, refresh.mock.calls.length, alertText()]).toEqual([1, 1, undefined]);
   });
 
   it("a sentence is gone when the form opens again", async () => {
@@ -287,15 +332,22 @@ describe("AddContactDialog", () => {
     const onCreated = vi.fn();
     const replies: ((value: unknown) => void)[] = [];
     fetchMock.mockImplementation(() => new Promise((resolve) => replies.push(resolve)));
-    for (const [status, body] of [[409, { error: "Taken" }], [201, { id: "contact-123" }]] as const) {
+    for (const [status, body] of [[409, { error: "Taken" }], [201, {}], [201, { id: "contact-123" }]] as const) {
       await fillIn(onCreated);
       await clickButton("Save Contact");
       await clickButton("Cancel");
       await clickButton("Add Contact");
-      await act(async () => replies.at(-1)!(answer(status, body)));
-      expect([alertText(), document.querySelector("#firstName") !== null]).toEqual([undefined, true]);
+      await act(async () => setInputValue(document.querySelector("#firstName") as HTMLInputElement, "Ada"));
+      expect(findButton("Save Contact")!.disabled).toBe(false);
+      await clickButton("Save Contact");
+      const announced = onCreated.mock.calls.length;
+      await act(async () => replies.at(-2)!(answer(status, body)));
+      expect([alertText(), (document.querySelector("#firstName") as HTMLInputElement).value]).toEqual([undefined, "Ada"]);
+      expect(findButton("Saving...")!.disabled).toBe(true);
+      // The page behind can take the form away when it loads, so it waits.
+      expect(onCreated).toHaveBeenCalledTimes(announced);
       await clickButton("Cancel");
+      expect(onCreated).toHaveBeenCalledTimes(announced + (status === 201 ? 1 : 0));
     }
-    expect(onCreated).toHaveBeenCalledTimes(1);
   });
 });

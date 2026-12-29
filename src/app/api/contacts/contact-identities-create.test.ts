@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { NextRequest } from "next/server";
 import { POST } from "@/app/api/contacts/route";
 import { POST as addIdentity } from "@/app/api/contacts/[id]/identities/route";
+import { isPlatformAccountTaken } from "@/lib/db/identity-claims";
 import { createContact } from "@/lib/db/queries/contacts";
 import { createIdentity } from "@/lib/db/queries/identities";
 import { createOrgIdentity } from "@/lib/db/queries/org-identities";
@@ -182,6 +183,32 @@ describe("an account that is already in Signals", () => {
       expect([answer.status, await answer.json()]).toEqual([409, { error: "This platform account is already on a contact or company in Signals." }]);
     }
     expect(db.select().from(contactIdentities).all().filter(({ contactId }) => contactId === id)).toEqual([]);
+  });
+});
+
+describe("one request that has something twice", () => {
+  beforeEach(() => {
+    resetCoreTables();
+  });
+
+  it.each([["x", "ida-reed", " ida-reed "], ["gmail", "ida@example.com", "ida@example.com"]] as const)("the same %s account: the answer says so, and nothing is stored", async (platform, one, other) => {
+    const res = await POST(post("", { name: "Ida Reed", identities: [one, other].map((platformUserId) => ({ platform, platformUserId })) }));
+    expect([res.status, await res.json()]).toEqual([409, { error: "The same platform account is in this contact twice. Remove one of them." }]);
+    expect([db.select().from(contacts).all(), db.select().from(contactIdentities).all()]).toEqual([[], []]);
+  });
+
+  it("the same address, number and job are stored once", async () => {
+    const channels = [["email", "ida@example.com"], ["email", "IDA@example.com"], ["phone", "+14155550100"], ["phone", "+14155550100"]].map(([channelType, value]) => ({ channelType, value }));
+    const job = { orgName: "Alder", title: "CEO" };
+    const res = await POST(post("", { name: "Ida Reed", email: "ida@example.com", channels, employments: [job, job] }));
+    const body = await res.json();
+    expect([res.status, body.channels.length, body.employments.length]).toEqual([201, 2, 1]);
+  });
+
+  it("another rule of the database isn't taken for the one on accounts", () => {
+    const unique = (columns: string) => Object.assign(new Error(`UNIQUE constraint failed: ${columns}`), { code: "SQLITE_CONSTRAINT_UNIQUE" });
+    expect(isPlatformAccountTaken(unique("contact_identities.platform, contact_identities.platform_user_id"))).toBe(true);
+    expect(isPlatformAccountTaken(unique("contact_channels.contact_id, contact_channels.channel_type, contact_channels.value_normalized"))).toBe(false);
   });
 });
 
