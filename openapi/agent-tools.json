@@ -1976,6 +1976,22 @@
                                 },
                                 "description": "Contact Web Research: the pages opened to look for a business email. Signals works out the outcome itself and answers with emailDiscovery. An entry that is no web address is left out."
                               },
+                              "peopleWithOnlyX": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "name": {
+                                      "type": "string"
+                                    },
+                                    "xAccount": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "additionalProperties": false
+                                },
+                                "description": "Network Snowball through LinkedIn: the people found with an X account (handle or profile address) and no LinkedIn account, whom the run doesn't store. The run page names them; the answer has xOnlyPeople. An entry without a readable X account is left out. The first 500 entries are read, and at most 50 people are kept."
+                              },
                               "blockedUrls": {
                                 "type": "array",
                                 "items": {

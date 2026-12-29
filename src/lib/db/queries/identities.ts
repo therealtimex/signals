@@ -19,6 +19,7 @@ import {
 import { requestAvatarCacheSweep } from "@/lib/db/queries/avatar-sweep-job";
 import { accountPictureUrls, isAnotherAccount } from "@/lib/avatars/account-pictures";
 import { normalizePlatformHandle } from "@/lib/contact-identity-handle";
+import { LINKEDIN_ACCOUNT_LEFT_KEY, noteOnContact } from "@/lib/contacts/contact-notes";
 import type { ContactIdentity, NewContactIdentity } from "@/lib/db/types";
 
 /**
@@ -176,6 +177,9 @@ function applyIdentityUpdate(
   if (written.changes === 0) return undefined;
 
   const changed = getIdentityById(id)!;
+  if (stored.platform === "linkedin" && (changed.platform !== "linkedin" || changed.contactId !== stored.contactId)) {
+    noteOnContact(stored.contactId, LINKEDIN_ACCOUNT_LEFT_KEY);
+  }
   return isAnother ? moveToAccount(stored, changed) : changed;
 }
 
@@ -251,6 +255,7 @@ export function removeIdentityForContact(
     if (!existing) return null;
 
     db.delete(contactIdentities).where(eq(contactIdentities.id, identityId)).run();
+    if (existing.platform === "linkedin") noteOnContact(contactId, LINKEDIN_ACCOUNT_LEFT_KEY);
 
     let promoted: ContactIdentity | null = null;
     let remainingPrimary: ContactIdentity | null = null;

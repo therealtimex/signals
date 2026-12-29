@@ -28,6 +28,7 @@ import {
   readUnavailableStreaks,
 } from "@/lib/workflows/snowball-candidates";
 import { SNOWBALL_CHECKS_STOPPED_RESULT_KEY } from "@/lib/workflows/snowball-stop";
+import { isKnownContactWithOnlyX } from "@/lib/workflows/snowball-x-only-record";
 import {
   assertNetworkSnowballTargetLeaseCurrent,
   getNetworkSnowballTargetFromRunConfig,
@@ -1872,6 +1873,7 @@ export function auditSnowballLinkedInIdentityEvidence(
       (identity) => identity.platform === "linkedin",
     );
     if (requiresAttestedContact && linkedInIdentities.length === 0) {
+      if (isKnownContactWithOnlyX(run, contact.id)) continue;
       errors.push(`snowball_linkedin_identity_missing:${contact.id}`);
       continue;
     }
