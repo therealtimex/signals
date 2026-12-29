@@ -13,9 +13,9 @@ export default async function OrganizationsPage({
   const params = await searchParams;
   const { page: asked, pageSize } = parsePaginationParams({ page: [params.page].flat()[0] });
   const filters = parseOrgListFilters(params);
-  const { nicheId, tags, excludeTags, ...others } = filters;
+  const { nicheId, link, tags, excludeTags, missing, ...others } = filters;
   // The same companies as query_orgs lists for a niche. A private niche has none here, like an unknown one.
-  const ids = nicheId ? [...(await readNicheCompanies({ nicheId })).keys()] : undefined;
+  const ids = nicheId ? [...(await readNicheCompanies({ nicheId }))].flatMap(([id, links]) => (link && !links.includes(link) ? [] : [id])) : undefined;
 
   const { page, data, total } = pageOrLast(asked, pageSize, (page) => listOrgsWithContactCounts({
     ...others,
@@ -24,6 +24,7 @@ export default async function OrganizationsPage({
     ...(tags.length ? { tags } : {}),
     ...(excludeTags.length ? { excludeTags } : {}),
     ...(ids ? { ids } : {}),
+    ...(missing ? { missing: [missing] } : {}),
   }));
 
   return (

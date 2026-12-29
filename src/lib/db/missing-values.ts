@@ -4,11 +4,11 @@
  * are the same rows. With `sharedOnly` a private address or job is no value that could be shown.
  */
 import { and, eq, sql, type SQL } from "drizzle-orm";
+import { CONTACT_GAPS, type ContactGap } from "@/lib/contacts/gaps";
 import { contactChannels, contactEmployments, contactIdentities, contacts, orgs } from "@/lib/db/schema";
 
-export const CONTACT_GAPS = ["account", "current_job", "email", "profile", "fit_score", "tags"] as const;
+export { CONTACT_GAPS, type ContactGap };
 export const ORG_GAPS = ["domain"] as const;
-export type ContactGap = (typeof CONTACT_GAPS)[number];
 export type OrgGap = (typeof ORG_GAPS)[number];
 
 /** The stored tags as a JSON array: free text can be stored there, and json_each fails on it. */

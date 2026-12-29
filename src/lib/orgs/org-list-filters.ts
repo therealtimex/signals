@@ -2,7 +2,10 @@ import type { OrgListPeopleFilter, OrgListSort, OrgListSource } from "@/lib/db/q
 
 /** As many tags as one call of query_orgs takes in each of its two lists. */
 export const ORG_LIST_TAGS_MAX = 20;
-export const ORG_LIST_FILTER_KEYS = ["search", "people", "source", "tags", "excludeTags", "niche"] as const;
+export const ORG_LIST_FILTER_KEYS = ["search", "people", "source", "tags", "excludeTags", "niche", "link", "missing"] as const;
+/** How a company belongs to a niche: by itself, or because a member works there now. It can be both. */
+export const ORG_NICHE_LINKS = ["member", "employer"] as const;
+export const ORG_NICHE_LINK_LABELS = { member: "Only members", employer: "Only where a member works" } as const;
 
 export type OrgListParams = Record<string, string | string[] | undefined>;
 export type OrgListFilters = {
@@ -15,8 +18,11 @@ export type OrgListFilters = {
   /** Companies carry none of these tags. */
   excludeTags: string[];
   nicheId?: string;
+  /** Only with a niche. */
+  link?: (typeof ORG_NICHE_LINKS)[number];
+  missing?: "domain";
 };
-export type OrgListFilterChip = { id: string; label: string; key: "tags" | "excludeTags" | "niche"; value: string };
+export type OrgListFilterChip = { id: string; label: string; key: "tags" | "excludeTags" | "niche" | "link" | "missing"; value: string };
 
 const all = (value: OrgListParams[string]) => (value === undefined ? [] : [value].flat());
 const first = (value: OrgListParams[string]) => all(value)[0] || undefined;
@@ -33,19 +39,23 @@ export function parseOrgListFilters(params: OrgListParams): OrgListFilters {
     tags: tagList(params.tags),
     excludeTags: tagList(params.excludeTags),
     nicheId: first(params.niche),
+    link: first(params.niche) ? oneOf(ORG_NICHE_LINKS, first(params.link)) : undefined,
+    missing: oneOf(["domain"], first(params.missing)),
   };
 }
 
-export function orgListHasFilters({ search, people, source, tags, excludeTags, nicheId }: OrgListFilters): boolean {
-  return Boolean(search || people || source || nicheId || tags.length || excludeTags.length);
+export function orgListHasFilters({ search, people, source, tags, excludeTags, nicheId, missing }: OrgListFilters): boolean {
+  return Boolean(search || people || source || nicheId || missing || tags.length || excludeTags.length);
 }
 
 /** The filters that no field shows in full. `nicheName` is undefined for a niche that the page doesn't show. */
-export function describeOrgListFilterChips({ tags, excludeTags, nicheId }: OrgListFilters, nicheName?: string): OrgListFilterChip[] {
+export function describeOrgListFilterChips({ tags, excludeTags, nicheId, link, missing }: OrgListFilters, nicheName?: string): OrgListFilterChip[] {
   return [
     ...tags.map((tag) => ({ id: `tags:${tag}`, label: `Tag: ${tag}`, key: "tags" as const, value: tag })),
     ...excludeTags.map((tag) => ({ id: `excludeTags:${tag}`, label: `Without tag: ${tag}`, key: "excludeTags" as const, value: tag })),
     ...(nicheId ? [{ id: "niche", label: `Niche: ${nicheName ?? "not found"}`, key: "niche" as const, value: nicheId }] : []),
+    ...(link ? [{ id: "link", label: ORG_NICHE_LINK_LABELS[link], key: "link" as const, value: link }] : []),
+    ...(missing ? [{ id: "missing", label: "Missing: Domain", key: "missing" as const, value: missing }] : []),
   ];
 }
 
@@ -54,6 +64,7 @@ export function withOrgListFilter(current: string, key: string, values: string[]
   const params = new URLSearchParams(current);
   params.delete(key);
   for (const value of values) if (value) params.append(key, value);
+  if (!params.get("niche")) params.delete("link");
   params.delete("page");
   return `/dashboard/organizations?${params.toString()}`;
 }

@@ -1,3 +1,4 @@
+import type { ContactFitTier } from "@/lib/contact-fit";
 import {
   RELATIONSHIP_GOAL_ENUM,
   RELATIONSHIP_GOAL_LABELS,
@@ -26,6 +27,9 @@ export const ENRICHMENT_TIER_LABELS: Record<EnrichmentTier, string> = {
   sparse: "Sparse (20–39)",
   minimal: "Minimal (<20)",
 };
+
+/** `unknown` is stored when somebody was scored and the fit couldn't be told. */
+export const FIT_TIER_LABELS: Record<ContactFitTier, string> = { A: "A", B: "B", C: "C", unknown: "Unknown" };
 
 export const CONTACT_LIST_SORT_OPTIONS = [
   { value: "createdAt-desc", sort: "createdAt" as const, order: "desc" as const, label: "Recently added" },

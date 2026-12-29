@@ -32,6 +32,8 @@ import { orgInitials, peopleSummary } from "@/lib/orgs/org-list-display";
 import {
   describeOrgListFilterChips,
   ORG_LIST_TAGS_MAX,
+  ORG_NICHE_LINK_LABELS,
+  ORG_NICHE_LINKS,
   orgListHasFilters,
   withOrgListFilter,
   withoutOrgListFilters,
@@ -90,7 +92,7 @@ function OrganizationListInner({
   }
 
   function removeChip({ key, value }: OrgListFilterChip) {
-    updateParams(key, ...(key === "niche" ? [] : filters[key].filter((tag) => tag !== value)));
+    updateParams(key, ...(key === "tags" || key === "excludeTags" ? filters[key].filter((tag) => tag !== value) : []));
   }
 
   const createPageUrl = useCallback(
@@ -198,6 +200,24 @@ function OrganizationListInner({
             </SelectContent>
           </Select>
         ) : null}
+
+        {filters.nicheId ? (
+          <Select value={filters.link ?? "any"} onValueChange={(value) => updateParams("link", value === "any" ? "" : value)}>
+            <SelectTrigger className="w-56" aria-label="Link to the niche"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="any">Members and employers</SelectItem>
+              {ORG_NICHE_LINKS.map((link) => <SelectItem key={link} value={link}>{ORG_NICHE_LINK_LABELS[link]}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        ) : null}
+
+        <Select value={filters.missing ?? "any"} onValueChange={(value) => updateParams("missing", value === "any" ? "" : value)}>
+          <SelectTrigger className="w-44" aria-label="Domain"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="any">With or without domain</SelectItem>
+            <SelectItem value="domain">Missing: Domain</SelectItem>
+          </SelectContent>
+        </Select>
 
         <Select
           value={filters.sort ?? "updated"}

@@ -75,7 +75,8 @@ describe("ContactListClient", () => {
     const container = document.createElement("div");
     const root = createRoot(container);
     const show = (contacts: ContactDTO[]) => act(async () => root.render(createElement(ContactListClient, {
-      contacts, total: contacts.length, page: 1, pageSize: 25, filters: {}, provenanceTemplates: [], provenanceWorkflowRuns: [],
+      contacts, total: contacts.length, page: 1, pageSize: 25, filters: {}, nicheOptions: [],
+        provenanceTemplates: [], provenanceWorkflowRuns: [],
     })));
     await show([]);
     const form = container.querySelector("form")!;
@@ -96,6 +97,7 @@ describe("ContactListClient", () => {
         page: 1,
         pageSize: 25,
         filters: {},
+        nicheOptions: [],
         provenanceTemplates: [],
         provenanceWorkflowRuns: [],
       }),

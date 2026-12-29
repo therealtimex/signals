@@ -6,11 +6,14 @@ import {
 import {
   CONTACT_LIST_SORT_OPTIONS,
   ENRICHMENT_TIER_LABELS,
+  FIT_TIER_LABELS,
   RELATIONSHIP_GOAL_FILTER_OPTIONS,
   RELATIONSHIP_GOAL_STATUS_FILTER_OPTIONS,
   contactListSortValue,
   type EnrichmentTier,
 } from "@/lib/contacts/list-filters";
+import { CONTACT_FIT_TIER_ENUM, type ContactFitTier } from "@/lib/contact-fit";
+import { CONTACT_GAP_LABELS, CONTACT_GAPS, type ContactGap } from "@/lib/contacts/gaps";
 import { PLATFORM_DISPLAY_NAMES } from "@/lib/platforms/capabilities";
 import type { Platform } from "@/lib/db/platforms";
 
@@ -28,6 +31,9 @@ export const CONTACT_LIST_QUERY_KEYS = [
   "createdTemplateId",
   "createdWorkflowRunId",
   "hasRelationshipGoal",
+  "niche",
+  "missing",
+  "fitTier",
   "minEnrichmentScore",
   "maxEnrichmentScore",
   "archived",
@@ -50,6 +56,10 @@ export type ContactListFilterState = {
   createdTemplateId?: string;
   createdWorkflowRunId?: string;
   hasRelationshipGoal?: boolean;
+  /** The id of a niche. */
+  niche?: string;
+  missing?: ContactGap;
+  fitTier?: ContactFitTier;
   minEnrichmentScore?: string;
   maxEnrichmentScore?: string;
   archived?: boolean;
@@ -98,6 +108,10 @@ export function parseContactListFilterState(
     createdTemplateId: params.createdTemplateId || undefined,
     createdWorkflowRunId: params.createdWorkflowRunId || undefined,
     hasRelationshipGoal: params.hasRelationshipGoal === "true",
+    niche: params.niche || undefined,
+    // A value that the page doesn't offer counts as left out.
+    missing: CONTACT_GAPS.find((gap) => gap === params.missing),
+    fitTier: CONTACT_FIT_TIER_ENUM.find((tier) => tier === params.fitTier),
     minEnrichmentScore: params.minEnrichmentScore || undefined,
     maxEnrichmentScore: params.maxEnrichmentScore || undefined,
     archived: params.archived === "true",
@@ -146,6 +160,9 @@ export function contactListFiltersToSearchParams(
     params.set("createdWorkflowRunId", filters.createdWorkflowRunId);
   }
   if (filters.hasRelationshipGoal) params.set("hasRelationshipGoal", "true");
+  if (filters.niche) params.set("niche", filters.niche);
+  if (filters.missing) params.set("missing", filters.missing);
+  if (filters.fitTier) params.set("fitTier", filters.fitTier);
   if (filters.minEnrichmentScore) params.set("minEnrichmentScore", filters.minEnrichmentScore);
   if (filters.maxEnrichmentScore) params.set("maxEnrichmentScore", filters.maxEnrichmentScore);
   if (filters.archived) params.set("archived", "true");
@@ -168,6 +185,8 @@ export function describeContactListFilterChips(
   options?: {
     templateNames?: Record<string, string>;
     workflowRunLabels?: Record<string, string>;
+    /** Undefined for a niche that the page doesn't show. */
+    nicheName?: string;
   },
 ): ContactListFilterChip[] {
   const chips: ContactListFilterChip[] = [];
@@ -224,6 +243,15 @@ export function describeContactListFilterChips(
       label: "Has relationship goal",
       removeKeys: ["hasRelationshipGoal"],
     });
+  }
+  if (filters.niche) {
+    chips.push({ id: "niche", label: `Niche: ${options?.nicheName ?? "not found"}`, removeKeys: ["niche"] });
+  }
+  if (filters.missing) {
+    chips.push({ id: "missing", label: `Missing: ${CONTACT_GAP_LABELS[filters.missing]}`, removeKeys: ["missing"] });
+  }
+  if (filters.fitTier) {
+    chips.push({ id: "fitTier", label: `Fit: ${FIT_TIER_LABELS[filters.fitTier]}`, removeKeys: ["fitTier"] });
   }
   if (filters.enrichmentTier) {
     const tier = filters.enrichmentTier as EnrichmentTier;
@@ -372,6 +400,11 @@ export function removeContactListFilterKeys(
         break;
       case "hasRelationshipGoal":
         delete next.hasRelationshipGoal;
+        break;
+      case "niche":
+      case "missing":
+      case "fitTier":
+        delete next[key];
         break;
       case "minEnrichmentScore":
         delete next.minEnrichmentScore;
