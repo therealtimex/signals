@@ -276,9 +276,12 @@ describe("a post check without X API access", () => {
   it.each<[string, Site, RegExp, string | null]>([
     ["another account is signed in", { html: html({ account: "Other" }) }, /published by @brand, but @other is signed in/, "@other"],
     ["nobody is signed in", { landsOn: "https://x.com/i/flow/login" }, /Nobody is signed in to X/, null],
+    ["X leads to its start page at once", { landsOn: "https://x.com/" }, /Nobody is signed in to X/, null],
     ["X shows the post to a visitor", { html: html({ account: null }).replace("<body>", '<body><a data-testid="loginButton">Log in</a>') }, /Nobody is signed in/, null],
     ["X asks for a security check", { landsOn: "https://x.com/account/access" }, /security check/, null],
     ["X leads to another post", { landsOn: "https://x.com/brand/status/5" }, /showed another page instead/, null],
+    ["X leads to a profile whose name begins like its sign-in address", { landsOn: "https://x.com/login_x" }, /showed another page instead/, null],
+    ["X leads to the home page of the account", { landsOn: "https://x.com/home" }, /showed another page instead/, null],
     ["the page holds only another post", { html: html({ articles: article({ id: "5" }) }) }, /didn't show the post within 20 seconds/, null],
     ["somebody else's post has the ID", { html: html({ articles: article({ handle: "other" }) }) }, /didn't show the post/, null],
     ["another post quotes it", { html: html({ articles: article({ id: "5", quoted: `<a href="/brand/status/${ID}"><time>8:00</time></a>` }) }) }, /didn't show the post/, null],
@@ -374,17 +377,46 @@ describe("a post check without X API access", () => {
     expect(x.loads).toEqual([]);
   });
 
-  it.each<[string, Site]>([
-    ["site", { onLook: (_, tab) => { tab.address = "https://example.com/"; } }],
-    ["address", { onLook: (look, tab) => { if (look === 2) tab.address = "https://x.com/brand/status/5"; } }],
-    ["address, to another page of X while the post was loading,", { html: "<html></html>", onLook: (look, tab) => { if (look === 2) tab.address = "https://x.com/messages/42"; } }],
-    ["address, after the page had said that the post doesn't exist,", { html: html({ body: "This page doesn’t exist." }), onLook: (look, tab) => { if (look === 2) tab.address = "https://x.com/home"; } }],
-    ["account", { html: (look) => html({ account: look === 1 ? "Brand" : "Other" }) }],
-  ])("uses nothing when the %s changed before the second look, and leaves the tab alone", async (_, site) => {
-    const { x, result } = await run(site);
+  const movesTo = (address: string, more: Site = {}): Site =>
+    ({ ...more, onLook: (look, tab) => { if (look === 2) tab.address = address; } });
+
+  it.each<[string, string, Site?]>([
+    ["site", "https://example.com/"],
+    ["address", "https://x.com/brand/status/5"],
+    ["address, to another page of X while the post was loading,", "https://x.com/messages/42", { html: "<html></html>" }],
+    ["address, after the page had said that the post doesn't exist,", "https://x.com/home", { html: html({ body: "This page doesn’t exist." }) }],
+    ["address, to a profile whose name begins like X's sign-in address,", "https://x.com/login_x"],
+    ["address, to such a profile while the post was loading,", "https://x.com/login_x", { html: "<html></html>" }],
+    ["address, to such a profile from another page that X had led to,", "https://x.com/login_x", { landsOn: "https://x.com/brand/status/5" }],
+    ["address, to X's start page,", "https://x.com/"],
+    ["address, to one that begins like X's sign-in flow,", "https://x.com/i/flow/login_x"],
+    ["address, to one that begins like X's security check,", "https://x.com/account/access_x"],
+    ["address, to one that ends like X's sign-in address,", "https://x.com/brand/login"],
+    ["address, to one that ends like X's security check,", "https://x.com/brand/account/access"],
+    ["address, to one that begins like X's onboarding,", "https://x.com/i/jf/onboarding/web_x?mode=login"],
+    ["address, to X's onboarding without a sign-in,", "https://x.com/i/jf/onboarding/web?mode=other"],
+    ["address, to the sign-in of another site of X,", "https://help.x.com/login"],
+    ["account", POST, { html: (look) => html({ account: look === 1 ? "Brand" : "Other" }) }],
+  ])("uses nothing when the %s changed before the second look, and leaves the tab alone", async (_, address, site) => {
+    const { x, result } = await run(address === POST ? site! : movesTo(address, site));
     expect(result).toMatchObject({ read: false, live: { detail: expect.stringContaining("showed something else") } });
-    expect(x.tabs[0].address).not.toBe(BLANK);
+    expect(x.tabs[0].address.split("#")[0]).toBe(address);
     expect(db.select().from(engagementMetrics).all()).toEqual([]);
+  });
+
+  it.each([
+    ["https://x.com/login", /Nobody is signed in/],
+    ["https://mobile.x.com/login/", /Nobody is signed in/],
+    ["https://x.com/i/flow/login?redirect_after_login=%2Fbrand", /Nobody is signed in/],
+    ["https://x.com/i/flow/signup", /Nobody is signed in/],
+    ["https://x.com/i/jf/onboarding/web?redirect_after_login=%2Fbrand&mode=login", /Nobody is signed in/],
+    ["https://www.x.com/I/Flow/Login", /Nobody is signed in/],
+    ["https://x.com/account/access", /security check/],
+    ["https://x.com/Account/Access/more", /security check/],
+  ])("knows %s as X's own page after the post was seen, and blanks the tab", async (address, detail) => {
+    const { x, result } = await run(movesTo(address));
+    expect(result).toMatchObject({ read: false, live: { state: "not_checked", detail: expect.stringMatching(detail) } });
+    expect(x.tabs[0].address).toBe(BLANK);
   });
 
   it("waits for a page that is still filling", async () => {
