@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -32,6 +32,9 @@ import {
 } from "@/lib/contact-channel-draft";
 import { normalizeChannelValue, type ChannelType } from "@/lib/db/channel-types";
 import type { ContactChannel } from "@/lib/db/types";
+import { isGatewayError } from "@/lib/is-signals-there";
+import { addLateNotice, settleLateNotices } from "@/lib/late-notices";
+import { SIGNALS_UNREACHABLE } from "@/lib/save-error-message";
 
 const NO_LABEL = "none";
 
@@ -45,19 +48,22 @@ function normalizedOrNull(channelType: string, value: string): string | null {
 
 interface ContactChannelDialogProps {
   contactId: string;
+  contactName?: string | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** The row being edited; absent in add mode. Remount (key) per open to reset the form. */
   channel?: ContactChannel | null;
   /** Types the contact already has a channel of, so the first of a type defaults to primary. */
   typesWithChannels: ReadonlySet<string>;
-  onSaved: () => void;
+  /** `isShown` is false when the dialog was closed before the answer came. */
+  onSaved: (isShown: boolean) => void;
   /** Where focus goes when the dialog closes; there is no trigger element to return to. */
   onCloseAutoFocus?: (event: Event) => void;
 }
 
 export function ContactChannelDialog({
   contactId,
+  contactName,
   open,
   onOpenChange,
   channel = null,
@@ -75,6 +81,14 @@ export function ContactChannelDialog({
   const [verifiedChoice, setVerifiedChoice] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  /** The dialog can be closed, or go with its page, before the answer comes. Then nobody sees what it says. */
+  const isShown = useRef(open);
+  useEffect(() => {
+    isShown.current = open;
+    return () => {
+      isShown.current = false;
+    };
+  }, [open]);
 
   const isPrimary = primaryChoice ?? !typesWithChannels.has(channelType);
   const valueChanged = channel
@@ -120,6 +134,11 @@ export function ContactChannelDialog({
       return;
     }
 
+    const of = `channel ${contactId} ${channelType} ${value.trim()}`;
+    const say = (text: string) => {
+      if (isShown.current) setError(text);
+      else addLateNotice({ about: `${typeLabel} ${value.trim()}${contactName ? ` for ${contactName}` : ""}`, text, of });
+    };
     setSaving(true);
     setError(null);
     try {
@@ -133,13 +152,14 @@ export function ContactChannelDialog({
           body: JSON.stringify(body),
         },
       );
+      if (isGatewayError(res.status)) throw new Error("No answer from Signals");
       if (!res.ok) {
         const payload: unknown = await res.json().catch(() => null);
         const serverMessage =
           typeof payload === "object" && payload !== null && "error" in payload
             ? (payload as { error: unknown }).error
             : null;
-        setError(
+        say(
           res.status === 409
             ? `This contact already has that ${channelDuplicateNoun(channelType)}.`
             : typeof serverMessage === "string" && serverMessage
@@ -148,9 +168,10 @@ export function ContactChannelDialog({
         );
         return;
       }
-      onSaved();
+      settleLateNotices(of);
+      onSaved(isShown.current);
     } catch {
-      setError("Could not reach Signals. Check that it is running and try again.");
+      say(SIGNALS_UNREACHABLE);
     } finally {
       setSaving(false);
     }

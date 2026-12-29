@@ -22,7 +22,8 @@ interface ContactEmploymentsInputProps {
   defaultCompany?: string | null;
   defaultTitle?: string | null;
   defaultOrgId?: string;
-  onChange: (employments: DraftContactEmployment[]) => void;
+  /** `missing` asks for the company of each role that has none, except one in which nothing was typed. It is empty when there is none. */
+  onChange: (employments: DraftContactEmployment[], missing: string) => void;
 }
 
 export function ContactEmploymentsInput({
@@ -47,9 +48,27 @@ export function ContactEmploymentsInput({
   const nextRowId = useRef(initialRows.length);
   const [rows, setRows] = useState<Row[]>(initialRows);
 
+  /** What stands in the company field of each row, chosen or not. */
+  const companyTexts = useRef(new Map<string, string>());
+
+  function report(next: Row[]) {
+    const missing = next.flatMap(({ rowId, id, orgId, orgName, title }, index) => {
+      if (orgId?.trim() || orgName?.trim()) return [];
+      // A stored role would be deleted without its company.
+      const isEmpty = !id && !title?.trim() && !companyTexts.current.get(rowId)?.trim();
+      return isEmpty ? [] : [`Choose a company for role ${index + 1} from its list, or remove that role.`];
+    });
+    onChange(next.map(({ rowId: _rowId, ...employment }) => employment), missing.join(" "));
+  }
+
   function sync(next: Row[]) {
     setRows(next);
-    onChange(next.map(({ rowId: _rowId, ...employment }) => employment));
+    report(next);
+  }
+
+  function noteCompanyText(rowId: string, text: string) {
+    companyTexts.current.set(rowId, text);
+    report(rows);
   }
 
   function updateRow(rowId: string, patch: Partial<DraftContactEmployment>) {
@@ -94,17 +113,21 @@ export function ContactEmploymentsInput({
                 </Button>
               </div>
 
-              <OrgPicker
-                id={`${row.rowId}-org`}
-                defaultOrgId={row.orgId}
-                defaultOrgName={row.orgName ?? ""}
-                onChange={(value) => {
-                  updateRow(row.rowId, {
-                    orgId: value.orgId || undefined,
-                    orgName: value.company,
-                  });
-                }}
-              />
+              {/* The picker reports a company once it is chosen. What is typed before that comes up from its field. */}
+              <div onInput={(e) => noteCompanyText(row.rowId, (e.target as HTMLInputElement).value)}>
+                <OrgPicker
+                  id={`${row.rowId}-org`}
+                  defaultOrgId={row.orgId}
+                  defaultOrgName={row.orgName ?? ""}
+                  onChange={(value) => {
+                    companyTexts.current.set(row.rowId, value.company);
+                    updateRow(row.rowId, {
+                      orgId: value.orgId || undefined,
+                      orgName: value.company,
+                    });
+                  }}
+                />
+              </div>
 
               <div className="grid gap-2">
                 <Label htmlFor={`${row.rowId}-title`}>Title</Label>

@@ -2,6 +2,10 @@ export const SIGNALS_UNREACHABLE = "Could not reach Signals. Check that it is ru
 
 export const NAME_MISSING = "Enter a first or last name.";
 
+/** For the message of a form whose rows needed `before` and need `now`: one that asks for the former is out of date, also in its row numbers. */
+export const withoutOldRows = (before: string, now: string) => (shown: string | null) =>
+  before && before !== now && shown?.includes(before) ? null : shown;
+
 /** What a form says when a route refused it. The route gives a sentence, or the list of values its schema refused. */
 export function saveErrorMessage(payload: unknown, action = "save the contact"): string {
   const error =

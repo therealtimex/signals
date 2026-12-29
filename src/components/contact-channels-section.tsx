@@ -17,6 +17,7 @@ import type { ContactChannel } from "@/lib/db/types";
 
 interface ContactChannelsSectionProps {
   contactId: string;
+  contactName?: string | null;
   channels: ContactChannel[];
 }
 
@@ -54,7 +55,7 @@ function ChannelValue({ channel }: { channel: ContactChannel }) {
   );
 }
 
-export function ContactChannelsSection({ contactId, channels }: ContactChannelsSectionProps) {
+export function ContactChannelsSection({ contactId, contactName, channels }: ContactChannelsSectionProps) {
   const router = useRouter();
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -255,6 +256,7 @@ export function ContactChannelsSection({ contactId, channels }: ContactChannelsS
         <ContactChannelDialog
           key={dialog.key}
           contactId={contactId}
+          contactName={contactName}
           open={dialog.open}
           onOpenChange={(open) => {
             if (!open) closeDialog();
@@ -265,9 +267,12 @@ export function ContactChannelsSection({ contactId, channels }: ContactChannelsS
           }}
           channel={dialog.channel}
           typesWithChannels={typesWithChannels}
-          onSaved={() => {
-            pendingFocus.current = dialogReturnTarget.current;
-            closeDialog();
+          onSaved={(isShown) => {
+            // Another dialog can be open by now. It stays.
+            if (isShown) {
+              pendingFocus.current = dialogReturnTarget.current;
+              closeDialog();
+            }
             router.refresh();
           }}
         />

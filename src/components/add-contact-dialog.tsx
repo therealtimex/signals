@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, type ReactNode } from "react";
+import { useEffect, useState, useRef, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
@@ -20,13 +20,12 @@ import type { DraftContactChannel } from "@/lib/contact-channel-draft";
 import { draftsWithCompany, type DraftContactEmployment } from "@/lib/contact-employment-draft";
 import { uploadAndAttachContactAvatar } from "@/lib/contact-avatar-client";
 import { isGatewayError, isSignalsThere } from "@/lib/is-signals-there";
-import { NAME_MISSING, saveErrorMessage } from "@/lib/save-error-message";
+import { addLateNotice, settleLateNotices } from "@/lib/late-notices";
+import { NAME_MISSING, saveErrorMessage, withoutOldRows } from "@/lib/save-error-message";
 import { Plus } from "lucide-react";
 
 /** The save got no answer, or none that can be read. The contact can be there all the same, and a second save would add another. */
 const NO_ANSWER = "Signals didn’t answer. Look in Contacts before you try again: the contact may have been created.";
-
-const NO_CONNECTION = "Signals could not be reached";
 
 /** Neither an ID nor a refusal: no answer came, or none that can be read. */
 async function sendContact(contact: object): Promise<{ id?: string; refusal?: string }> {
@@ -45,12 +44,14 @@ async function sendContact(contact: object): Promise<{ id?: string; refusal?: st
   }
 }
 
-/** Why the picture couldn't be stored, if it couldn't. */
+/** What to say about the picture, unless it is stored. */
 async function storePicture(contactId: string, picture: File): Promise<string | undefined> {
   try {
     await uploadAndAttachContactAvatar(contactId, picture);
   } catch (error) {
-    return error instanceof TypeError ? NO_CONNECTION : (error as Error).message;
+    return error instanceof TypeError
+      ? "The contact is saved, but its picture may not be: Signals didn’t answer. Look on the contact's page."
+      : `The contact is saved, but the picture is not: ${(error as Error).message}. You can add a picture on the contact's page.`;
   }
 }
 
@@ -76,7 +77,7 @@ export function AddContactDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** The contact is there, but its picture isn't. The form is done then: saving again would add a second contact. */
-  const [withoutPicture, setWithoutPicture] = useState<{ id: string; reason: string } | null>(null);
+  const [withoutPicture, setWithoutPicture] = useState<{ id: string; text: string } | null>(null);
   /** Changes whenever the form opens or closes, so a save can tell its own form from a later one. */
   const formNumber = useRef(0);
   const isOpen = useRef(false);
@@ -91,6 +92,14 @@ export function AddContactDialog({
   const channelsData = useRef<DraftContactChannel[]>([]);
   const employmentsData = useRef<DraftContactEmployment[]>([]);
   const avatarFile = useRef<File | null>(null);
+  /** What the accounts and the roles in the form still need. */
+  const missingInRows = useRef({ identities: "", employments: "" });
+
+  // The page can go with its form open. Then nobody sees what the form says.
+  useEffect(() => () => {
+    formNumber.current += 1;
+    isOpen.current = false;
+  }, []);
 
   function resetDraft() {
     formData.current = { ...defaultFormData };
@@ -98,6 +107,7 @@ export function AddContactDialog({
     channelsData.current = [];
     employmentsData.current = [];
     avatarFile.current = null;
+    missingInRows.current = { identities: "", employments: "" };
     setDisplayName("");
     setFirstName("");
     setLastName("");
@@ -129,8 +139,10 @@ export function AddContactDialog({
 
   async function handleSave() {
     const data = formData.current;
-    if (!data.name) {
-      setError(NAME_MISSING);
+    const { identities: missingIds, employments: missingCompanies } = missingInRows.current;
+    const missing = [data.name ? "" : NAME_MISSING, missingIds, missingCompanies].filter(Boolean).join(" ");
+    if (missing) {
+      setError(missing);
       return;
     }
 
@@ -152,6 +164,8 @@ export function AddContactDialog({
       ...(employments.length > 0 ? { employments } : {}),
     });
     if (refusal === undefined) news.current = id === undefined ? "unsure" : "created";
+    const savedAs = `new contact ${data.name}`;
+    if (id !== undefined) settleLateNotices(savedAs);
     let pictureError: string | undefined;
     if (id !== undefined && pendingAvatar) {
       pictureError = await storePicture(id, pendingAvatar);
@@ -159,12 +173,15 @@ export function AddContactDialog({
       news.current = pictureError === undefined ? "created" : "unsure";
     }
     if (formNumber.current !== savedForm) {
+      const about = `New contact ${data.name}`;
+      if (id === undefined) addLateNotice({ about, text: refusal ?? NO_ANSWER, of: refusal && savedAs });
+      else if (pictureError !== undefined) addLateNotice({ about, text: pictureError, contactId: id });
       void announceNews();
       return;
     }
     setSaving(false);
     if (id === undefined) setError(refusal ?? NO_ANSWER);
-    else if (pictureError !== undefined) setWithoutPicture({ id, reason: pictureError });
+    else if (pictureError !== undefined) setWithoutPicture({ id, text: pictureError });
     else handleOpenChange(false);
   }
 
@@ -190,8 +207,7 @@ export function AddContactDialog({
         </DialogHeader>
         {withoutPicture ? (
           <p role="alert" className="text-sm">
-            The contact is saved, but the picture is not: {withoutPicture.reason}. You can add a picture on the
-            contact&apos;s page.
+            {withoutPicture.text}
           </p>
         ) : (
         <div key={formKey} className="grid gap-4">
@@ -217,14 +233,18 @@ export function AddContactDialog({
               setLastName(partial.lastName);
             }
           }}
-          onIdentitiesChange={(identities) => {
+          onIdentitiesChange={(identities, missing) => {
             identitiesData.current = identities;
+            setError(withoutOldRows(missingInRows.current.identities, missing));
+            missingInRows.current.identities = missing;
           }}
           onChannelsChange={(channels) => {
             channelsData.current = channels;
           }}
-          onEmploymentsChange={(employments) => {
+          onEmploymentsChange={(employments, missing) => {
             employmentsData.current = employments;
+            setError(withoutOldRows(missingInRows.current.employments, missing));
+            missingInRows.current.employments = missing;
           }}
         />
         </div>
