@@ -17,6 +17,8 @@ interface LaunchDetailClientProps {
 export function LaunchDetailClient({ launch, linkedGoals, audience }: LaunchDetailClientProps) {
   const router = useRouter();
   const [launchDialogOpen, setLaunchDialogOpen] = useState(false);
+  // The launch as it was when the dialog opened: one that is loaded later doesn't replace what is typed.
+  const [edited, setEdited] = useState(launch);
   const [variantDialogOpen, setVariantDialogOpen] = useState(false);
   const [editingVariantId, setEditingVariantId] = useState<string | null>(null);
 
@@ -26,7 +28,10 @@ export function LaunchDetailClient({ launch, linkedGoals, audience }: LaunchDeta
         launch={launch}
         linkedGoals={linkedGoals}
         audience={audience}
-        onEditLaunch={() => setLaunchDialogOpen(true)}
+        onEditLaunch={() => {
+          setEdited(launch);
+          setLaunchDialogOpen(true);
+        }}
         onAddVariant={() => {
           setEditingVariantId(null);
           setVariantDialogOpen(true);
@@ -40,7 +45,7 @@ export function LaunchDetailClient({ launch, linkedGoals, audience }: LaunchDeta
       <LaunchDialog
         open={launchDialogOpen}
         onOpenChange={setLaunchDialogOpen}
-        editLaunch={launch}
+        editLaunch={edited}
         onSuccess={() => router.refresh()}
       />
 

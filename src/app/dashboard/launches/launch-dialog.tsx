@@ -132,7 +132,11 @@ export function LaunchDialog({
   const { name, brief, status, primaryPlatform, scope } = form;
   const change = (fields: Partial<LaunchForm>) => setForm((current) => ({ ...current, ...fields }));
 
-  function reload() {
+  /** Without an answer from Signals, `router.refresh` would leave the page for the browser's own error page. */
+  async function reload() {
+    needsReload.current = true;
+    const isThere = await fetch("/api/health").then((res) => res.ok, () => false);
+    if (!isThere || opening.current.isOpen || !needsReload.current) return;
     needsReload.current = false;
     router.refresh();
   }
@@ -165,6 +169,7 @@ export function LaunchDialog({
     }
     setSaving(false);
     if (savedId !== undefined) {
+      needsReload.current = false;
       onOpenChange(false);
       onSuccess(savedId);
       return;

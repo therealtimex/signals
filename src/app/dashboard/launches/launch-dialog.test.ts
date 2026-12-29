@@ -18,6 +18,8 @@ vi.mock("./variant-dialog", () => ({ VariantDialog: () => null }));
 
 const onOpenChange = vi.fn();
 const onSuccess = vi.fn();
+/** What Signals answers when it is asked whether it is there. */
+const health = vi.fn();
 const niche = { nicheId: "niche-1", name: "Robotics", peopleCount: 3 };
 const kept = { id: "launch-1", name: "Spring", brief: "", status: "draft", primaryPlatform: null, scope: "shared" } as Launch;
 const DIALOGS: [string, () => ReactElement][] = [
@@ -38,7 +40,7 @@ const list = (hasAnyLaunches: boolean) => createElement(LaunchesListClient, {
   launches: [], total: 0, page: 1, pageSize: 20, includeLocalOnly: false, hasAnyLaunches,
 });
 /** Each time it is loaded, the page brings the launch as another object. */
-const detail = () => createElement(LaunchDetailClient, { launch: { ...kept } as never, linkedGoals: [], audience: null });
+const detail = (name = kept.name) => createElement(LaunchDetailClient, { launch: { ...kept, name } as never, linkedGoals: [], audience: null });
 
 describe("a launch that is saved while Signals doesn't answer", () => {
   let container: HTMLDivElement;
@@ -46,6 +48,7 @@ describe("a launch that is saved while Signals doesn't answer", () => {
   beforeEach(() => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     vi.resetAllMocks();
+    health.mockImplementation(async () => Response.json({ status: "ok" }));
     container = document.body.appendChild(document.createElement("div"));
     root = createRoot(container);
   });
@@ -66,8 +69,8 @@ describe("a launch that is saved while Signals doesn't answer", () => {
   });
   const press = (name: string) => act(async () => button(name).click());
   const answer = (reply: () => Promise<Response>) => {
-    const send = vi.fn(reply);
-    vi.stubGlobal("fetch", send);
+    const send = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(reply);
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (url === "/api/health" ? health() : send(url, init)));
     return send;
   };
 
@@ -104,6 +107,7 @@ describe("a launch that is saved while Signals doesn't answer", () => {
     await press("New launch");
     await press("Cancel");
     expect(router.refresh).not.toHaveBeenCalled();
+    expect(health).not.toHaveBeenCalled();
     await press("New launch");
     await type("name", "Spring launch");
     await press("Create");
@@ -125,6 +129,89 @@ describe("a launch that is saved while Signals doesn't answer", () => {
     expect(router.refresh).toHaveBeenCalledOnce();
     expect(dialog()).toBeNull();
     expect(container.textContent).not.toContain("No launches yet");
+    await press("New launch");
+    await press("Cancel");
+    expect(router.refresh).toHaveBeenCalledOnce();
+  });
+
+  describe("when the dialog closes after a try without an answer", () => {
+    beforeEach(async () => {
+      answer(SILENCE[0][1]);
+      await act(async () => root.render(list(true)));
+      await press("New launch");
+      await type("name", "First");
+      await press("Create");
+    });
+
+    it.each<[string, () => Promise<Response>]>([
+      ["can't be reached", SILENCE[0][1]],
+      ["isn't ready", async () => new Response("down", { status: 503 })],
+    ])("leaves the page as it is while Signals %s, and loads it at the next close", async (_how, reply) => {
+      health.mockImplementationOnce(reply);
+      await press("Cancel");
+      expect(dialog()).toBeNull();
+      expect(router.refresh).not.toHaveBeenCalled();
+      await press("New launch");
+      await press("Cancel");
+      expect(router.refresh).toHaveBeenCalledOnce();
+    });
+
+    it("doesn't load the page under a dialog that was opened meanwhile", async () => {
+      let ready = (_: Response) => {};
+      health.mockImplementationOnce(() => new Promise((resolve) => { ready = resolve; }));
+      await press("Cancel");
+      await press("New launch");
+      await type("name", "Second");
+      await act(async () => ready(Response.json({ status: "ok" })));
+      expect(router.refresh).not.toHaveBeenCalled();
+      expect(field("name").value).toBe("Second");
+      await press("Cancel");
+      expect(router.refresh).toHaveBeenCalledOnce();
+    });
+
+    it("loads the page once when it closes twice before Signals says that it is there", async () => {
+      const ready: ((reply: Response) => void)[] = [];
+      health.mockImplementation(() => new Promise((resolve) => ready.push(resolve)));
+      await press("Cancel");
+      await press("New launch");
+      await press("Cancel");
+      await act(async () => ready.forEach((say) => say(Response.json({ status: "ok" }))));
+      expect(ready).toHaveLength(2);
+      expect(router.refresh).toHaveBeenCalledOnce();
+    });
+  });
+
+  describe("a page of a launch that arrives late", () => {
+    const arrives = () => act(async () => root.render(detail("Autumn")));
+    beforeEach(async () => {
+      answer(SILENCE[0][1]);
+      await act(async () => root.render(detail()));
+      await press("Edit launch");
+      await type("name", "First");
+      await press("Update");
+      await press("Cancel");
+      expect(router.refresh).toHaveBeenCalledOnce();
+      await press("Edit launch");
+      await type("name", "Second");
+    });
+
+    it("leaves the next change as it is typed, and is what the one after that starts from", async () => {
+      await arrives();
+      expect(field("name").value).toBe("Second");
+      await press("Cancel");
+      await press("Edit launch");
+      expect(field("name").value).toBe("Autumn");
+    });
+
+    it("doesn't stop a change that is on its way", async () => {
+      let end = (_: Response) => {};
+      answer(() => new Promise((resolve) => { end = resolve; }));
+      await press("Update");
+      await arrives();
+      await act(async () => end(Response.json({ id: "launch-1" })));
+      expect(dialog()).toBeNull();
+      expect(router.refresh).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("says where a private launch would be", async () => {
