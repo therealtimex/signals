@@ -979,9 +979,10 @@ answers for each row, and only reads:
   would use, yourself first and then the newest, also when the other one is the member. With the name in other capitals or
   in another order, the row is `several`. At one company, two such people are `several`.
 - **Companies** are found by `orgId`, by `domain`, or by `name` as `create_org` compares it (`foundBy`: `id`, `domain`,
-  `name`). When several companies have the name, the row is `several`, unless its `orgId` or `domain` finds one of them;
-  `create_org` takes the first stored one. For a merged company, the row has the one that is left; a private one leads there
-  only with `includeLocalOnly: true`. A company where a member works, but which has no membership of its own, is `not_member`.
+  `name`). When the ID, the domain and the name lead to different companies, the row is `several`. It also is when several
+  companies have the name, unless the `orgId` or `domain` finds one of them; `create_org` takes the first stored one. For a
+  merged company, the row has the one that is left; a private one leads there only with `includeLocalOnly: true`. A company
+  where a member works, but which has no membership of its own, is `not_member`.
 - **`name` is the stored one.** Compare it with yours when a row was found by its account. An account is compared as it is
   stored: the address of a profile page, or a LinkedIn handle in other capitals, finds nobody.
 - **`problem`** can also stand beside another outcome: a platform or domain that can't be read is left out of the search.

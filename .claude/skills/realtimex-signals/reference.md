@@ -361,7 +361,7 @@ call, and add up `counts`:
 - `not_member`: in Signals. Without `includeLocalOnly: true` it can also be a private member: ask again with it first.
   Compare `name` with yours; then `upsert_edge` with `belongs_to_niche` makes it a member, but not a contact with `archived: true`.
 - `several`: look at each with `get_contact` or `get_org`. Don't choose by the name alone. Companies can have the same name: a row
-  with the `orgId` or the `domain` of the right one gets its answer.
+  with only the `orgId` of the right one gets its answer.
 - `not_found`: look at `possibleDuplicates` before you create anybody. Without `includeLocalOnly: true` it can also mean that only
   a private entry fits: ask again with it first.
 - `missing`: what the one that was found lacks, as in the report.
