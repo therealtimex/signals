@@ -260,7 +260,7 @@
                           },
                           "includeLocalOnly": {
                             "type": "boolean",
-                            "description": "Include the people of a private niche, private memberships, and each contact's private channels and employments. Default false."
+                            "description": "Include the people of a private niche, private memberships, each contact's private channels and employments, and predicted addresses of a person whose job at that company is private. Default false."
                           },
                           "fitTier": {
                             "type": "string",
@@ -456,7 +456,7 @@
                           },
                           "includeLocalOnly": {
                             "type": "boolean",
-                            "description": "Include the contact's private channels and employments, and local_only events and event roles in events and eventsTotal. Default false, as in query_events."
+                            "description": "Include the contact's private channels and employments, predicted addresses of a person whose job at that company is private, and local_only events and event roles in events and eventsTotal. Default false, as in query_events."
                           },
                           "runId": {
                             "type": "string",
@@ -1968,6 +1968,13 @@
                                 "items": {
                                   "type": "string"
                                 }
+                              },
+                              "emailPagesVisited": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "description": "Contact Web Research: the pages opened to look for a business email. Signals works out the outcome itself and answers with emailDiscovery. An entry that is no web address is left out."
                               },
                               "blockedUrls": {
                                 "type": "array",
@@ -4168,7 +4175,7 @@
                           },
                           "includeLocalOnly": {
                             "type": "boolean",
-                            "description": "Answer for a private company, too, and show and count private addresses. Without it, such a company answers as in get_org. Default false."
+                            "description": "Answer for a private company, too, and show and count private addresses and predicted addresses of a person whose job at that company is private. Without it, such a company answers as in get_org. Default false."
                           }
                         },
                         "required": [
@@ -4301,7 +4308,7 @@
                           },
                           "includeLocalOnly": {
                             "type": "boolean",
-                            "description": "Include candidates at private companies. Default false."
+                            "description": "Include candidates at private companies, and those of a person whose job at that company is private. Default false."
                           }
                         },
                         "additionalProperties": false

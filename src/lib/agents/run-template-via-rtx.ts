@@ -110,6 +110,8 @@ import {
   isContactWebResearchTemplateConfig,
   type ContactWebResearchBriefContext,
 } from "@/lib/workflows/contact-web-research";
+import { readContactWebResearchEmployer } from "@/lib/workflows/contact-web-research-employer";
+import { resolveEmailVerificationSettings } from "@/lib/settings/email-verification-settings";
 import {
   CONTACT_WEB_RESEARCH_SETTINGS_PATH,
   prepareContactWebResearchTarget,
@@ -1179,14 +1181,18 @@ export async function runTemplateViaRtx(
 
     let contactWebResearchContext: ContactWebResearchBriefContext | undefined;
     if (researchTarget && typeof runtimeConfig.contactId === "string") {
-      const contact = getContactById(runtimeConfig.contactId);
+      // Shared details only, also for the search query.
+      const contact = getContactById(runtimeConfig.contactId, { sharedOnly: true });
       const arpp = loadAndProjectContactToArpp(runtimeConfig.contactId, {
         visibility: "internal",
+        sharedOnly: true,
       });
       if (contact && arpp) {
         contactWebResearchContext = {
           contact,
           arppMissing: getContactWebResearchArppMissing(arpp),
+          employer: readContactWebResearchEmployer(contact.id),
+          isMailboxCheckOn: resolveEmailVerificationSettings().smtpProbeEnabled.effectiveValue,
           researchTarget,
         };
       }

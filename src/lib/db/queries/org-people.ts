@@ -8,11 +8,11 @@ import {
   interactions,
 } from "@/lib/db/schema";
 import { getContactsByIds } from "@/lib/db/queries/contacts";
-import { withoutPrivateOrgRows } from "@/lib/db/queries/orgs";
 import { getContactRelationshipStrength } from "@/lib/db/queries/org-relationships";
 import type { ContactEmployment } from "@/lib/db/types";
 import type { RelationshipStrength, RelationshipStrengthBand } from "@/lib/graph/relationship-strength";
 import { selectActiveEmailCandidate } from "@/lib/contacts/email-verification/active-candidate";
+import { withoutPrivateCandidates } from "@/lib/contacts/email-verification/candidates";
 import { isNotProposed } from "@/lib/db/queries/interaction-proposals";
 import { SEEN_POST_INTERACTION_TYPE } from "@/lib/db/queries/seen-posts";
 
@@ -49,8 +49,9 @@ export type ListOrgPeopleOptions = {
   pageSize?: number;
   includeLocalOnly?: boolean;
   /**
-   * For agents: the email status leaves out private channels and candidates at a private company. The
-   * company page shows them, because it shows the person their own data.
+   * For agents: the email status leaves out private channels, candidates at a private company, and
+   * those of a person whose job there is private. The company page shows them, because it shows the
+   * person their own data.
    */
   sharedEmailsOnly?: boolean;
 };
@@ -73,7 +74,7 @@ function emailStatus(contactId: string, sharedOnly: boolean): OrgPersonRow["emai
     .from(contactEmailCandidates)
     .where(eq(contactEmailCandidates.contactId, contactId))
     .all();
-  const candidate = selectActiveEmailCandidate(sharedOnly ? withoutPrivateOrgRows(candidates) : candidates);
+  const candidate = selectActiveEmailCandidate(sharedOnly ? withoutPrivateCandidates(candidates) : candidates);
   return candidate
     ? { status: candidate.status, address: candidate.address }
     : { status: "none", address: null };

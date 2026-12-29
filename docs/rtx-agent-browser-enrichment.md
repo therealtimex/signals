@@ -77,12 +77,14 @@ ambiguity rule above. Other candidates always keep it.
 The total budget is two Google searches, three post-SERP page visits, two registrable domains, and
 about 120 seconds, the same as the generated brief and the seeded system prompt. Expanding About,
 Contact info or Experience on the same verified profile, including its `/details/experience/` view,
-is not another page visit.
+is not another page visit. The search for a business email has a budget of its own: at most three
+pages, two registrable domains and about 60 seconds, and no search.
 
 LinkedIn auth walls/login/checkpoints, Google CAPTCHA/reCAPTCHA pages, Google Accounts login, and
 X login flows are source failures rather than evidence. The agent reports them in `blockedUrls`,
 and the server independently classifies blocked URLs found in `visitedUrls`. Losing auth on the
-prepared target platform fails the run; a block on another source makes the result partial. Such
+prepared target platform fails the run; a block on another source makes the result partial. In the
+search for a business email, the agent skips such a page and names it in `message` instead. Such
 URLs are rejected by `upsert_contact_identity` even if an agent attempts to write one.
 
 Dashboard endpoints:
@@ -130,7 +132,8 @@ research lease and browser session.
   thread. Poll for that instead of re-POSTing on a timer.
 
 The completion callback stores `fieldsUpdated`, `unresolvedFields`, `identityLinked`,
-`visitedUrls`, `blockedUrls`, `serpCandidates`, `ambiguous`, `partial`, `identityProvenanceUsed`
+`visitedUrls`, `blockedUrls`, `serpCandidates`, `emailDiscovery` (see [agent tools](./agent-tools.md)),
+`ambiguous`, `partial`, `identityProvenanceUsed`
 (`self_declared`, `agent_verified`, `inferred` or `unknown`), `aliasesAdded`, and `message` under the
 workflow run result. It stops browser sessions as described below, releases the exact research lease,
 then emits cascades. Only facts from visited, non-blocked pages may be written back.

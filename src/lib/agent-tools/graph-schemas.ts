@@ -128,7 +128,7 @@ export const unlinkContactFromOrgSchema = z.object({
 export const getOrgEmailIntelligenceSchema = z.object({
   orgId: z.string().min(1),
   includeLocalOnly: privateFlag(
-    "Answer for a private company, too, and show and count private addresses. Without it, such a company answers as in get_org. Default false.",
+    "Answer for a private company, too, and show and count private addresses and predicted addresses of a person whose job at that company is private. Without it, such a company answers as in get_org. Default false.",
   ),
 });
 export const inferOrgEmailPatternSchema = z.object({
@@ -154,7 +154,7 @@ export const listEmailCandidatesSchema = z.object({
   contactId: z.string().min(1).optional(),
   status: emailCandidateStatusSchema.optional(),
   includePredicted: z.boolean().optional(),
-  includeLocalOnly: privateFlag("Include candidates at private companies. Default false."),
+  includeLocalOnly: privateFlag("Include candidates at private companies, and those of a person whose job at that company is private. Default false."),
 }).refine((input) => Boolean(input.orgId || input.contactId), {
   message: "orgId or contactId is required",
 });

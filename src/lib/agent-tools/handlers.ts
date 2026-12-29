@@ -16,7 +16,7 @@ import {
   profileValueOrNull,
   type ContactProfileField,
 } from "@/lib/db/queries/resolve-contact-profile";
-import { getOrgById, withoutPrivateOrgRows } from "@/lib/db/queries/orgs";
+import { getOrgById } from "@/lib/db/queries/orgs";
 import {
   settleFailedGoalTacticDispatch,
   updateGoalTacticDispatchTask,
@@ -183,7 +183,7 @@ import {
 } from "@/lib/identity-provenance";
 import { contactIdentities } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
-import { listContactEmailCandidates } from "@/lib/contacts/email-verification/candidates";
+import { listContactEmailCandidates, withoutPrivateCandidates } from "@/lib/contacts/email-verification/candidates";
 import {
   recordRunCohort,
   resolveRunCohort,
@@ -197,6 +197,8 @@ import {
   auditContactWebResearchCompletion,
   isContactWebResearchTemplateConfig,
 } from "@/lib/workflows/contact-web-research";
+import { CONTACT_EMAIL_DISCOVERY_RESULT_KEY } from "@/lib/workflows/contact-email-outcome";
+import { buildContactEmailDiscovery, EMAIL_PAGES_RESULT_KEY } from "@/lib/workflows/contact-email-outcome-record";
 import {
   getContactWebResearchTargetFromRunConfig,
   releaseContactWebResearchTargetFromRunConfig,
@@ -489,7 +491,7 @@ export async function handleQueryContacts(input: z.infer<typeof queryContactsSch
         resolvedAvatarUrl: c.resolvedAvatarUrl,
         emailCandidates: input.includeLocalOnly
           ? listContactEmailCandidates(c.id)
-          : withoutPrivateOrgRows(listContactEmailCandidates(c.id)),
+          : withoutPrivateCandidates(listContactEmailCandidates(c.id)),
         ...serializeContactBirthFields(c),
         ...serializeContactFitFields(c),
       })),
@@ -632,7 +634,7 @@ export async function handleGetContact(input: z.infer<typeof getContactSchema>) 
     identities: contact.identities.map(serializeContactIdentity),
     emailCandidates: input.includeLocalOnly
       ? listContactEmailCandidates(contact.id)
-      : withoutPrivateOrgRows(listContactEmailCandidates(contact.id)),
+      : withoutPrivateCandidates(listContactEmailCandidates(contact.id)),
     ...serializeContactBirthFields(contact),
     ...serializeContactFitFields(contact),
     ...serializeContactEvents(contact.id, input.includeLocalOnly ?? false),
@@ -2666,6 +2668,7 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
   removeServerOwnedEventResult(callbackResult);
   removeServerOwnedSnowballSourceResult(callbackResult);
   removeWatchdogMarkersFromCallbackResult(callbackResult);
+  delete callbackResult[CONTACT_EMAIL_DISCOVERY_RESULT_KEY];
   let effectiveStatus = input.status;
   let normalizedErrors = uniqueStrings([
     ...(overruledWatchdog
@@ -2712,6 +2715,12 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
       }
     }
   }
+
+  const emailDiscovery = isContactResearch && typeof runConfig.contactId === "string"
+    ? buildContactEmailDiscovery(runConfig.contactId, callbackResult, existingResult)
+    : null;
+  if (isContactResearch) delete callbackResult[EMAIL_PAGES_RESULT_KEY];
+  if (emailDiscovery) callbackResult[CONTACT_EMAIL_DISCOVERY_RESULT_KEY] = emailDiscovery;
 
   const cohort = resolveRunCohort(run, input.createdContactIds);
   if (isSnowball && effectiveStatus === "completed") {
@@ -2866,6 +2875,7 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
     ...(snowballCandidateOutcome
       ? { snowballCandidates: snowballCandidateOutcome }
       : {}),
+    ...(emailDiscovery ? { emailDiscovery } : {}),
     cascadeResult: eventResult.cascadeResult,
     routingRecommendation: eventResult.routingRecommendation,
     terminalSessionTeardown: terminalSessionTeardown.sessionId

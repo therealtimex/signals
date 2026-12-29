@@ -179,7 +179,7 @@ function recordObservedEmail(contactId: string, observation: ObservedEmail): boo
     contactId,
     channelType: "email",
     value: observation.address,
-    label: observation.sourcePlatform === "linkedin" ? "LinkedIn self-published" : "Self-published",
+    label: observation.sourcePlatform === "linkedin" ? "LinkedIn self-published" : "Published",
     isPrimary: !resolvePrimaryChannel(contactId, "email"),
     isVerified: false,
     source: "agent:contact_web_research",
