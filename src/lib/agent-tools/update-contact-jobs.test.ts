@@ -266,6 +266,12 @@ describe("a list with equal entries or equal jobs (#561)", () => {
     }
   });
 
+  it("means the shared one of two equal jobs, also when the private one ended as it says", async () => {
+    const stored: Stored[] = [endedJob(200), { ...endedJob(300), scope: "local_only" }];
+    expect(await send(stored, [ended(300)], { includeLocalOnly: true })).toEqual(["0 Chief 300"]);
+    expect(await send(stored, [ended(300), former], { includeLocalOnly: true })).toEqual(["0 Chief 200", "1 Chief 300"]);
+  });
+
   it("comes out the same in every order of every list of up to three of these entries", async () => {
     const entries = [same, { ...same, endedAt: 300 }, former, ended(200), ended(400), { at: 0, title: "Boss" }, { at: 1 }];
     const lists = entries.flatMap((a, i) => entries.slice(i).flatMap((b, j) => entries.slice(i + j).map((c) => [a, b, c])));
