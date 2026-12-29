@@ -324,12 +324,12 @@ describe("getEngagementMetrics", () => {
     }
   });
 
-  it("zero-fills declared counters the snapshot is missing", () => {
+  it("gives null for declared counters the snapshot is missing", () => {
     expect(getEngagementMetrics("x", { likes: 5 })).toEqual([
       { key: "likes", label: "Likes", value: 5 },
-      { key: "replies", label: "Replies", value: 0 },
-      { key: "retweets", label: "Retweets", value: 0 },
-      { key: "quotes", label: "Quotes", value: 0 },
+      { key: "replies", label: "Replies", value: null },
+      { key: "retweets", label: "Retweets", value: null },
+      { key: "quotes", label: "Quotes", value: null },
     ]);
   });
 

@@ -35,9 +35,10 @@ const ZEROS = JSON.stringify({ likes: 0, replies: 0, retweets: 0, quotes: 0 });
 /** X answers every read of the post with these numbers. */
 function answer(public_metrics?: Record<string, number>) {
   const post = { id: "456", text: "Hello", created_at: "2026-01-10T12:00:00Z", author_id: "100", public_metrics };
+  let nextId = 456;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (url.includes("/users/me")) return Response.json({ data: { id: "100", username: "brand", name: "Brand" } });
-    if (init?.method === "POST") return Response.json({ data: { id: "456", text: "Hello" } });
+    if (init?.method === "POST") return Response.json({ data: { id: String(nextId++), text: "Hello" } });
     return Response.json({ data: /\/tweets\/456/.test(url) ? post : [post] });
   }));
 }
@@ -47,6 +48,7 @@ const sync = async (metrics?: Record<string, number>) => { answer(metrics); awai
 function publish(engagementSnapshot?: string | null, status: "published" | "imported" = "published") {
   const item = createContentItem({
     body: "Hello", contentType: "post", status, origin: "authored", direction: "outbound", platformAccountId: "x-account",
+    platformData: JSON.stringify({ xUser: "brand" }),
   });
   return createContentPost({
     contentItemId: item.id, platformAccountId: "x-account", platformPostId: "456", status, publishedAt: MONDAY,

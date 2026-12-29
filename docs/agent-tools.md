@@ -1438,6 +1438,15 @@ and an inbound one keeps `reason: "inbound"`; both stay private whatever level a
 `upsert_launch` (or `PUT /api/launches/{id}`) call; one that also carries `metadata.writing` is
 refused with `launch_scope_widening`.
 
+With `includeMetrics: true`, `get_content` returns `latestMetrics`, the newest numbers of `post`, and
+`posts`, all posts of the item with their ID, platform, address and `latestMetrics`. A number that the
+platform didn't send keeps its last value, so look at `latestMetrics.readAt` before you compare or report:
+
+- A time in Unix seconds: the number was read then. It can be older than `snapshotAt`, the time of the row.
+- `null` for a number: it was stored without a time of reading, as from an X archive.
+- No entry for a number: it was never read, and its 0 means nothing.
+- `readAt: null`: nothing is known about the times of this row. `snapshotAt` says when it was stored.
+
 `create_content_draft` accepts one value from the canonical 12-platform registry and stores one
 platform per item. `body` is ordered unit 0; an X or Threads `thread` requires non-empty
 `threadTexts` continuation units. The required `idempotencyKey` returns the original item on

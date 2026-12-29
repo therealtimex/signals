@@ -24,7 +24,7 @@ The library supports several views:
 - **Inbound** — Content others have sent you (replies, mentions)
 - **Drafts** — Work in progress, not yet published
 
-Platform filters let you narrow down to X, LinkedIn, or Gmail content. Each item shows its type (Post), authorship (authored/inbound), status (draft/published), engagement data, and creation date.
+Platform filters let you narrow down to X, LinkedIn, or Gmail content. Each item shows its type (Post), authorship (authored/inbound), status (draft/published), engagement data, and creation date. A dash in place of a number means that it was never read. The page of an item says when its numbers were read, names those that are older, and shows the views when X sent them. If the item went out as several posts, the page has the numbers of each one, and the list names the platform its numbers are from.
 
 ## Composing Content
 
