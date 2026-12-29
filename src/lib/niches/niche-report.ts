@@ -73,7 +73,7 @@ const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const add = (counts: Map<string, number>, key: string, more: number) => counts.set(key, (counts.get(key) ?? 0) + more);
 const zeros = <K extends string>(keys: readonly K[]) => Object.fromEntries(keys.map((key) => [key, 0])) as Record<K, number>;
 
-/** How many of these members have a membership with each stored source. Null and blank text name none. */
+/** How many of these people or companies have a membership with each stored source. Null and blank text name none. */
 const readSources = (kind: "contact" | "org", ids: string[], { nicheId, includeLocalOnly }: NicheScope) =>
   db.all<{ source: string | null; members: number }>(sql`
     SELECT ${graphEdges.source} AS source, count(*) AS members FROM ${graphEdges} CROSS JOIN ${niches} ON ${niches.id} = ${graphEdges.dstId}
@@ -136,7 +136,7 @@ export async function reportNiche(scope: NicheScope) {
   const companies = db.all<{ id: string } & Record<(typeof ORG_GAPS)[number], number>>(sql`
     SELECT ${orgs.id} AS id, ${orgGaps} FROM ${orgs} WHERE ${orgs.id} IN ${idsIn([...linksOf.keys()])} AND ${shownOrgs(includeLocalOnly)}`);
   const links = companies.map(({ id }) => linksOf.get(id)!);
-  sources.add("org", companies.flatMap(({ id }) => (linksOf.get(id)!.includes("member") ? [id] : [])));
+  sources.add("org", companies.map(({ id }) => id));
   const lackingOrgs = zeros(ORG_GAPS);
   for (const gap of ORG_GAPS) lackingOrgs[gap] = companies.filter((org) => org[gap] === 1).length;
   const { counts: evidence } = await auditContactEvidence({ ...scope, states: [] });

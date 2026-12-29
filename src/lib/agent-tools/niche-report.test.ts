@@ -248,6 +248,9 @@ describe("the companies, gaps and counts of a niche (#748)", () => {
 
   it("memberCount of query_niches is the people and the member companies of the report", async () => {
     fillNiche();
+    const elsewhere = upsertNiche({ name: "Coffee fair" }).id;
+    join("contact", createContact({ name: "Elsewhere" }).id, elsewhere);
+    join("org", createOrg({ name: "Elsewhere" }).id, elsewhere);
     const archived = member("Archived");
     archiveContact(archived, "test");
     member("Actor", { metadata: JSON.stringify({ platformActor: 1 }) });
