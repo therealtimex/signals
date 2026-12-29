@@ -394,8 +394,8 @@ describe("the LinkedIn connect relationship goal (#593 part 2)", () => {
 
     // #733 review: the finished note was cut at 200 characters, losing the end of its sentence.
     it.each([
-      { name: "a long name", firstName: "Lee ".repeat(20).trim(), greeting: "Hi Lee Lee" },
-      { name: "a name that leaves no room", firstName: "Lee ".repeat(60).trim(), greeting: "Hi, I" },
+      { name: "a long name", firstName: "Ada ".repeat(20).trim(), greeting: "Hi Ada Ada" },
+      { name: "a name that leaves no room", firstName: "Ada ".repeat(60).trim(), greeting: "Hi, I" },
     ])("shortens the evidence, not the sentence, with $name", ({ firstName, greeting }) => {
       const long = "Agents that write back to the CRM cut follow-up time ".repeat(6);
       const fromPost = generateGoalTactic({ ...contact, firstName, seenPosts: [{ excerpt: long, scope: "shared" }] }, null, "connect")!.suggestedDraft;

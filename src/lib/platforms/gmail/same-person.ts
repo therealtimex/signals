@@ -1,5 +1,5 @@
 import { foldLatinLetters } from "@/lib/contacts/dedupe/normalize";
-import { nameWords } from "@/lib/platforms/gmail/takeout-parse";
+import { nameWords } from "@/lib/platforms/gmail/name-words";
 
 /** A full name with its first and last name, as far as a card or a contact has them. */
 export type PersonName = { name?: string | null; firstName?: string | null; lastName?: string | null };
@@ -594,7 +594,7 @@ function isCredential(written: string): boolean {
 const BETWEEN_CREDENTIALS = /[\s/&|]+/;
 
 /** A name without the credentials behind its comma: "Bob Hill Jr., CPA" is Bob Hill Jr., and "Hill, Alice, CPA" is "Hill, Alice". */
-function withoutCredentials(text: string): string {
+export function withoutCredentials(text: string): string {
   const [front = "", ...behind] = text.split(",");
   const kept = behind.map((part) => part.split(BETWEEN_CREDENTIALS).filter((one) => wordsOf(one).length > 0 && !isCredential(one)).join(" "));
   return behind.some((part) => part.split(BETWEEN_CREDENTIALS).some(isCredential)) ? [front.trim(), ...kept].filter(Boolean).join(", ") : text;

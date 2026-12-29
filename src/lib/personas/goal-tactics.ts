@@ -1,3 +1,4 @@
+import { greetingName } from "@/lib/contacts/greeting-name";
 import { stripSeenPostCitations } from "@/lib/persona/citations";
 import {
   RELATIONSHIP_GOAL_LABELS,
@@ -418,7 +419,7 @@ export function generateGoalTactic(
   }
 
   const readiness = computeGoalTacticReadiness(contact, persona, goal);
-  const name = contact.firstName || contact.name || "this contact";
+  const name = greetingName(contact) ?? "this contact";
   const handle = contact.platformHandle ? `@${contact.platformHandle.replace(/^@/, "")}` : name;
   const company = known(contact.company);
   const role = known(contact.title) || known(persona?.archetype);

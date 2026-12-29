@@ -3,6 +3,7 @@ import { getSystemTemplateByName } from "@/lib/db/queries/workflow-templates";
 import { CONTACT_WEB_RESEARCH_TEMPLATE_NAME } from "@/lib/db/seed-templates";
 import { readContactEmailDiscovery, type ContactEmailDiscovery } from "@/lib/workflows/contact-email-outcome";
 import { isWaitingRun } from "@/lib/rtx/waiting-run-record";
+import { hasStoredErrors } from "@/lib/workflows/stored-errors";
 
 export type ContactWebResearchState = {
   status: "idle" | "pending" | "succeeded" | "partial" | "failed";
@@ -81,16 +82,6 @@ function stringArray(value: unknown): string[] {
     : [];
 }
 
-function hasSerializedErrors(value: string | null): boolean {
-  if (!value) return false;
-  try {
-    const parsed = JSON.parse(value) as unknown;
-    return !Array.isArray(parsed) || parsed.length > 0;
-  } catch {
-    return true;
-  }
-}
-
 function parseSerpCandidates(
   value: unknown,
 ): ContactWebResearchState["serpCandidates"] {
@@ -118,7 +109,7 @@ export function getContactWebResearchState(contactId: string): ContactWebResearc
 
   const result = parseObject(run.result);
   const unresolvedFields = stringArray(result.unresolvedFields);
-  const errors = stringArray(result.errors).length > 0 || hasSerializedErrors(run.errors);
+  const errors = stringArray(result.errors).length > 0 || hasStoredErrors(run.errors);
   let status: ContactWebResearchState["status"];
   if (run.status === "pending" || run.status === "running" || run.status === "paused") {
     status = "pending";

@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
 import { normalizeChannelValue } from "@/lib/db/channel-types";
 import { parseCsv } from "@/lib/platforms/csv-records";
+import { nameWords, takeoutNameKey } from "@/lib/platforms/gmail/name-words";
+
+export { nameWords, takeoutNameKey };
 
 /** Parsed contact row from Google Takeout vCard or Contacts CSV. */
 export interface TakeoutContactRow {
@@ -24,11 +27,6 @@ export interface TakeoutContactRow {
   match?: { names: string[]; phones: string[] };
 }
 
-/** A full name as compared for "the same person": case and spacing don't count, accents do. */
-export function takeoutNameKey(name: string): string {
-  return name.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
-}
-
 /** The parts of a name in the order they are read. */
 type NameParts = Record<"prefix" | "first" | "middle" | "last" | "suffix", string>;
 
@@ -37,11 +35,6 @@ const joinName = (...parts: string[]) => parts.filter(Boolean).join(" ");
 /** The full name of a card that doesn't write one itself. */
 function fullNameOf({ prefix, first, middle, last, suffix }: NameParts): string {
   return first || last ? joinName(prefix, first, middle, last, suffix) : "";
-}
-
-/** The words of a name in their order, without its punctuation. */
-export function nameWords(name: string): string {
-  return takeoutNameKey(name.normalize("NFKC").replace(/[^\p{L}\p{M}\p{N}]+/gu, " "));
 }
 
 /** Scripts that write a first and a last name without a space between them. */
