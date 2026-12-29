@@ -2,6 +2,7 @@ import { z } from "zod";
 import { privateFlag } from "@/lib/agent-tools/private-data";
 import { EVIDENCE_ADDRESS_MAX_LENGTH, isEvidenceAddress } from "@/lib/contacts/web-research-page-state";
 import { EVIDENCE_KINDS, EVIDENCE_STATES } from "@/lib/contacts/evidence-states";
+import { CONTACT_GAPS } from "@/lib/db/missing-values";
 import { PLATFORM_ENUM, PLATFORMS } from "@/lib/db/platforms";
 import { CONTACT_FIT_TIER_ENUM } from "@/lib/contact-fit";
 import {
@@ -175,6 +176,10 @@ export const queryContactsSchema = z.object({
     .max(100)
     .optional()
     .describe("Inclusive lower bound on fitScore; unscored contacts never match."),
+  missing: z.array(z.enum(CONTACT_GAPS)).min(1).optional().describe(
+    "Contacts that lack every listed value: an account, a current job, an email address, a headline and a bio (profile), a fitScore, tags. The rows behind missing in query_niche_report. Without includeLocalOnly a private address or job doesn't count, so the person can have one that this answer doesn't show.",
+  ),
+  missingPlatform: platform.optional().describe("Contacts without an account on this platform."),
 });
 
 export const CONTACT_FIT_BATCH_MAX = 200;

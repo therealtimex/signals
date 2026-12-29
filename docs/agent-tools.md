@@ -79,7 +79,7 @@ tools included, with `403` and a `code`:
 
 | Tool | Category | Description |
 |------|----------|-------------|
-| `query_contacts` | contacts | Search/filter the default Contacts population (non-archived, non-platform-actor contacts; self included); `email` is an exact normalized match (incl. non-primary channels), `platformUserId` an exact identity match (for "gmail" and an email address, only the contact whose account ID is exactly that). Also filters by `tags[]` (all must match), `nicheId` (`belongs_to_niche` membership), `fitTier` and `minFitScore`, and sorts by `fitScore`. `name` matches the same name after normalization (case, accents, punctuation, honorifics and suffixes ignored, and letters such as `Đ`, `ø`, `ł`, `ß`, `Ə`, `Ħ`, `ŋ`, `ɛ` folded, so "Dinh Van An" matches "Đinh Văn An" and "Ali Hasanov" matches "Əli Həsənov"; a name holding a Latin letter that isn't folded (phonetic, click or tone letters) matches only as typed, case aside; a non-Latin name by case only; a mixed-script name such as "张伟 David" keys on its Latin part, `david`) and the response's `nameKey` is the key it compared. `contactId` returns that one contact, archived or not. Each row carries `tags` (the JSON string array `get_contact` returns), `archived`, `mergedIntoContactId` when the contact was merged into another, its identities and ICP fit fields. Not a claim lookup — use `resolve_platform_claim`. Without `includeLocalOnly: true`, a private niche matches nobody and private memberships don't count in `contacts` and `total`, and every answer to a `nicheId` carries the same `note` that says so. Private channels and employments of a contact, and predicted addresses of a person whose job at that company is private, are left out, too, and `email` and `search` don't match the private channels and employments |
+| `query_contacts` | contacts | Search/filter the default Contacts population (non-archived, non-platform-actor contacts; self included); `email` is an exact normalized match (incl. non-primary channels), `platformUserId` an exact identity match (for "gmail" and an email address, only the contact whose account ID is exactly that). Also filters by `tags[]` (all must match), `nicheId` (`belongs_to_niche` membership), `fitTier`, `minFitScore`, `missing[]` and `missingPlatform` (see **How complete a niche is** below), and sorts by `fitScore`. `name` matches the same name after normalization (case, accents, punctuation, honorifics and suffixes ignored, and letters such as `Đ`, `ø`, `ł`, `ß`, `Ə`, `Ħ`, `ŋ`, `ɛ` folded, so "Dinh Van An" matches "Đinh Văn An" and "Ali Hasanov" matches "Əli Həsənov"; a name holding a Latin letter that isn't folded (phonetic, click or tone letters) matches only as typed, case aside; a non-Latin name by case only; a mixed-script name such as "张伟 David" keys on its Latin part, `david`) and the response's `nameKey` is the key it compared. `contactId` returns that one contact, archived or not. Each row carries `tags` (the JSON string array `get_contact` returns), `archived`, `mergedIntoContactId` when the contact was merged into another, its identities and ICP fit fields. Not a claim lookup — use `resolve_platform_claim`. Without `includeLocalOnly: true`, a private niche matches nobody and private memberships don't count in `contacts` and `total`, and every answer to a `nicheId` carries the same `note` that says so. Private channels and employments of a contact, and predicted addresses of a person whose job at that company is private, are left out, too, and `email` and `search` don't match the private channels and employments |
 | `resolve_platform_claim` | contacts | Is this platform account already claimed, by a contact **or an org** identity? Same resolution `upsert_contact_identity` enforces. Returns `{claimed:false}` or `{claimed:true, claimant:{kind, …, archived}}`. With the optional `name`, an unclaimed account also returns `possibleDuplicates` (see below). For "gmail" and an email address or a handle, the claimant is only the contact whose account ID is exactly that, and `upsert_contact_identity` doesn't refuse another contact (a handle has to come as the ID and the handle; digits, c with digits and takeout:… stay the ID of one person's account there): other people can have it too, so compare the name, or send `person` to have it compared (see below) |
 | `attest_snowball_linkedin_identity` | platforms | Verify a proposed LinkedIn identity in the run-bound authenticated browser; failed gates automatically enter candidate quarantine |
 | `list_snowball_candidates` | contacts | List failed Snowball person/company proposals without exposing them as canonical graph records |
@@ -135,7 +135,7 @@ tools included, with `403` and a `code`:
 | `generate_contact_runbook` | contacts | Start public-source research for a contact and relationship `goal`, or return the job already open for them. Returns the job, its `dispatchState` and a `pollPath`; see "Contact runbooks" below |
 | `get_runbook_job` | contacts | Read a runbook research job, and its runbook once completed. A private runbook reads `private: true` with `runbook: null` |
 | `complete_runbook_job` | contacts | For the research agent: submit the runbook described in the job's brief, or report failure. An invalid runbook returns its `issues` and `attemptsRemaining` |
-| `query_orgs` | graph | Search organization nodes |
+| `query_orgs` | graph | Search organization nodes. `nicheId` lists the companies of a niche, `missing: ["domain"]` those without a domain (see **How complete a niche is** below) |
 | `get_org` | graph | Read one company by ID or normalized domain, including profile provenance. A private company answers with its `id`, `redacted: true` and a `message`, unless `includeLocalOnly: true`: it exists, so don't create it again |
 | `get_org_aroo` | graph | Project a company as AROO with internal or public visibility. A private company answers as in `get_org` |
 | `create_org` | graph | Create a company with immutable agent creation provenance. A company with the same name is filled in instead. For a private one, see "Private data: rules for skill authors" |
@@ -162,6 +162,7 @@ tools included, with `403` and a `code`:
 | `list_interactions` | graph | Find a contact's logged actions with typed `url` and `platform`, `direction`, `summary`, type, time and scope. Requires `contactId` (surrounding whitespace is trimmed; whitespace-only is a `VALIDATION_ERROR`); optional `interactionType`, `page`, `pageSize` (1–100, default 25). Newest first; private records excluded unless `includeLocalOnly: true`. Seen-post observations are excluded from rows and counts; an explicit `post_seen` filter is a `VALIDATION_ERROR`. Unknown contact returns `NOT_FOUND`. A logged proposal has `proposal: true` |
 | `log_seen_post` | graph | Record a post seen on a contact: `url` (http(s) permalink), `excerpt` (at most 500 characters kept; longer text is cut at a word boundary when there is one in its second half, otherwise mid-word, and flagged `excerptTruncated`), `seenAt` (Unix seconds, default now), `scope` (default `local_only`). Stored as a `post_seen` interaction, one per contact and URL (a repeat changes nothing: `created: false`, and the first record; if that is private, its ID, its scope and what the call sent, unless `includeLocalOnly: true`); it does not change the contact's last-interaction time. `log_interaction` does not accept `post_seen`. Seen posts are persona evidence: a private (`local_only`, the default) post makes the contact's next generated persona private, and `scope: "shared"` keeps it shared. `seenPost.platform` is read from the address, which Signals doesn't open: a LinkedIn short link (`https://lnkd.in/…`) counts as `linkedin`, also for a post that was stored before Signals knew these links; `null` means an unknown website. For the `url` of a LinkedIn post that is open in the RealTimeX Browser, the `realtimex-signals` skill has the script `linkedin-post-address.cjs` |
 | `query_niches` | graph | List/search niche clusters with member counts; `id` returns one exact niche (or none); `search` matches the name or slug. Unknown filters are rejected (`VALIDATION_ERROR`) |
+| `query_niche_report` | graph | How complete a niche is, in counts: people and companies, accounts per platform, fit tiers, tags, missing values and evidence (see **How complete a niche is** below) |
 | `upsert_niche` | graph | Create or update a niche cluster; without `id`, the niche with the same name is updated. For a private one, see "Private data: rules for skill authors" |
 | `upsert_event` | graph | Create or update an event; without `id`, the event with the same normalized `sourceUrl` is updated; see "Events" below. For a private one, see "Private data: rules for skill authors" |
 | `query_events` | graph | List events newest first with `phase`, `status`, `organizers` and member counts per role; filter by `id`, `search` (name or venue), `phase`, `provider`, `status`. Unknown filters are rejected (`VALIDATION_ERROR`) |
@@ -811,6 +812,44 @@ The answer of a dry run has `dryRun: true`; an answer without it was a real call
   contact or a job that is added meanwhile can be missing until the next audit.
 - **Private records:** jobs, companies, niches and memberships that are private are left out of the list and the counts,
   unless `includeLocalOnly: true`. `note` says so in every answer without it. A page in the private properties of a membership also counts only with it.
+
+**How complete a niche is** (#748). `query_niche_report` has the counts, and `query_contacts` and `query_orgs` list the rows
+behind them. All of them only read.
+
+```json
+{ "nicheId": "<id>" }
+```
+
+| Count in the report | People or companies | The rows |
+|---|---|---|
+| `contacts.total` | Members of the niche | `query_contacts` with `nicheId` |
+| `contacts.accounts.<platform>` | People with an account there; one with two accounts counts once | also `platform` |
+| `contacts.fit.<tier>` | People with this `fitTier` | also `fitTier` |
+| `contacts.missing.account` | Without any account | also `missing: ["account"]`; without one on a platform: `missingPlatform` |
+| `contacts.missing.current_job` | Without a current job that the answer shows | also `missing: ["current_job"]` |
+| `contacts.missing.email` | Without an email address that the answer shows | also `missing: ["email"]` |
+| `contacts.missing.profile` | With neither a headline nor a bio | also `missing: ["profile"]` |
+| `contacts.missing.fit_score`, `.tags` | Without a `fitScore`, without tags | also `missing: ["fit_score"]`, `["tags"]` |
+| `companies.total` | Companies of the niche, each once | `query_orgs` with `nicheId` |
+| `companies.member` | With a `belongs_to_niche` membership of their own | also `nicheLink: "member"` |
+| `companies.employer` | Where a member of the niche has a current job; can be `member` too | also `nicheLink: "employer"` |
+| `companies.missing.domain` | Without a domain | also `missing: ["domain"]` |
+
+- **A missing address or job:** without `includeLocalOnly: true`, a private email address, a private job and a job at a
+  private company don't count. `missing` then means that Signals has none that this answer may show. It doesn't mean that
+  the person has none, and `note` says so in every such answer. Before you look for an address or write one, ask again with
+  `includeLocalOnly: true`.
+- **The same rows:** send the report and the lists the same `includeLocalOnly`. For data that doesn't change, the pages of
+  a list then have exactly as many rows as the report counts. With several values in `missing`, a contact must lack all of
+  them. Signals 0.2.47 and older ignore `missing`, `missingPlatform` and the `nicheId` of `query_orgs` and list all rows.
+- **Who is counted:** the contacts that `query_contacts` lists. Archived contacts, those merged into another one and
+  platform actors are left out, so `memberCount` of `query_niches` can be higher. A company that was merged into another one
+  is left out too. In `query_orgs`, each row has `inNiche`: `["member"]`, `["employer"]` or both.
+- **`tags`** has the 50 most frequent with their number of people, and `tagCount` the number of all.
+- **`evidence`** has the counts of `audit_contact_evidence` for the niche. `not_recorded` means that no evidence is stored,
+  not that the value is wrong.
+- **No niche:** `niche` is `null` and the counts are 0 for an ID that isn't there, and for a private niche without
+  `includeLocalOnly: true`. An archived or merged niche answers with its `status`.
 
 **Events** (#564). An event (a conference, hackathon or meetup) is its own graph node, `event`.
 - **Fields.** `name`, `startsAt` and `endsAt` (unix seconds), `timezone` (IANA, display only),

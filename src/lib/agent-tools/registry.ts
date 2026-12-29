@@ -48,6 +48,7 @@ import {
   listInteractionsSchema,
   logSeenPostSchema,
   queryGraphSchema,
+  queryNicheReportSchema,
   queryNichesSchema,
   queryOrgsSchema,
   getOrgSchema,
@@ -135,6 +136,7 @@ import {
   handleLogSeenPost,
   handleQueryGraph,
   handleQueryLaunches,
+  handleQueryNicheReport,
   handleQueryNiches,
   handleQueryOrgIdentities,
   handleQueryOrgs,
@@ -282,8 +284,8 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
       "Pass name for contacts with the same name after normalization (the response's nameKey), " +
       "or contactId for that one contact, archived or not. Each row includes tags and archived, " +
       "and mergedIntoContactId when the contact was merged into another. " +
-      "Filter by tags (all must match), nicheId (belongs_to_niche membership; private ones only with includeLocalOnly), fitTier " +
-      "and minFitScore, and sort by fitScore (best first, unscored last); each contact " +
+      "Filter by tags (all must match), nicheId (belongs_to_niche membership; private ones only with includeLocalOnly), fitTier, " +
+      "minFitScore, missing (no account, current job, email, profile, fitScore or tags) and missingPlatform, and sort by fitScore (best first, unscored last); each contact " +
       "carries its ICP fit fields. " +
       "To find out whether a platform account is already claimed, use " +
       "resolve_platform_claim instead — this tool excludes archived contacts and " +
@@ -815,7 +817,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   },
   query_orgs: {
     name: "query_orgs",
-    description: "Search organization nodes in the graph.",
+    description: "Search organization nodes in the graph. nicheId lists the companies of a niche, and missing those without a domain.",
     category: "graph",
     schema: queryOrgsSchema,
     parameters: zodToParameters(queryOrgsSchema),
@@ -1031,6 +1033,15 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
     schema: queryNichesSchema,
     parameters: zodToParameters(queryNichesSchema),
     execute: handleQueryNiches,
+  },
+  query_niche_report: {
+    name: "query_niche_report",
+    description:
+      "Read how complete a niche is, in counts. contacts: total, accounts (people with an account, per platform), fit (people per fitTier) and missing (people who lack a value). companies: total, member (with a membership of its own), employer (a member of the niche has a current job there; a company can be both) and missing. tags: the 50 most frequent, tagCount all. evidence: the counts of audit_contact_evidence. The rows behind missing: query_contacts or query_orgs with the same nicheId, missing and includeLocalOnly. Archived contacts and platform actors are left out, so memberCount in query_niches can be higher. An unknown niche answers niche: null, and a private one does too without includeLocalOnly.",
+    category: "graph",
+    schema: queryNicheReportSchema,
+    parameters: zodToParameters(queryNicheReportSchema),
+    execute: handleQueryNicheReport,
   },
   upsert_niche: {
     name: "upsert_niche",

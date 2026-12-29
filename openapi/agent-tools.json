@@ -311,6 +311,39 @@
                           "minFitScore": {
                             "type": "number",
                             "description": "Inclusive lower bound on fitScore; unscored contacts never match."
+                          },
+                          "missing": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "account",
+                                "current_job",
+                                "email",
+                                "profile",
+                                "fit_score",
+                                "tags"
+                              ]
+                            },
+                            "description": "Contacts that lack every listed value: an account, a current job, an email address, a headline and a bio (profile), a fitScore, tags. The rows behind missing in query_niche_report. Without includeLocalOnly a private address or job doesn't count, so the person can have one that this answer doesn't show."
+                          },
+                          "missingPlatform": {
+                            "type": "string",
+                            "enum": [
+                              "x",
+                              "linkedin",
+                              "gmail",
+                              "substack",
+                              "instagram",
+                              "facebook",
+                              "threads",
+                              "tiktok",
+                              "youtube",
+                              "bluesky",
+                              "telegram",
+                              "whatsapp"
+                            ],
+                            "description": "Contacts without an account on this platform."
                           }
                         },
                         "additionalProperties": false
@@ -3935,6 +3968,28 @@
                           },
                           "tag": {
                             "type": "string"
+                          },
+                          "nicheId": {
+                            "type": "string",
+                            "description": "Companies of this niche. Each row's inNiche says how: member (a belongs_to_niche membership of its own), employer (a member of the niche has a current job there), or both. A private niche has none without includeLocalOnly."
+                          },
+                          "nicheLink": {
+                            "type": "string",
+                            "enum": [
+                              "member",
+                              "employer"
+                            ],
+                            "description": "With nicheId: only the companies that belong to it in this way."
+                          },
+                          "missing": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "domain"
+                              ]
+                            },
+                            "description": "Companies that lack every listed value."
                           }
                         },
                         "additionalProperties": false
@@ -5411,6 +5466,34 @@
                             "type": "boolean"
                           }
                         },
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "tool"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
+                        "const": "query_niche_report"
+                      },
+                      "input": {
+                        "type": "object",
+                        "properties": {
+                          "nicheId": {
+                            "type": "string"
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "Include a private niche, and private memberships, companies, jobs and email addresses. Default false."
+                          }
+                        },
+                        "required": [
+                          "nicheId"
+                        ],
                         "additionalProperties": false
                       }
                     },
@@ -7194,6 +7277,7 @@
                       "list_interactions",
                       "log_seen_post",
                       "query_niches",
+                      "query_niche_report",
                       "upsert_niche",
                       "upsert_event",
                       "query_events",
@@ -7370,6 +7454,6 @@
   ],
   "x-signals-agent-tools": {
     "manifestVersion": "1",
-    "toolCount": 116
+    "toolCount": 117
   }
 }

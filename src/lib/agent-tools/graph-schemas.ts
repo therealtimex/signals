@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { privateFlag } from "@/lib/agent-tools/private-data";
+import { ORG_GAPS } from "@/lib/db/missing-values";
 import { PLATFORMS } from "@/lib/db/platforms";
+import { NICHE_LINKS } from "@/lib/niches/links";
 import { INTERACTION_TYPE_GROUPS, INTERACTION_TYPES } from "@/lib/db/interaction-types";
 import { launchWritingPatchSchema } from "@/lib/writing/contracts";
 import {
@@ -42,7 +44,17 @@ export const queryOrgsSchema = z.object({
   owner: z.string().min(1).optional(),
   followed: z.boolean().optional(),
   tag: z.string().trim().min(1).optional(),
-});
+  nicheId: z.string().min(1).optional().describe(
+    "Companies of this niche. Each row's inNiche says how: member (a belongs_to_niche membership of its own), employer (a member of the niche has a current job there), or both. A private niche has none without includeLocalOnly.",
+  ),
+  nicheLink: z.enum(NICHE_LINKS).optional().describe("With nicheId: only the companies that belong to it in this way."),
+  missing: z.array(z.enum(ORG_GAPS)).min(1).optional().describe("Companies that lack every listed value."),
+}).refine((input) => !input.nicheLink || input.nicheId, { message: "nicheLink needs nicheId", path: ["nicheLink"] });
+
+export const queryNicheReportSchema = z.object({
+  nicheId: z.string().min(1),
+  includeLocalOnly: privateFlag("Include a private niche, and private memberships, companies, jobs and email addresses. Default false."),
+}).strict();
 
 export const getOrgSchema = z
   .object({
