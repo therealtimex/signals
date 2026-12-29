@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
-import { createContact, updateContact } from "@/lib/db/queries/contacts";
+import { createContact, getContactById, updateContact } from "@/lib/db/queries/contacts";
 import { createIdentity, listIdentitiesByContact } from "@/lib/db/queries/identities";
 import { createOrgIdentity } from "@/lib/db/queries/org-identities";
 import { createOrg } from "@/lib/db/queries/orgs";
@@ -8,8 +8,9 @@ import { sharedAccountId } from "@/lib/platforms/gmail/find-known-contact";
 import { resetCoreTables } from "@/test/db";
 import { allNames, HOME, wholeState } from "@/test/shared-address";
 
-type Person = { isAccount: boolean; found: string; contactIds: string[] };
-type Answer = { claimed?: boolean; claimant?: { contactId?: string }; total?: number; person?: Person; isExisting?: boolean; id: string; emailAlreadyKnown?: { reason: string } };
+type Person = { isAccount: boolean; found: string; contactIds: string[]; takesName?: Taken | null };
+type Taken = { name: string; nameKey: string; addresses: string[] };
+type Answer = { fieldsUpdated?: string[]; claimed?: boolean; claimant?: { contactId?: string }; total?: number; person?: Person; isExisting?: boolean; id: string; emailAlreadyKnown?: { reason: string } };
 const call = (tool: string, input: object) => invokeAgentTool(tool, input) as Promise<Answer>;
 
 /** How a row names the address: what the import looks up, what `create_contact` gets, and how a contact has it. */
@@ -131,6 +132,80 @@ it("an archived contact and a company still hold their account, but aren't found
   const none = { isAccount: false, found: "none", contactIds: [] };
   expect(await WAYS["a gmail address"].lookup({ name: "Alice Hill" })).toMatchObject({ claimed: true, claimant: { contactId: id, archived: true }, person: none });
   expect(await WAYS["a gmail handle"].lookup({ name: "Alice Hill" })).toMatchObject({ claimed: true, claimant: { kind: "org" }, person: none });
+});
+
+describe("a contact whose name doesn't say who it is", () => {
+  const STORED = [HOME, "Unknown", "Hill", "B. Hill", "Hill Jr.", "Đ. Hill", "Alice Hill", "Alice", "王"];
+  const nameOf = (id: string) => {
+    const { name, firstName, lastName } = getContactById(id)!;
+    return { name, firstName, lastName };
+  };
+
+  it.each(STORED.flatMap((stored) => [true, false].map((byAddress) => [stored, byAddress] as const)))("%j, byAddress %s: query_contacts says beforehand which name enrich_contact gives", async (stored, byAddress) => {
+    for (const name of [...NAMES, "Brian Hill", "Đức Hill", "王伟", "Alice (Acme)", "Unknown"]) {
+      resetCoreTables();
+      const id = WAYS.email.add(stored);
+      const before = wholeState(id);
+      const person = { name, byAddress };
+      const { person: preview } = await call("query_contacts", { contactId: id, person });
+      const { person: planned } = await call("query_contacts", { contactId: "row:1", person: { ...person, planned: [{ id: "row:1", name: stored }] } });
+      expect(wholeState(id)).toEqual(before);
+
+      const answer = await call("enrich_contact", { contactId: id, person });
+      expect(preview!.takesName?.name ?? stored, name).toBe(nameOf(id).name);
+      expect(planned!.takesName?.name ?? stored, name).toBe(nameOf(id).name);
+      expect(answer.fieldsUpdated).toEqual(preview!.takesName ? ["name"] : []);
+      if (stored === "Alice Hill" || (stored !== HOME && stored !== "Unknown" && !byAddress)) expect(preview!.takesName).toBeNull();
+
+      // Whoever comes next is compared with the name that the contact has by then.
+      for (const next of ["Alice Hill", "Bob Hill", "Hill"]) {
+        const { person: now } = await WAYS.email.lookup({ name: next });
+        resetCoreTables();
+        const again = WAYS.email.add(stored);
+        const { person: then } = await WAYS.email.lookup({ name: next, planned: [{ id: again, takes: [person] }] });
+        expect([then!.found, then!.contactIds.length], `${name}, then ${next}`).toEqual([now!.found, now!.contactIds.length]);
+        await call("enrich_contact", { contactId: again, person });
+      }
+    }
+  });
+
+  it("the answer has the addresses at which the contact is found, without private ones", async () => {
+    const { id } = createContact({ name: "Unknown", channels: [{ channelType: "email", value: HOME }, { channelType: "email", value: "secret@hill.example", scope: "local_only" }] });
+    createIdentity({ contactId: createContact({ name: "Carl Moss" }).id, platform: "gmail", platformUserId: "hillfamily" });
+    createIdentity({ contactId: id, platform: "gmail", platformUserId: sharedAccountId("hillfamily", id), platformHandle: "hillfamily" });
+    const { person } = await call("query_contacts", { contactId: id, person: { name: "Alice Hill" } });
+    expect(person).toEqual({ takesName: { name: "Alice Hill", nameKey: "alice hill", addresses: [HOME, "hillfamily"] } });
+    expect(await call("query_contacts", { contactId: "nobody", person: { name: "Alice Hill" } })).not.toHaveProperty("person");
+  });
+
+  it("a person that can't be read changes nothing, and the call goes through", async () => {
+    const id = WAYS.email.add(HOME);
+    for (const person of [null, "Alice Hill", {}, { name: "" }, { name: 7 }, { name: "Alice Hill", byAddress: "yes" }]) {
+      expect(await call("enrich_contact", { contactId: id, person, tags: ["tea"] })).toMatchObject({ contactId: id });
+      expect(getContactById(id)!.name).toBe(HOME);
+    }
+    expect(await call("enrich_contact", { contactId: id, person: { name: "Alice Hill" }, dryRun: true })).toMatchObject({ dryRun: true, fieldsUpdated: ["name"] });
+    expect(getContactById(id)!.name).toBe(HOME);
+  });
+});
+
+it("an address that is the handle of the contact's account with an ID of its own adds no second account", async () => {
+  const id = WAYS.email.add("Alice Hill");
+  createIdentity({ contactId: id, platform: "gmail", platformUserId: "c101", platformHandle: HOME });
+  for (const account of [{ platformUserId: HOME }, { platformUserId: HOME, platformHandle: HOME }]) {
+    await call("upsert_contact_identity", { contactId: id, platform: "gmail", ...account });
+    expect(listIdentitiesByContact(id).map((one) => [one.platformUserId, one.platformHandle])).toEqual([["c101", HOME]]);
+  }
+  await call("upsert_contact_identity", { contactId: id, platform: "gmail", platformUserId: "other@hill.example" });
+  expect(listIdentitiesByContact(id)).toHaveLength(2);
+});
+
+it("an account whose stored ID starts with an @ is found by its handle", async () => {
+  const id = createContact({ name: "Bob Hill" }).id;
+  createIdentity({ contactId: id, platform: "gmail", platformUserId: "@bob", platformHandle: "bob" });
+  await call("upsert_contact_identity", { contactId: id, platform: "gmail", platformUserId: "@bob", platformHandle: "bob" });
+  expect(listIdentitiesByContact(id).map((one) => one.platformUserId)).toEqual(["@bob"]);
+  expect(await call("create_contact", { name: "Bob Hill", platform: "gmail", platformHandle: "bob" })).toMatchObject({ id, isExisting: true });
 });
 
 it("upsert_contact_identity takes an ID that is the same as the handle for the handle", async () => {
