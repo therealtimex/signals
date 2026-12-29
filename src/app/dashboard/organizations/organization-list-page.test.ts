@@ -101,7 +101,8 @@ describe("filters of the Companies page (#864)", () => {
     sqlite.prepare("update orgs set domain = '  ' where name = 'Unchecked'").run();
     expect((await open({ missing: "domain" })).names).toEqual(["Elsewhere", "Employer", "Unchecked", "Written to"]);
     expect((await open({ missing: "domain", niche: fair, tags: "checked" })).names).toEqual(["Employer", "Written to"]);
-    expect((await open({ missing: "shoes" })).total).toBe(5);
+    const { total, filters } = await open({ missing: "shoes" });
+    expect([total, filters.missing]).toEqual([5, undefined]);
   });
 
   it("lists the companies that belong to a niche, or those where a member works; one can be both (#748)", async () => {

@@ -95,7 +95,8 @@ describe("filters of the Contacts page (#748)", () => {
   });
 
   it("leaves out a value that it doesn't offer, and takes the first of several", async () => {
-    expect((await open({ missing: "shoes", fitTier: "Z" })).total).toBe(5);
+    const { total, filters } = await open({ missing: "shoes", fitTier: "Z" });
+    expect([total, filters.missing, filters.fitTier]).toEqual([5, undefined, undefined]);
     expect((await open({ niche: [fair, quiet] })).total).toBe(3);
   });
 });
