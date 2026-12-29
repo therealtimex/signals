@@ -39,8 +39,16 @@ export type EmploymentInput = {
   scope?: "shared" | "local_only";
 };
 
-function activeEmploymentInputs(employments: EmploymentInput[]): EmploymentInput[] {
-  return employments.filter((employment) => employment.orgId?.trim() || employment.orgName?.trim());
+const hasCompany = (employment: EmploymentInput) => Boolean(employment.orgId?.trim() || employment.orgName?.trim());
+
+/** An entry can be stored when it has a company, or the id of a job of this contact, which then keeps its company. */
+function isStorable(contactId: string, employment: EmploymentInput): boolean {
+  return hasCompany(employment) || Boolean(employment.id && getContactEmploymentById(employment.id)?.contactId === contactId);
+}
+
+/** The places in the list of the entries that `syncEmploymentInputs` leaves out. */
+export function findUnstorableEmployments(contactId: string, employments: EmploymentInput[]): number[] {
+  return employments.flatMap((employment, index) => (isStorable(contactId, employment) ? [] : [index]));
 }
 
 function resolveOrgId(
@@ -66,7 +74,7 @@ function resolveOrgId(
 
 /** Validate a full employment sync before any mutation. */
 export function validateEmploymentSync(contactId: string, employments: EmploymentInput[]): void {
-  const active = activeEmploymentInputs(employments);
+  const active = employments.filter((employment) => isStorable(contactId, employment));
   const incomingIds = new Set(
     active.map((employment) => employment.id).filter((id): id is string => Boolean(id)),
   );
@@ -142,7 +150,7 @@ function updateEmploymentInPlace(
   }
 
   const orgId =
-    employment.orgId || employment.orgName
+    hasCompany(employment)
       ? resolveOrgId(employment, source, provenance)
       : existing.orgId;
 
@@ -164,8 +172,6 @@ export function applyEmploymentInputs(
   keepPrivate = false,
 ): void {
   for (const employment of employments) {
-    if (!employment.orgId?.trim() && !employment.orgName?.trim()) continue;
-
     if (employment.id) {
       updateEmploymentInPlace(contactId, employment, source, provenance);
       continue;
@@ -192,6 +198,7 @@ export function applyEmploymentInputs(
 /**
  * Replace the contact's employment set with the provided inputs (full sync). With `keepPrivate`, the
  * private jobs that the inputs don't name by id stay: private rows, and jobs at a private company.
+ * So does one that is named without a company. A list with entries, none of which has a company or names a job of this contact, changes nothing.
  */
 export function syncEmploymentInputs(
   contactId: string,
@@ -202,7 +209,8 @@ export function syncEmploymentInputs(
 ): void {
   validateEmploymentSync(contactId, employments);
 
-  const active = activeEmploymentInputs(employments);
+  const active = employments.filter((employment) => isStorable(contactId, employment));
+  if (employments.length > 0 && active.length === 0) return;
   const incomingIds = new Set(
     active.map((employment) => employment.id).filter((id): id is string => Boolean(id)),
   );
@@ -210,6 +218,8 @@ export function syncEmploymentInputs(
   const privateOrgIds = keepPrivate ? listPrivateIds("org", existing.map((row) => row.orgId)) : new Set<string>();
   const isKept = (row: ContactEmployment) =>
     keepPrivate && (row.scope === "local_only" || privateOrgIds.has(row.orgId));
+  const keptIds = new Set(existing.filter(isKept).map((row) => row.id));
+  const written = active.filter((employment) => hasCompany(employment) || !keptIds.has(employment.id!));
 
   db.transaction(() => {
     for (const row of existing) {
@@ -218,7 +228,7 @@ export function syncEmploymentInputs(
       }
     }
 
-    applyEmploymentInputs(contactId, active, source, provenance, keepPrivate);
+    applyEmploymentInputs(contactId, written, source, provenance, keepPrivate);
   });
 }
 

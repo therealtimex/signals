@@ -18,6 +18,11 @@ export function emptyDraftEmployment(): DraftContactEmployment {
   };
 }
 
+/** The rows of a form to send. One without a company is no job, so a stored job whose company was cleared goes. */
+export function draftsWithCompany(employments: DraftContactEmployment[]): DraftContactEmployment[] {
+  return employments.filter((employment) => employment.orgId?.trim() || employment.orgName?.trim());
+}
+
 export function draftFromContactEmployment(
   employment: ContactEmploymentDTO,
 ): DraftContactEmployment {

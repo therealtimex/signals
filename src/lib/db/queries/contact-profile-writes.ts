@@ -10,6 +10,7 @@ import {
   updateContact,
   type ContactUpdateInput,
 } from "@/lib/db/queries/contacts";
+import { findUnstorableEmployments } from "@/lib/db/queries/contact-employment-writes";
 import { isTextFromPlatform, resolveProfileValues } from "@/lib/db/identity-profile-values";
 import { getIdentityById, removeIdentityForContact } from "@/lib/db/queries/identities";
 import {
@@ -28,11 +29,13 @@ const DERIVED_FIELDS = ["avatarUrl", "photoUrl", "profileUrl"] as const;
 /**
  * - `no_account`: the field is kept on one of the contact's accounts, and the contact has none.
  * - `derived_field`: the field is worked out from the sources above. Set it there.
+ * - `no_company`: these entries of the list have no company, and no id of a job of this contact.
  * - `invalid_address`: a new contact takes a picture address, but this one can't be used (`POST /api/contacts`).
  */
 export type NotStoredField =
   | { field: ContactProfileField; reason: "no_account" }
   | { field: (typeof DERIVED_FIELDS)[number]; reason: "derived_field" }
+  | { field: "employments"; reason: "no_company"; entries: number[] }
   | { field: "avatarUrl"; reason: "invalid_address" };
 
 export type ContactEditResult = { contact: ContactDTO; notStored: NotStoredField[] };
@@ -53,9 +56,12 @@ export function updateContactWithProfile(
   const sendsProfile = [...CONTACT_PROFILE_FIELDS, ...DERIVED_FIELDS].some(
     (field) => data[field] !== undefined,
   );
+  const leftOut = findUnstorableEmployments(id, data.employments ?? []);
+  const jobsNotStored: NotStoredField[] =
+    leftOut.length > 0 ? [{ field: "employments", reason: "no_company", entries: leftOut }] : [];
   if (!sendsProfile) {
     const contact = updateContact(id, data, source);
-    return contact && { contact, notStored: [] };
+    return contact && { contact, notStored: jobsNotStored };
   }
 
   // One transaction, so a refused update stores no profile value either. Immediate, because it
@@ -67,7 +73,7 @@ export function updateContactWithProfile(
       const contact = updateContact(id, data, source);
       if (!contact) return undefined;
 
-      const notStored: NotStoredField[] = [];
+      const notStored: NotStoredField[] = [...jobsNotStored];
       const stored: ContactProfileField[] = [];
       for (const field of CONTACT_PROFILE_FIELDS) {
         if (data[field] === undefined) continue;

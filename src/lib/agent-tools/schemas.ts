@@ -363,7 +363,9 @@ export const updateContactSchema = z.object({
   email: z.string().email().optional().or(z.literal("")),
   phone: z.string().optional(),
   channels: z.array(channelInputSchema).optional(),
-  employments: z.array(employmentInputSchema).optional(),
+  employments: z.array(employmentInputSchema).optional().describe(
+    "Replaces the contact's jobs: a job that the list doesn't name is deleted, and [] deletes all. Send every job to keep with its id from get_contact; a job named by id keeps what you don't send, its company too. An entry without a company, and without the id of one of the contact's jobs, isn't stored; the answer has a warning, and a list of only such entries deletes nothing. Without includeLocalOnly: true, private jobs are never deleted, and one named by id alone stays as it is.",
+  ),
   company: z.string().optional(),
   title: z.string().optional(),
   headline: z.string().optional().nullable(),

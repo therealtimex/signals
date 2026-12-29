@@ -17,7 +17,7 @@ import { ContactForm } from "@/components/contact-form";
 import { ContactAvatarDraftPicker } from "@/components/contact-avatar-draft-picker";
 import type { DraftContactIdentity } from "@/lib/contact-identity-draft";
 import type { DraftContactChannel } from "@/lib/contact-channel-draft";
-import type { DraftContactEmployment } from "@/lib/contact-employment-draft";
+import { draftsWithCompany, type DraftContactEmployment } from "@/lib/contact-employment-draft";
 import { uploadAndAttachContactAvatar } from "@/lib/contact-avatar-client";
 import { isGatewayError, isSignalsThere } from "@/lib/is-signals-there";
 import { NAME_MISSING, saveErrorMessage } from "@/lib/save-error-message";
@@ -142,9 +142,7 @@ export function AddContactDialog({
       (identity) => identity.platformUserId.trim().length > 0,
     );
     const channels = channelsData.current.filter((channel) => channel.value.trim().length > 0);
-    const employments = employmentsData.current.filter(
-      (employment) => employment.orgId?.trim() || employment.orgName?.trim(),
-    );
+    const employments = draftsWithCompany(employmentsData.current);
     const { id, refusal } = await sendContact({
       ...data,
       createdVia: "manual",
