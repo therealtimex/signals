@@ -1108,7 +1108,8 @@ also has companies where a member of the niche has a current job.
   goal, the survivor's stays active and the other moves as `superseded`. `merge_contacts` and
   `merge_orgs` report these as `moved` and `dropped`.
   Rows left on a record merged by an earlier release stay with that archived record. When a merge of companies moves an edge of a type that
-  `query_graph` leaves out with a private company, the edge itself is private afterwards if one of the two was. `works_at` follows the jobs instead, if the contact has one there. Archiving a contact removes its edges, except private
+  `query_graph` leaves out with a private company, the edge itself is private afterwards if one of the two was. `works_at` follows the jobs instead, if the contact has one there. A job that a merge moves from a private company to a shared one is private
+  afterwards, and a merge of companies or contacts never makes one job of a shared and a private one. Archiving a contact removes its edges, except private
   connections (`connected_to`) with people, whoever they are. The `relationship` edge (stage, warmth, notes), event roles and niche memberships go too. Unarchiving does not restore them,
   except the links to the employers in the contact's stored jobs, which come back at once. While the contact is archived, a sync or
   an import writes no link of it. After that, the next one from X that brings the contact writes new links for
