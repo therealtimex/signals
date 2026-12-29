@@ -22,7 +22,7 @@ Facebook publish runs on the same agent lane as X via `facebook-publish.cjs` ins
 |------|----------------|
 | Compose | User drafts in Signals, selects platforms, clicks **Send to agent** |
 | CRM | `publish_jobs` row created (`queued`); item → `queued`; RTX thread + terminal agent launched |
-| Agent | `get_publish_job` → prepare target → publish over CDP → `complete_publish` → release lease |
+| Agent | `get_publish_job` → prepare target → publish over CDP → `complete_publish` → release lease → `check_published_post` (X) |
 | List | Row shows `queued` → `publishing` → `published` / `failed`; **Open thread** raises RTX |
 
 ## Session doctrine
@@ -103,6 +103,11 @@ somebody uses the blank tab, the next check opens another one. So does a second 
 while the first is running, unless another blank tab of Signals' own is free. `linkedin-publish.cjs` puts the blank
 tab back when it started there and the post is verified; otherwise it leaves the page to look at.
 
+A **post check** without a usable X API sign-in uses the same tab of Signals' own: it loads the published
+post once, reads the page twice, half a second or more apart, and leaves the tab blank. It holds a lease
+of 60 seconds, clicks nothing and starts a stopped session, but never creates one. The tab stays as it
+is when it showed something else before the check was done.
+
 Login detection polls: `locator.isVisible()` returns immediately rather than waiting, and
 markers are probed one selector at a time — a comma-joined union resolves through
 `.first()` to the first match in DOM order, so one hidden early match hides the rest.
@@ -125,8 +130,8 @@ markers are probed one selector at a time — a comma-joined union resolves thro
 - `prepare_platform_target` — acquire the session lease, switch when supported, and verify the live identity
 - `update_publish_job` — mark target in-flight and renew its lease
 - `complete_publish` — record success/failure and acting `targetId`; creates `content_posts`. A success is stored also after the target had failed
-- `check_published_post` — after a successful X publish, read the post once and compare it with what was sent
 - `release_platform_target` — release the lease in a finally/cleanup step
+- `check_published_post` — after a successful X publish and the release, read the post once and compare it with what was sent
 
 X shared sessions support best-effort account switching. LinkedIn shared sessions are verify-only; use a dedicated connection for multiple members. LinkedIn preparation has four ways to fail, each with its own code: `LOGIN_REQUIRED`, `TARGET_IDENTITY_UNREADABLE`, `TARGET_ACTIVATION_UNSUPPORTED` (another member is signed in, or the stored target has no member name to compare) and `TARGET_PAGE_UNAVAILABLE`. Facebook profile/Page targets support original-post publish on the agent lane; repost and quote jobs are X-only, except for a LinkedIn repost with own words from an approved `linkedin/quote` draft (beta, see "The publish job of a LinkedIn repost" in `docs/agent-tools.md`). When target preparation returns a non-null `expectedHandle`, mutating actions include it and fail closed with `wrong_account` if the browser identity differs.
 

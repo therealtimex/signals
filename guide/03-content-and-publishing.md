@@ -142,9 +142,11 @@ The detail view shows:
 
 ### Checking a published X post
 
-Press **Check post now** on the page of an X post you published from Signals. Signals reads that one post with the X account you connected and tells you whether X shows it, whether the text, the kind and number of attached files and the links are what you sent, where the links go, and the numbers X reports today. When you publish through an agent, it can run the same check right after publishing.
+Press **Check post now** on the page of an X post you published from Signals. Signals reads that one post and tells you whether X shows it, whether the text, the kind and number of attached files and the links are what you sent, where the links go, and the numbers X shows today. When you publish through an agent, it can run the same check right after publishing.
 
-Each line says **Right**, **Not right** or **Not checked** with the reason. The check doesn't play videos, doesn't compare what a picture shows and doesn't open links. It doesn't read the other posts of a thread, and it doesn't judge the files of a thread, because Signals doesn't know which file belongs to which post. An address written with http:// or https:// that X shows as plain text instead of a link counts as **Not checked**. An address written without them counts as a link only when X makes one of it. The check needs X to be connected with the account that published the post, under the same user name, and it never changes anything on X.
+Each line says **Right**, **Not right** or **Not checked** with the reason. The check doesn't play videos, doesn't compare what a picture shows and doesn't open links. It doesn't read the other posts of a thread, and it doesn't judge the files of a thread, because Signals doesn't know which file belongs to which post. An address written with http:// or https:// that X shows as plain text instead of a link counts as **Not checked**. An address written without them counts as a link only when X makes one of it. The check never changes anything on X.
+
+If the X account that published the post is connected through the API, under the same user name, Signals asks X with it. Otherwise Signals opens the post in the RealTimeX Browser session that published it, in a tab of its own that stays blank afterwards. That account must be signed in to X there, and nobody else may be using the session. The browser can come to the front when Signals opens the tab. In the browser, fewer things can be told for sure: a missing picture or link counts as **Not checked**, and Signals reads a number only when X's page is in English and shows it whole, not as "1.2K". The result says how the post was read.
 
 ## The Content Workflow in Practice
 
