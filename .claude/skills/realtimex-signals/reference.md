@@ -253,7 +253,10 @@ Identity the subject linked themselves (for example from their Luma profile):
 }
 ```
 Provenance strength: `self_declared` > `agent_verified` > `inferred` > null (unknown). The same
-or a stronger kind replaces it; leaving `provenance` out never changes it.
+or a stronger kind replaces it; leaving `provenance` out never changes it. With
+`requireIdentityEvidence: true`, here and in `create_contact`, `self_declared` and `agent_verified` without a
+page in `sourceUrl` fail with `MISSING_DEPENDENCY` and nothing is written. An older Signals ignores the
+parameter **and writes**; check the tool's parameters first.
 
 **enrich_contact** (fill-gaps — does not overwrite existing fields)
 ```json

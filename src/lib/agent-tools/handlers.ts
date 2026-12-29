@@ -200,6 +200,7 @@ import {
 import {
   classifyResearchPageUrl,
   isBlockedResearchUrl,
+  isEvidenceAddress,
 } from "@/lib/contacts/web-research-page-state";
 import {
   auditContactWebResearchCompletion,
@@ -345,17 +346,25 @@ function platformClaimConflict(
 /**
  * Reject a login/auth-wall provenance.sourceUrl before any write. It is valid https, so zod
  * accepts it; checking it later (after create_contact inserts the contact) left an orphan
- * contact that a corrected retry then duplicated.
+ * contact that a corrected retry then duplicated. With `requireIdentityEvidence`, a verified or
+ * self-declared account needs a page (#746).
  */
-function assertProvenanceSourceUrlAllowed(
-  provenance: { sourceUrl?: string } | undefined,
-): void {
+function assertProvenanceAllowed({ provenance, requireIdentityEvidence }: Pick<
+  z.infer<typeof upsertContactIdentitySchema>, "provenance" | "requireIdentityEvidence"
+>): void {
   const url = provenance?.sourceUrl;
   if (url && isBlockedResearchUrl(url)) {
     throw new AgentToolError(
       "VALIDATION_ERROR",
       "provenance.sourceUrl is a login/auth-wall URL, not a profile page",
       { field: "provenance.sourceUrl", url },
+    );
+  }
+  if (requireIdentityEvidence && provenance && provenance.kind !== "inferred" && !(url && isEvidenceAddress(url))) {
+    throw new AgentToolError(
+      "MISSING_DEPENDENCY",
+      `Nothing was written: requireIdentityEvidence asks for a page, so ${provenance.kind} needs a provenance.sourceUrl that is an http(s) address without login data. Send the page, or kind inferred.`,
+      { field: "provenance.sourceUrl", missing: "evidence" },
     );
   }
 }
@@ -1023,7 +1032,7 @@ export async function handleCreateContact(
 }
 
 function writeContact(input: z.infer<typeof createContactSchema>, isAutoAvatar: boolean) {
-  assertProvenanceSourceUrlAllowed(input.provenance);
+  assertProvenanceAllowed(input);
   let suppliedIds: { workflowRunId: string | null; templateId: string | null };
   try {
     suppliedIds = validateWorkflowRunAndTemplateIds({
@@ -1587,7 +1596,7 @@ function upsertContactIdentityWithEvidence(
   preclaimedEvidence?: ClaimedSnowballLinkedInEvidence,
   isAutoAvatar = false,
 ) {
-  assertProvenanceSourceUrlAllowed(input.provenance);
+  assertProvenanceAllowed(input);
   const contact = getContactById(input.contactId);
   if (!contact) {
     throw new AgentToolError("NOT_FOUND", `Contact not found: ${input.contactId}`);

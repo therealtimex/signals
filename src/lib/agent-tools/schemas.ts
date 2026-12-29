@@ -66,6 +66,10 @@ export const identityProvenanceInputSchema = z
     "Optional identity provenance. Omit it to leave the stored provenance unchanged; the same or a stronger kind replaces all three fields.",
   );
 
+const requireIdentityEvidenceSchema = z.boolean().optional().describe(
+  "true: a provenance of kind self_declared or agent_verified needs a sourceUrl, an http(s) page without login data; without one the call fails with MISSING_DEPENDENCY and writes nothing. inferred, and a call without provenance, go through. An older Signals without this parameter ignores it and writes.",
+);
+
 export const channelInputSchema = z.object({
   id: z.string().min(1).optional(),
   channelType: z.string().min(1),
@@ -312,6 +316,7 @@ export const createContactSchema = z.object({
     .describe(
       "Optional provenance for the platform identity created or matched from platform/platformUserId; ignored when no platform identity is given.",
     ),
+  requireIdentityEvidence: requireIdentityEvidenceSchema,
   allowUnusualHandle: z.boolean().optional().describe(
     "Accept a handle that passes the platform's syntax but looks like junk: two characters or fewer, or a placeholder such as notwitter or none (#569). Set it only when the value really is the account. It never accepts a URL from another platform or invalid syntax.",
   ),
@@ -555,6 +560,7 @@ export const upsertContactIdentitySchema = z
       "One-use token returned by attest_snowball_linkedin_identity. Required before a Network Snowball run can write a LinkedIn identity.",
     ),
     provenance: identityProvenanceInputSchema.optional(),
+    requireIdentityEvidence: requireIdentityEvidenceSchema,
     allowUnusualHandle: z.boolean().optional().describe(
       "Accept a handle that passes the platform's syntax but looks like junk: two characters or fewer, or a placeholder such as notwitter or none (#569). Set it only when the value really is the account. It never accepts a URL from another platform or invalid syntax.",
     ),
