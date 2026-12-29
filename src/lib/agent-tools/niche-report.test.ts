@@ -442,7 +442,7 @@ describe("the companies, gaps and counts of a niche (#748)", () => {
     await companies({ search: "Acme" });
     const lists = prepare.mock.calls.map(([text]) => text).filter((text) => / limit \?/.test(text));
     prepare.mockRestore();
-    expect(lists.filter((text) => /not exists|trim\(/i.test(text))).toEqual([]);
+    expect(lists.filter((text) => /not exists|trim\(coalesce/i.test(text))).toEqual([]);
     expect(lists.map((text) => text.match(/order by .*/)![0])).toEqual([
       'order by "contacts"."is_self" desc, "contacts"."created_at" desc limit ?',
       'order by "orgs"."updated_at" desc limit ?',

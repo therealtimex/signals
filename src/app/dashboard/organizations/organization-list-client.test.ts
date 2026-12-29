@@ -133,7 +133,7 @@ describe("the filters above the companies (#864)", () => {
     const field = container.querySelector("input")!;
     expect(field.value).toBe("x");
     await openMenu("Without tags");
-    await click(boxes()[0]!);
+    await click(boxes()[1]!);
     await closeMenu();
     await click(button("Clear filters"));
     expect(nav.push.mock.calls).toEqual([["/dashboard/organizations?tags=a&search=x&excludeTags=b"], ["/dashboard/organizations?"]]);
