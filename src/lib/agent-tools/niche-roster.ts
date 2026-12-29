@@ -20,7 +20,7 @@ import { contactEmployments, contacts, graphEdges, niches, orgs } from "@/lib/db
 import { giveWay, idsIn, readShownNiche, shownOrgs, type NicheScope } from "@/lib/niches/niche-report";
 import { OrgValidationError } from "@/lib/orgs/errors";
 import { resolveSurvivingOrgId } from "@/lib/orgs/tombstone";
-import { createMergedNames, type MergedNames } from "@/lib/platforms/gmail/find-known-contact";
+import { contactsByGmailHandle, createMergedNames, type ContactsByHandle, type MergedNames } from "@/lib/platforms/gmail/find-known-contact";
 
 type Input = z.infer<typeof queryCohortReconciliationSchema>;
 type Row = Input["rows"][number];
@@ -70,7 +70,7 @@ async function readCompaniesByName() {
   }
 }
 
-type Known = { people: Awaited<ReturnType<typeof readPeopleByName>>; companies: Map<string, string[]>; merged: MergedNames; includeLocalOnly?: boolean };
+type Known = { people: Awaited<ReturnType<typeof readPeopleByName>>; companies: Map<string, string[]>; merged: MergedNames; byHandle: ContactsByHandle; includeLocalOnly?: boolean };
 
 /** People of this name with a current job at this company, as far as the caller may see the job. */
 function findAtCompany(name: string, company: string, { people, includeLocalOnly }: Known): Named[] {
@@ -88,11 +88,21 @@ function findAtCompany(name: string, company: string, { people, includeLocalOnly
 
 const inListOrder = (a: Named, b: Named) => b.isSelf - a.isSelf || b.createdAt - a.createdAt || (a.id < b.id ? -1 : 1);
 
+const accountOf = (row: Row): SentAccount => {
+  const platform = text(row.platform);
+  return { platform: platform && isPlatform(platform) ? platform : undefined, platformUserId: text(row.platformUserId), platformHandle: text(row.platformHandle) };
+};
+
+/** The addresses at which a person is looked up by name. */
+function addressesOf(row: Row): Set<string> {
+  const [addresses, email] = [gmailAddressesOf(accountOf(row)), text(row.email)];
+  return email?.includes("@") ? addresses.add(email) : addresses;
+}
+
 function findPerson(row: Row, known: Known): Found {
-  const [name, email, company, sentPlatform] = [text(row.name), text(row.email), text(row.company), text(row.platform)];
-  const platform = sentPlatform && isPlatform(sentPlatform) ? sentPlatform : undefined;
+  const [name, company, sentPlatform, account] = [text(row.name), text(row.company), text(row.platform), accountOf(row)];
+  const { platform } = account;
   const problem = sentPlatform && !platform ? `Unknown platform: ${sentPlatform}` : undefined;
-  const account: SentAccount = { platform, platformUserId: text(row.platformUserId), platformHandle: text(row.platformHandle) };
   const accountId = platform ? bareAccount(account.platformUserId ?? account.platformHandle) : "";
   const contactId = text(row.contactId);
   if (!contactId && !accountId && !name) {
@@ -105,9 +115,7 @@ function findPerson(row: Row, known: Known): Found {
   // An address, or a "gmail" handle, is no account of one person: the name has to fit there.
   const claim = accountId && !sharedGmailId(account) ? resolvePlatformClaim(platform!, accountId) : undefined;
   if (claim?.claimed && claim.claimant.kind === "contact") addTo(claim.claimant.archived ? archived : inUse, claim.claimant.contactId, "account");
-  const addresses = gmailAddressesOf(account);
-  if (email?.includes("@")) addresses.add(email);
-  const there = name ? findPersonAt({ name }, addresses, !known.includeLocalOnly, known.merged) : undefined;
+  const there = name ? findPersonAt({ name }, addressesOf(row), !known.includeLocalOnly, known) : undefined;
   if (there?.found === "contact") addTo(inUse, there.contactIds[0]!, "address");
   const one = (found: Map<string, string[]>): Found => ({ ids: [...found.keys()], foundBy: found.size === 1 ? [...found.values()][0] : undefined, problem });
   if (inUse.size > 0) return one(inUse);
@@ -177,6 +185,7 @@ function readFound(kind: "contact" | "org", ids: string[], { nicheId, includeLoc
 export async function reconcileRoster({ rows, ...scope }: Input) {
   const known: Known = {
     people: await readPeopleByName(), companies: await readCompaniesByName(), merged: createMergedNames(), includeLocalOnly: scope.includeLocalOnly,
+    byHandle: contactsByGmailHandle(rows.flatMap((row) => (row.kind === "contact" && text(row.name) ? [...addressesOf(row)] : []))),
   };
   const found: Found[] = [];
   let since = performance.now();
