@@ -9,6 +9,8 @@ vi.mock("node:child_process", async (importOriginal) => {
 });
 
 const node = process.execPath;
+/** Ends with 7 while a program that it started holds its output open for 20 s. */
+const LEAVES_ONE_BEHIND = `require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 20000)"], { stdio: "inherit" }).unref(); console.log("done"); process.exitCode = 7;`;
 /** Prints on both streams, ignores SIGTERM and never ends. */
 const ENDLESS = `process.on("SIGTERM", () => {}); console.log("half of " + "the answer"); console.error("a " + "warning"); setInterval(() => {}, 1000); // ${"x".repeat(1000)}`;
 
@@ -39,6 +41,15 @@ describe.each([
     expect(error.status).toBeNull();
   });
 
+  it("says when the program had ended and another one held its output open", () => {
+    const error = errorOf(() => run(node, ["-e", LEAVES_ONE_BEHIND], { encoding: "utf8", stdio: "pipe", timeout: 3_000 }));
+
+    expect(error.message).toContain(`${node} had ended with exit code 7, but after 3 s another program still held its output open.`);
+    expect(error.message).not.toContain("was killed");
+    expect(error.message).toContain("stdout:\ndone\n");
+    expect(error.status).toBeNull();
+  });
+
   it("has the usual limit when the call names none, and its own otherwise", () => {
     const limit = () => vi.mocked(original).mock.lastCall?.[2]?.timeout;
     run(node, ["-e", ""]);
@@ -62,6 +73,15 @@ describe("closeWithLimit", () => {
     expect(Date.now() - begun).toBeLessThan(15_000);
     expect(error).toMatchObject({
       message: expect.stringMatching(/was still running after 3 s and was killed\.\n.* "an argument"\n.*\ninput: "what it reads"\nstdout:\nhalf of the answer\n\nstderr:\na warning\n/),
+      status: null,
+    });
+  });
+
+  it("says when the program had ended and another one held its output open", async () => {
+    const error = await closeWithLimit(childProcess.spawn(node, ["-e", LEAVES_ONE_BEHIND]), { timeout: 3_000 }).catch((reason: Error) => reason);
+
+    expect(error).toMatchObject({
+      message: expect.stringContaining(`${node} had ended with exit code 7, but after 3 s another program still held its output open.`),
       status: null,
     });
   });

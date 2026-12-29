@@ -5,13 +5,15 @@
  * While a test waits in one of these calls, nothing else runs in its process: no limit of the test
  * runner can end a program that never ends. Here the program is killed after CHILD_LIMIT_MS, or
  * after the `timeout` of the call, and the call throws. The error names the program, what it
- * was given, and everything it printed. Whatever else happens to a program is told as Node tells it.
+ * was given, and everything it printed. It also throws when the program has ended by then but another
+ * one that it started still holds its output open, and says so. Whatever else happens to a program is
+ * told as Node tells it.
  *
  * Only the program itself is killed, not the ones that it started.
  */
 import * as childProcess from "node:child_process";
 
-/** Many times what an ordinary call takes on a slow machine. A build or a whole test run sets its own. */
+/** Several times the longest ordinary call. A build or a whole test run sets its own. */
 export const CHILD_LIMIT_MS = 60_000;
 
 const SHOWN_CHARACTERS = 300;
@@ -28,9 +30,14 @@ function printed(name, output) {
   return output === null || output === undefined ? `${name}: not kept by this call` : `${name}:\n${output}`;
 }
 
-function limitError(command, args, options, { stdout, stderr }) {
+/** `status` and `signal` are those of a program that had ended by itself before the limit. */
+function limitError(command, args, options, { status, signal, stdout, stderr }) {
+  const seconds = options.timeout / 1000;
+  const end = status !== null ? `exit code ${status}` : signal && signal !== options.killSignal ? signal : null;
   const lines = [
-    `${command} was still running after ${options.timeout / 1000} s and was killed.`,
+    end
+      ? `${command} had ended with ${end}, but after ${seconds} s another program still held its output open.`
+      : `${command} was still running after ${seconds} s and was killed.`,
     `arguments: ${args.map(beginning).join(" ") || "none"}`,
     `folder: ${options.cwd ?? process.cwd()}`,
     `input: ${options.input === undefined ? "none" : beginning(options.input)}`,
@@ -74,13 +81,13 @@ export const execFileSync = (command, args, options) => {
  * @returns {Promise<number | null>}
  */
 export async function closeWithLimit(child, options = {}) {
-  const limited = { ...options, timeout: options.timeout || CHILD_LIMIT_MS };
+  const [, limited] = withLimit([], options);
   const output = { stdout: "", stderr: "" };
   child.stdout?.on("data", (chunk) => (output.stdout += chunk));
   child.stderr?.on("data", (chunk) => (output.stderr += chunk));
-  let isOver = false;
+  let atLimit = null;
   const timer = setTimeout(() => {
-    isOver = true;
+    atLimit = { status: child.exitCode, signal: child.signalCode };
     child.kill("SIGKILL");
     // A program that it started can hold its output open, and then "close" doesn't come.
     child.stdout?.destroy();
@@ -91,7 +98,7 @@ export async function closeWithLimit(child, options = {}) {
       child.once("close", resolve);
       child.once("error", reject);
     });
-    if (isOver) throw limitError(child.spawnfile, child.spawnargs.slice(1), limited, output);
+    if (atLimit) throw limitError(child.spawnfile, child.spawnargs.slice(1), limited, { ...atLimit, ...output });
     return code;
   } finally {
     clearTimeout(timer);
