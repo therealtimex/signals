@@ -511,6 +511,70 @@ describe.each(WAYS)("$way: what was decided here stays", ({ bring, hasPhone }) =
     expect(jobs()).toEqual(["Alder, CEO", "Birch, null *"]);
   });
 
+  describe("a private current job, which decides nothing about the shared ones", () => {
+    /** The shared jobs after the cards, with a private one stored before the last of them and without it. */
+    const both = async (cards: GoogleCard[], [company, scope]: [string, "job" | "company"], from: "typed" | "imported") => {
+      const outcomes: string[][] = [];
+      for (const isThere of [false, true]) {
+        resetGoogleTables();
+        for (const one of cards.slice(0, -1)) await bring(one);
+        if (isThere) {
+          const orgId = ensureOrgByName(company).id;
+          createContactEmployment({
+            contactId: ida(), orgId, title: "Host", isCurrent: true, scope: scope === "job" ? "local_only" : "shared",
+            source: from === "typed" ? "manual:link_contact_to_org" : rows()[0]!.source,
+          });
+          if (scope === "company") db.update(orgs).set({ scope: "local_only" }).where(eq(orgs.id, orgId)).run();
+        }
+        await bring(cards.at(-1)!);
+        const all = jobs();
+        if (isThere) expect(all.filter((job) => job.startsWith(company))).toHaveLength(1);
+        outcomes.push(all.filter((job) => !job.startsWith(company)));
+      }
+      return outcomes as [string[], string[]];
+    };
+    const PLACES = (["job", "company"] as const).flatMap((what) => (["typed", "imported"] as const).map((from) => [what, from] as const));
+
+    it.each(PLACES)("a former job becomes current again (private %s, %s)", async (what, from) => {
+      const [without, beside] = await both([A, B, A], ["Elm", what], from);
+      expect(without).toEqual(["Alder, CEO *", "Birch, CTO"]);
+      expect(beside).toEqual(without);
+    });
+
+    it.each(PLACES)("a new company becomes the current one (private %s, %s)", async (what, from) => {
+      const [without, beside] = await both([A, B], ["Elm", what], from);
+      expect(without).toEqual(["Alder, CEO", "Birch, CTO *"]);
+      expect(beside).toEqual(without);
+    });
+
+    it.each(PLACES)("no former job becomes current when no shared one is (private %s, %s)", async (what, from) => {
+      await bring(A);
+      updateContactEmployment(rows()[0]!.id, { isCurrent: false });
+      const orgId = ensureOrgByName("Elm").id;
+      createContactEmployment({
+        contactId: ida(), orgId, title: "Host", isCurrent: true, scope: what === "job" ? "local_only" : "shared",
+        source: from === "typed" ? "manual:link_contact_to_org" : rows()[0]!.source,
+      });
+      if (what === "company") db.update(orgs).set({ scope: "local_only" }).where(eq(orgs.id, orgId)).run();
+      await bring(A);
+      expect(jobs()).toEqual(["Alder, CEO", "Elm, Host *"]);
+    });
+
+    it.each([
+      ["a former job comes back, and it was made by hand", [A, B, A], "typed", ["Alder, CEO *", "Birch, CTO", "Elm, Host *"]],
+      ["a former job comes back, and it is from the import", [A, B, A], "imported", ["Alder, CEO *", "Birch, CTO", "Elm, Host"]],
+      ["there is a new company, and it was made by hand", [A, B], "typed", ["Alder, CEO", "Birch, CTO *", "Elm, Host"]],
+    ] as const)("what becomes of it when %s", async (_when, cards, from, expected) => {
+      for (const one of cards.slice(0, -1)) await bring(one);
+      createContactEmployment({
+        contactId: ida(), orgId: ensureOrgByName("Elm").id, title: "Host", isCurrent: true, scope: "local_only",
+        source: from === "typed" ? "manual:link_contact_to_org" : rows()[0]!.source,
+      });
+      await bring(cards.at(-1)!);
+      expect(jobs()).toEqual(expected);
+    });
+  });
+
   it("two current jobs, when only one is from the import", async () => {
     await bring(A);
     await bring(B);

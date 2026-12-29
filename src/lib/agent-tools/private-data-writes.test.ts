@@ -186,7 +186,7 @@ describe("a write that meets a private entry", () => {
         ...edge, weight: 3, properties: { remark: "New" }, propertiesPrivate: { note: "New" }, scope: "shared",
       });
       expect(answer).toMatchObject({ scope: "local_only", kept: ["weight", "properties", "propertiesPrivate", "scope"] });
-      expect(answer.message).toContain("private");
+      expect(answer.message).toContain("This edge is private (scope: local_only).");
       expect(JSON.stringify(answer)).not.toContain(SECRET);
       expect(db.select().from(graphEdges).all()).toEqual([{ ...before, lastSeenAt: expect.any(Number), updatedAt: expect.any(Number) }]);
       expect(await readNode(edge)).toMatchObject({ edgeCount: 0 });
@@ -210,6 +210,63 @@ describe("a write that meets a private entry", () => {
       const stored = db.select().from(graphEdges).all().find((row) => row.id === answer.id);
       expect(stored).toMatchObject({ weight: 3, scope });
     });
+  });
+
+  describe.each(["niche", "org", "launch"] as const)("upsert_edge on a link of a private %s", (kind) => {
+    /** The kinds of link that query_graph leaves out for such an end. */
+    const place = (isPrivate: boolean, ownType = false) => {
+      const scope = isPrivate ? "local_only" : "shared";
+      const person = createContact({ name: "Subject" }).id;
+      const goal = createGoal({ name: "Tender", goalType: "lead_generation", targetValue: 1, unit: "partners" }).id;
+      const edge = kind === "niche"
+        ? { srcType: "contact", srcId: person, dstType: "niche", dstId: upsertNiche({ name: "Tea people", scope }).id, edgeType: "belongs_to_niche" }
+        : kind === "launch"
+          ? { srcType: "launch", srcId: upsertLaunch({ name: "Spring", scope }).id, dstType: "goal", dstId: goal, edgeType: "contributes_to" }
+          : { srcType: "org", srcId: createOrg({ name: isPrivate ? "Hidden" : "Acme" }).id, dstType: "goal", dstId: goal, edgeType: ownType ? "bids_for" : "contributes_to" };
+      if (kind === "org" && isPrivate) makePrivate(edge.srcId);
+      upsertGraphEdge({ ...edge, weight: 7, properties: JSON.stringify({ remark: SECRET }), scope: "shared", source: "manual" } as never);
+      return edge;
+    };
+    const sent = { weight: 3, properties: { remark: "New" }, propertiesPrivate: { note: "New" } };
+
+    it.each(kind === "org" ? [false, true] : [false])("keeps its values, fills what is empty, and names what it kept (a type of its own: %s)", async (ownType) => {
+      const edge = place(true, ownType);
+      const answer = await invoke("upsert_edge", { ...edge, ...sent });
+      expect(answer).toMatchObject({ kept: ["weight", "properties"], scope: "shared" });
+      expect(answer.message).toContain("belongs to a private entry");
+      expect(answer.message).not.toContain("scope: local_only");
+      expect(JSON.stringify(answer)).not.toContain(SECRET);
+      expect(db.select().from(graphEdges).all()).toMatchObject([{
+        weight: 7, properties: JSON.stringify({ remark: SECRET }), propertiesPrivate: '{"note":"New"}', source: "manual", scope: "shared",
+      }]);
+    });
+
+    it("stores what is sent with the flag, and for a shared end", async () => {
+      for (const [isPrivate, flag] of [[true, { includeLocalOnly: true }], [false, {}]] as const) {
+        db.delete(graphEdges).run();
+        const answer = await invoke("upsert_edge", { ...place(isPrivate), ...sent, ...flag });
+        expect(answer).not.toHaveProperty("kept");
+        expect(db.select().from(graphEdges).all()).toMatchObject([{ weight: 3, properties: '{"remark":"New"}', scope: "shared" }]);
+      }
+    });
+
+    it("can be made private", async () => {
+      expect(await invoke("upsert_edge", { ...place(true), scope: "local_only" })).toMatchObject({ scope: "local_only" });
+    });
+  });
+
+  it("query_graph leaves out a link of any type between a private company and a goal, from both sides", async () => {
+    const goal = createGoal({ name: "Tender", goalType: "lead_generation", targetValue: 1, unit: "partners" }).id;
+    const [open, hidden] = [createOrg({ name: "Open" }).id, createOrg({ name: "Hidden" }).id];
+    makePrivate(hidden);
+    for (const org of [open, hidden]) {
+      upsertGraphEdge({ srcType: "org", srcId: org, dstType: "goal", dstId: goal, edgeType: "bids_for" });
+      upsertGraphEdge({ srcType: "goal", srcId: goal, dstType: "org", dstId: org, edgeType: "shortlists" });
+    }
+    const count = async (nodeType: string, nodeId: string, flag = {}) => (await invoke("query_graph", { nodeType, nodeId, ...flag })).edgeCount;
+    expect([await count("goal", goal), await count("org", open), await count("org", hidden)]).toEqual([2, 2, 0]);
+    const flag = { includeLocalOnly: true };
+    expect([await count("goal", goal, flag), await count("org", hidden, flag)]).toEqual([4, 2]);
   });
 
   it("upsert_edge keeps a private connection that is stored from the other end, and adds no second one", async () => {
@@ -327,6 +384,55 @@ describe("a write that meets a private entry", () => {
     });
   });
 
+  describe.each(["private job", "job at a private company"] as const)("update_contact with the id of a %s", (kind) => {
+    const place = (title: string | null, startedAt: number | null) => {
+      const contactId = createContact({ name: "Ida" }).id;
+      const own = createOrg({ name: "Hidden" }).id;
+      if (kind === "job at a private company") makePrivate(own);
+      const scope = kind === "private job" ? "local_only" : "shared";
+      const id = createContactEmployment({ contactId, orgId: own, title, startedAt, isCurrent: true, scope, source: "manual" }).id;
+      const other = createContactEmployment({ contactId, orgId: createOrg({ name: "Acme" }).id, title: "Cook", isCurrent: false, source: "manual" }).id;
+      const stored = () => listContactEmployments(contactId).find((job) => job.id === id);
+      return { contactId, own, id, other, stored };
+    };
+    const sent = { orgName: "Birch", title: "New", startedAt: 1_700_000_000, endedAt: 1_800_000_000, isCurrent: false };
+    const words = (kept: string) =>
+      [`employments[1] is a private job. The list left as it was: ${kept}. includeLocalOnly: true lets a call replace its values.`];
+
+    it("keeps its values, says so, and writes the rest of the list", async () => {
+      const { contactId, own, id, other, stored } = place(SECRET, 1_600_000_000);
+      const answer = await invoke("update_contact", { contactId, employments: [{ id: other, orgName: "Acme", title: "Chef" }, { id, ...sent }] });
+      expect(answer.warnings).toEqual(words("company, title, startedAt, endedAt, isCurrent"));
+      expect(JSON.stringify(answer)).not.toContain(SECRET);
+      expect(stored()).toMatchObject({ orgId: own, title: SECRET, startedAt: 1_600_000_000, endedAt: null, isCurrent: true });
+      expect(listContactEmployments(contactId).find((job) => job.id === other)).toMatchObject({ title: "Chef" });
+      expect(db.select().from(orgs).all().map(({ name }) => name).sort()).toEqual(["Acme", "Hidden"]);
+    });
+
+    it("fills a title and a start that it lacks", async () => {
+      const { contactId, own, id, other, stored } = place(null, null);
+      const answer = await invoke("update_contact", { contactId, employments: [{ id: other, orgName: "Acme" }, { id, ...sent }] });
+      expect(answer.warnings).toEqual(words("company, endedAt, isCurrent"));
+      expect(stored()).toMatchObject({ orgId: own, title: "New", startedAt: 1_700_000_000, endedAt: null, isCurrent: true });
+    });
+
+    it("fills it once when the list names it twice", async () => {
+      const { contactId, id, stored } = place(null, null);
+      const answer = await invoke("update_contact", { contactId, employments: [{ id, orgName: "Birch", title: "New" }, { id, orgName: "Birch", title: "Newer" }] });
+      expect(answer.warnings).toHaveLength(2);
+      expect(answer.warnings[1]).toBe(words("company, title")[0]);
+      expect(stored()).toMatchObject({ title: "New" });
+    });
+
+    it("replaces them for a caller who asks for private entries", async () => {
+      const { contactId, own, id, stored } = place(SECRET, 1_600_000_000);
+      const answer = await invoke("update_contact", { contactId, employments: [{ id, ...sent }], includeLocalOnly: true });
+      expect(answer).not.toHaveProperty("warnings");
+      expect(stored()).toMatchObject({ title: "New", startedAt: 1_700_000_000, endedAt: 1_800_000_000, isCurrent: false });
+      expect(stored()!.orgId).not.toBe(own);
+    });
+  });
+
   it("update_contact leaves a private job as it is when the list has the same job", async () => {
     const person = createContact({ name: "Subject" });
     const org = createOrg({ name: "Acme" });
@@ -341,6 +447,20 @@ describe("a write that meets a private entry", () => {
 
     await invoke("update_contact", { contactId: person.id, employments, includeLocalOnly: true });
     expect(listContactEmployments(person.id)).toMatchObject([{ isCurrent: false, scope: "shared" }]);
+  });
+
+  it("update_contact leaves a job at a private company as it is when the list has the same job", async () => {
+    const contactId = createContact({ name: "Subject" }).id;
+    const orgId = createOrg({ name: "Hidden" }).id;
+    createContactEmployment({ contactId, orgId, title: "Cook", isCurrent: false, endedAt: 1_700_000_000, source: "test" });
+    makePrivate(orgId);
+    const before = listContactEmployments(contactId);
+
+    await invoke("update_contact", { contactId, employments: [{ orgId, title: "Cook" }] });
+    expect(listContactEmployments(contactId)).toEqual(before);
+
+    await invoke("update_contact", { contactId, employments: [{ orgId, title: "Cook" }], includeLocalOnly: true });
+    expect(listContactEmployments(contactId)).toMatchObject([{ title: "Cook", isCurrent: true }]);
   });
 
   describe("enrich_contact", () => {

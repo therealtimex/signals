@@ -11,6 +11,9 @@ import {
 } from "@/lib/db/queries/orgs";
 import { upsertOrgIdentity } from "@/lib/db/queries/org-identities";
 import { db, sqlite } from "@/lib/db/client";
+import { upsertEvent } from "@/lib/db/queries/events";
+import { createGoal } from "@/lib/db/queries/goals";
+import { upsertGraphEdge } from "@/lib/db/queries/graph";
 import {
   contactEmployments,
   graphEdges,
@@ -69,6 +72,31 @@ describe("mergeOrgs", () => {
     expect({ ...dry, dryRun: false }).toEqual(real);
     expect(mergedIntoOrgId(getOrgById(doomed.id)?.metadata)).toBe(survivor.id);
   });
+
+  it.each([["local_only", "shared"], ["shared", "local_only"], ["shared", "shared"]] as const)(
+    "links of a private company stay private, whichever is kept (kept: %s, other: %s)",
+    (keptScope, otherScope) => {
+      const isPrivate = keptScope === "local_only" || otherScope === "local_only";
+      const kept = createOrg({ name: "Keeper", source: "test" }).id;
+      const other = createOrg({ name: "Goner", source: "test" }).id;
+      for (const [id, scope] of [[kept, keptScope], [other, otherScope]] as const) db.update(orgs).set({ scope }).where(eq(orgs.id, id)).run();
+      const goal = createGoal({ name: "Tender", goalType: "lead_generation", targetValue: 1, unit: "partners" }).id;
+      const event = upsertEvent({ name: "Tea fair" }).event.id;
+      const third = createOrg({ name: "Third", source: "test" }).id;
+      const LINKS = [
+        ["org", other, "goal", goal, "bids_for"], ["org", other, "goal", goal, "contributes_to"], ["goal", goal, "org", other, "shortlists"],
+        ["org", other, "event", event, "sponsored"], ["org", other, "org", third, "supplies"],
+      ] as const;
+      for (const [srcType, srcId, dstType, dstId, edgeType] of LINKS) upsertGraphEdge({ srcType, srcId, dstType, dstId, edgeType });
+      mergeOrgs({ primaryOrgId: kept, secondaryOrgIds: [other], options: { force: true } });
+      const scopes = Object.fromEntries(db.select().from(graphEdges).all().map((edge) => {
+        expect([edge.srcId, edge.dstId]).toContain(kept);
+        return [edge.edgeType, edge.scope];
+      }));
+      const expected = isPrivate ? "local_only" : "shared";
+      expect(scopes).toEqual({ bids_for: expected, contributes_to: expected, shortlists: expected, sponsored: expected, supplies: "shared" });
+    },
+  );
 
   it("leaves no row anywhere pointing at the tombstone", () => {
     const survivor = createOrg({ name: "Keeper", domain: "keeper.com", source: "test" });
