@@ -12,7 +12,7 @@ import type { Platform } from "@/lib/db/platforms";
 import { nicheCompaniesHref, nicheContactsHref } from "@/lib/niches/niche-page";
 import { reportNiche } from "@/lib/niches/niche-report";
 import { ORG_NICHE_LINK_LABELS, ORG_NICHE_LINKS } from "@/lib/orgs/org-list-filters";
-import { PLATFORM_DISPLAY_NAMES } from "@/lib/platforms/capabilities";
+import { PLATFORM_DISPLAY_NAMES, PLATFORM_SHORT_LABELS } from "@/lib/platforms/capabilities";
 
 const EVIDENCE_LABELS: Record<EvidenceKind, string> = {
   identity: "Accounts", company: "Current companies", title: "Job titles", niche: "Memberships in this niche", org_profile: "Company profiles",
@@ -70,7 +70,7 @@ export default async function NichePage({ params }: { params: Promise<{ id: stri
         </p>
       </div>
 
-      <div className="grid gap-6 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
         <CountCard title="People" description="Members of the niche, without archived contacts">
           <Count label="All people" count={contacts.total} href={people()} />
           {CONTACT_FIT_TIER_ENUM.map((tier) => (
@@ -79,10 +79,10 @@ export default async function NichePage({ params }: { params: Promise<{ id: stri
         </CountCard>
         <CountCard title="What is missing" description="People for whom Signals has none of it. A private address or job counts as there.">
           {CONTACT_GAPS.map((gap) => (
-            <Count key={gap} label={CONTACT_GAP_LABELS[gap]} count={contacts.missing[gap]} href={people({ missing: gap })} />
+            <Count key={gap} label={`Missing: ${CONTACT_GAP_LABELS[gap]}`} count={contacts.missing[gap]} href={people({ missing: gap })} />
           ))}
         </CountCard>
-        <CountCard title="Companies" description="Members of the niche, and companies where a member works now. A company can be both.">
+        <CountCard title="Companies" description="Members of the niche, and companies where a member works now. A company can be both. A private job doesn’t count here.">
           <Count label="All companies" count={companies.total} href={nicheCompaniesHref(id)} />
           {ORG_NICHE_LINKS.map((link) => (
             <Count key={link} label={ORG_NICHE_LINK_LABELS[link]} count={companies[link]} href={nicheCompaniesHref(id, { link })} />
@@ -91,7 +91,7 @@ export default async function NichePage({ params }: { params: Promise<{ id: stri
         </CountCard>
         <CountCard title="Accounts" description="People with an account on each platform">
           {Object.entries(contacts.accounts).map(([platform, count]) => (
-            <Count key={platform} label={PLATFORM_DISPLAY_NAMES[platform as Platform] ?? platform} count={count} href={people({ platform })} />
+            <Count key={platform} label={PLATFORM_DISPLAY_NAMES[platform as Platform] ?? PLATFORM_SHORT_LABELS[platform as Platform] ?? platform} count={count} href={people({ platform })} />
           ))}
           {Object.keys(contacts.accounts).length === 0 ? <p className="px-2 text-sm text-muted-foreground">No accounts yet.</p> : null}
         </CountCard>
