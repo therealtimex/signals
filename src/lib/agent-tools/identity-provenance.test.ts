@@ -443,3 +443,34 @@ describe("contact aliases", () => {
     expect(ok.aliases[0]).toHaveLength(108);
   });
 });
+
+describe("the stored profile address", () => {
+  beforeEach(() => resetCoreTables());
+
+  const OWN = "https://www.youtube.com/channel/UCabc123";
+  const account = (platformUrl: string | null) => {
+    const contactId = createContact({ name: "Ann One" }).id;
+    const { id } = createIdentity({ contactId, platform: "youtube", platformUserId: "UCabc123", platformHandle: "annone", platformUrl });
+    return { contactId, id };
+  };
+  const provenance = { kind: "agent_verified", sourceUrl: "https://acme.example/team" };
+  const same = { platform: "youtube", platformUserId: "UCabc123" };
+
+  it.each([
+    ["with id and provenance alone", OWN, { provenance }, OWN],
+    ["with the same handle, written another way", OWN, { platformHandle: "@AnnOne" }, OWN],
+    ["with another address", OWN, { platformUrl: "https://www.youtube.com/@ann" }, "https://www.youtube.com/@ann"],
+    ["when there was none", null, { provenance }, "https://www.youtube.com/@annone"],
+    ["with another handle", OWN, { platformHandle: "anntwo" }, "https://www.youtube.com/@anntwo"],
+    ["on another platform", OWN, { platform: "tiktok", platformUserId: "annone" }, "https://www.tiktok.com/@annone"],
+  ])("%s: %s", async (_when, stored, change, profileUrl) => {
+    const { contactId, id } = account(stored);
+    expect(await upsert({ contactId, id, ...change })).toMatchObject({ id, profileUrl });
+  });
+
+  it("stays when the account is named by its platform and ID", async () => {
+    const { contactId, id } = account(OWN);
+    expect(await upsert({ contactId, ...same, platformHandle: "annone", provenance })).toMatchObject({ id, profileUrl: OWN });
+    expect(await upsert({ contactId, ...same, platformHandle: "anntwo" })).toMatchObject({ id, profileUrl: "https://www.youtube.com/@anntwo" });
+  });
+});

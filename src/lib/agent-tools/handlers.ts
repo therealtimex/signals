@@ -171,6 +171,7 @@ import type {
 import type { z } from "zod";
 import type { ContactIdentity } from "@/lib/db/types";
 import { assertPlatform } from "@/lib/db/platforms";
+import { isAnotherAccount } from "@/lib/avatars/account-pictures";
 import { shownAvatarUrl, usableAvatarUrl } from "@/lib/avatars/avatar-url";
 import type { ProfileValueColumn } from "@/lib/db/identity-profile-values";
 import { validateIdentityAvatarUrl } from "@/lib/contact-avatar-client";
@@ -1754,7 +1755,13 @@ function upsertContactIdentityWithEvidence(
       allowUnusualHandle: input.allowUnusualHandle,
     });
   }
-  if (!platformUrl && identityPlatform && identityHandle) {
+  // An address that is stored stays, unless the call sends one or makes this another account by its platform or handle.
+  const keepsStoredUrl = !!inPlace?.platformUrl && !isAnotherAccount(inPlace, {
+    platform: identityPlatform ?? inPlace.platform,
+    platformUserId: inPlace.platformUserId,
+    platformHandle: identityHandle ?? null,
+  });
+  if (!platformUrl && !keepsStoredUrl && identityPlatform && identityHandle) {
     const canonicalUrl = identityProfileHref({
       platform: identityPlatform,
       platformHandle: identityHandle,

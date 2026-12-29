@@ -68,7 +68,7 @@ export const identityProvenanceInputSchema = z
   );
 
 const requireIdentityEvidenceSchema = z.boolean().optional().describe(
-  "true: a provenance of kind self_declared or agent_verified needs a sourceUrl, an http(s) page without login data; without one the call fails with MISSING_DEPENDENCY and writes nothing. inferred, and a call without provenance, go through. An older Signals without this parameter ignores it and writes.",
+  "true: a provenance of kind self_declared or agent_verified needs a sourceUrl, an http(s) address without login data; without one, or with login data in it, the call fails with MISSING_DEPENDENCY and writes nothing. An address that isn't http(s), or that Signals recognizes as a sign-in or challenge page, fails with VALIDATION_ERROR, as without this parameter. Signals checks the address only: check yourself what the page shows. inferred, and a call without provenance, go through. An older Signals without this parameter ignores it and writes.",
 );
 
 export const channelInputSchema = z.object({
@@ -278,9 +278,9 @@ export const getContactSchema = z.object({
 });
 
 export const auditContactEvidenceSchema = z.object({
-  nicheId: z.string().min(1).optional().describe("Only the members of this niche. A private one has none without includeLocalOnly."),
+  nicheId: z.string().min(1).optional().describe("Only the members of this niche that query_contacts lists, so no archived ones. A private niche has none without includeLocalOnly."),
   contactIds: z.array(z.string().trim().min(1)).min(1).max(500).optional().describe(
-    "Only these contacts, at most 500, archived ones too. notFound lists the IDs that aren't there. Not together with nicheId.",
+    "Only these contacts, at most 500, archived ones too. notFound in the first answer lists the IDs that aren't there. Not together with nicheId.",
   ),
   kinds: z.array(z.enum(EVIDENCE_KINDS)).min(1).optional().describe("Only these kinds of statement. Default: all."),
   states: z.array(z.enum(EVIDENCE_STATES)).min(1).optional().describe(
@@ -334,7 +334,7 @@ export const createContactSchema = z.object({
   provenance: identityProvenanceInputSchema
     .optional()
     .describe(
-      "Optional provenance for the platform identity created or matched from platform/platformUserId; ignored when no platform identity is given.",
+      "Optional provenance for the platform identity created or matched from platform/platformUserId; ignored when no platform identity is given, but with requireIdentityEvidence self_declared and agent_verified need a page then too.",
     ),
   requireIdentityEvidence: requireIdentityEvidenceSchema,
   allowUnusualHandle: z.boolean().optional().describe(

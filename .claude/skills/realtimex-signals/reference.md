@@ -256,8 +256,12 @@ Identity the subject linked themselves (for example from their Luma profile):
 Provenance strength: `self_declared` > `agent_verified` > `inferred` > null (unknown). The same
 or a stronger kind replaces it; leaving `provenance` out never changes it. With
 `requireIdentityEvidence: true`, here and in `create_contact`, `self_declared` and `agent_verified` without a
-page in `sourceUrl` fail with `MISSING_DEPENDENCY` and nothing is written. An older Signals ignores the
-parameter **and writes**; check the tool's parameters first.
+page in `sourceUrl`, or with login data in its address, fail with `MISSING_DEPENDENCY` and nothing is written;
+`create_contact` asks for the page also without an account. An address that isn't http(s), or that Signals recognizes as a
+sign-in or challenge page, fails with `VALIDATION_ERROR`. Signals checks the address only: look yourself at what the page
+shows before you send it. An older Signals
+ignores the parameter **and writes**; check the tool's parameters first. A stored `platformUrl` stays unless you send
+one, an `identityEvidenceToken`, another `platformHandle` or another `platform`.
 
 **enrich_contact** (fill-gaps — does not overwrite existing fields)
 ```json
@@ -299,11 +303,19 @@ To store a field only with evidence, name it and give the page that shows it:
 { "nicheId": "<id>", "kinds": ["identity", "title"] }
 ```
 - Go on with `nextCursor` as `cursor` until there is none; a page can be empty. The first answer has the `counts`.
-- `not_recorded` means that no evidence is stored, not that the value is wrong or that nobody checked it.
+- `not_recorded` means that nothing is stored that counts as evidence for the value it has now (for org_profile: not for every filled field), not that the value is wrong or that nobody checked it.
 - `states` lists statements by state instead: `self_declared`, `agent_verified`, `inferred`, `page`, `not_recorded`.
-- Correct with a page where you saw the value: an account with `upsert_contact_identity` (`identityId` as `id`), a
-  company or title with `enrich_contact.employmentObservations` (same company and title), a membership with
-  `upsert_edge` `properties.evidenceUrl` (keep its other `properties`), a company's fields with `update_org.fieldSources`.
+- `basis: "observed_job"`: the page is that of an observed job; the observation keeps neither the company nor the title, so a later
+  change of either may not show.
+- Correct with a page where you saw the value:
+  - an account with `upsert_contact_identity` (`identityId` as `id`, the same or a stronger kind);
+  - a company or title with `enrich_contact.employmentObservations` (`orgName`, `title` and `startedAt` of the current
+    job in `get_contact` `employments[]`; `currentEmployment` has no start. Also `isCurrent: true`, and what the page
+    shows now as `evidenceText`: a page stored before is not stored again without a new text). When another company
+    has the same name, leave the statement as it is;
+  - a membership with `upsert_edge` `properties.evidenceUrl` (send its other `properties` and its `source` too, or they
+    are replaced; a private one also needs `includeLocalOnly: true`);
+  - a company's fields with `update_org.fieldSources`.
 
 Record a name difference as an alias (appended, never replaced):
 ```json

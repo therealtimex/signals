@@ -563,14 +563,14 @@
                         "properties": {
                           "nicheId": {
                             "type": "string",
-                            "description": "Only the members of this niche. A private one has none without includeLocalOnly."
+                            "description": "Only the members of this niche that query_contacts lists, so no archived ones. A private niche has none without includeLocalOnly."
                           },
                           "contactIds": {
                             "type": "array",
                             "items": {
                               "type": "string"
                             },
-                            "description": "Only these contacts, at most 500, archived ones too. notFound lists the IDs that aren't there. Not together with nicheId."
+                            "description": "Only these contacts, at most 500, archived ones too. notFound in the first answer lists the IDs that aren't there. Not together with nicheId."
                           },
                           "kinds": {
                             "type": "array",
@@ -828,11 +828,11 @@
                               "kind"
                             ],
                             "additionalProperties": false,
-                            "description": "Optional provenance for the platform identity created or matched from platform/platformUserId; ignored when no platform identity is given."
+                            "description": "Optional provenance for the platform identity created or matched from platform/platformUserId; ignored when no platform identity is given, but with requireIdentityEvidence self_declared and agent_verified need a page then too."
                           },
                           "requireIdentityEvidence": {
                             "type": "boolean",
-                            "description": "true: a provenance of kind self_declared or agent_verified needs a sourceUrl, an http(s) page without login data; without one the call fails with MISSING_DEPENDENCY and writes nothing. inferred, and a call without provenance, go through. An older Signals without this parameter ignores it and writes."
+                            "description": "true: a provenance of kind self_declared or agent_verified needs a sourceUrl, an http(s) address without login data; without one, or with login data in it, the call fails with MISSING_DEPENDENCY and writes nothing. An address that isn't http(s), or that Signals recognizes as a sign-in or challenge page, fails with VALIDATION_ERROR, as without this parameter. Signals checks the address only: check yourself what the page shows. inferred, and a call without provenance, go through. An older Signals without this parameter ignores it and writes."
                           },
                           "allowUnusualHandle": {
                             "type": "boolean",
@@ -1597,7 +1597,7 @@
                           },
                           "requireIdentityEvidence": {
                             "type": "boolean",
-                            "description": "true: a provenance of kind self_declared or agent_verified needs a sourceUrl, an http(s) page without login data; without one the call fails with MISSING_DEPENDENCY and writes nothing. inferred, and a call without provenance, go through. An older Signals without this parameter ignores it and writes."
+                            "description": "true: a provenance of kind self_declared or agent_verified needs a sourceUrl, an http(s) address without login data; without one, or with login data in it, the call fails with MISSING_DEPENDENCY and writes nothing. An address that isn't http(s), or that Signals recognizes as a sign-in or challenge page, fails with VALIDATION_ERROR, as without this parameter. Signals checks the address only: check yourself what the page shows. inferred, and a call without provenance, go through. An older Signals without this parameter ignores it and writes."
                           },
                           "allowUnusualHandle": {
                             "type": "boolean",
@@ -5102,7 +5102,7 @@
                             "additionalProperties": {
                               "type": "object"
                             },
-                            "description": "Replaces the stored properties. For belongs_to_niche, evidenceUrl is the web page that shows the membership; audit_contact_evidence reads it."
+                            "description": "Replaces the stored properties; on a private edge only with includeLocalOnly: true, otherwise they stay as they are, unless none are stored. For belongs_to_niche, evidenceUrl is the web page that shows the membership; audit_contact_evidence reads it."
                           },
                           "propertiesPrivate": {
                             "type": "object",
