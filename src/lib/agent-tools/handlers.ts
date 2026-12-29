@@ -1383,7 +1383,7 @@ function createContactWithResolvedEvidence(
     if (rest.bio && !existing.bio) enrichData.bio = rest.bio;
     if (rest.location && !existing.location) enrichData.location = rest.location;
     if (rest.website && !existing.website) enrichData.website = rest.website;
-    if (rest.notes && existingMetadata) enrichData.metadata = { notes: rest.notes };
+    if (rest.notes) enrichData.notes = rest.notes;
     if (Object.keys(enrichData).length > 0) {
       enrichContactSync(existing.id, enrichData);
     }

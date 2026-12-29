@@ -262,6 +262,9 @@ type rowReport struct {
 	MergedIntoContactID string `json:"mergedIntoContactId,omitempty"`
 	Reason              string `json:"reason,omitempty"`
 	Error               string `json:"error,omitempty"`
+	// Notes is "stored" when the contact has the row's notes, or will have them in a preview, and
+	// "not_stored" when not (#119). A row without notes, or one that is skipped, has none.
+	Notes string `json:"notes,omitempty"`
 	// RejectedIdentities are identities dropped before dedupe because their values fail the
 	// server's checks (#569).
 	RejectedIdentities []identityViolation `json:"rejectedIdentities,omitempty"`

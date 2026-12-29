@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { namedWhenDropped } from "@/lib/agent-tools/ignored-keys";
 import { privateFlag } from "@/lib/agent-tools/private-data";
 import { EVIDENCE_ADDRESS_MAX_LENGTH, isEvidenceAddress } from "@/lib/contacts/web-research-page-state";
 import { EVIDENCE_KINDS, EVIDENCE_STATES } from "@/lib/contacts/evidence-states";
@@ -434,6 +435,10 @@ export const enrichContactSchema = z.object({
     .describe(
       "Other names the contact goes by (e.g. a nickname or the name on another platform). Appended, never replaced; deduped case-insensitively against stored aliases and the contact's name. A contact holds at most 50.",
     ),
+  // A value of another type counts as not set (rule: no input accepted before is refused now).
+  notes: namedWhenDropped(z.string().optional().catch(undefined).describe(
+    "A note about the contact, stored where create_contact stores notes. Added below the stored one after an empty line; not added again when it is there already as whole paragraphs. The answer says written in both cases. get_contact doesn't return notes. A value of another type counts as not set, and ignoredKeys names it. notes inside metadata takes the place of the stored ones, as every key there does.",
+  )),
   metadata: z.record(z.unknown()).optional(),
   observedEmails: z
     .array(

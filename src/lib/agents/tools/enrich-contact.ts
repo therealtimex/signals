@@ -50,6 +50,7 @@ import {
 } from "@/lib/agents/tools/enrich-outcomes";
 import type { EnrichContactResult, EnrichFieldResult } from "@/lib/agents/types";
 import { CONTACT_ALIASES_MAX, mergeContactAliases } from "@/lib/contact-aliases";
+import { addNoteText } from "@/lib/contacts/contact-note-text";
 import { FIELD_EVIDENCE_KEY, storeFieldEvidence, type FieldSource, type SourcedField } from "@/lib/contacts/field-evidence";
 import { isEvidenceAddress } from "@/lib/contacts/web-research-page-state";
 import type { ContactEmployment, Org } from "@/lib/db/types";
@@ -90,6 +91,8 @@ type EnrichmentData = {
   bio?: string;
   tags?: string[];
   aliases?: string[];
+  /** Added below the notes in the metadata, where `create_contact` stores those of a new contact. */
+  notes?: string;
   metadata?: Record<string, unknown>;
   observedEmails?: ObservedEmail[];
   employmentObservations?: EmploymentObservation[];
@@ -430,7 +433,10 @@ function writeEnrichment(
 
   // Merge metadata additively
   const { [FIELD_EVIDENCE_KEY]: _notTheirs, ...sentMetadata } = data.metadata ?? {};
-  const metadata = keepContactProfileFields(sentMetadata, contact.metadata, profileWithEvidence);
+  const taken = keepContactProfileFields(sentMetadata, contact.metadata, profileWithEvidence);
+  const notesBefore = "notes" in taken ? taken.notes : parseMetadata(contact.metadata).notes;
+  const notes = !isBlank(data.notes) && hasReadableMetadata ? addNoteText(notesBefore, data.notes!) : null;
+  const metadata = notes === null || notes === notesBefore ? taken : { ...taken, notes };
   if (Object.keys(metadata).length > 0) {
     const existingMeta: Record<string, unknown> = JSON.parse(contact.metadata ?? "{}");
     updates.metadata = JSON.stringify({
@@ -442,8 +448,10 @@ function writeEnrichment(
         enrichedAt: Math.floor(Date.now() / 1000),
       },
     });
-    fieldsUpdated.push("metadata");
+    if (Object.keys(taken).length > 0) fieldsUpdated.push("metadata");
   }
+  // Also for a note that is there already: the contact has it.
+  if (notes !== null) fieldsUpdated.push("notes");
 
   // Apply updates if any
   let newScore = previousScore;
@@ -459,7 +467,8 @@ function writeEnrichment(
   if (Object.keys(updates).length > 0) {
     const updated = updateContact(contactId, updates);
     newScore = updated?.enrichmentScore ?? previousScore;
-  } else if (Object.keys(identityPatch).length > 0) {
+  } else if (Object.keys(identityPatch).length > 0 || notes !== null) {
+    // A note that is there already counts, too: score and time are those of the call.
     recalcEnrichment(contactId);
     const updated = getContactById(contactId);
     newScore = updated?.enrichmentScore ?? previousScore;
@@ -499,7 +508,14 @@ function writeEnrichment(
   if (data.metadata) {
     // Compared without the fields that this call doesn't take, so that the answer doesn't tell what is stored of them.
     const compared = dropContactProfileMetadata(after.metadata, profileWithEvidence) ?? after.metadata;
-    fields.push(metadataOutcome(data.metadata, compared, metadata));
+    // A note that this call adds below the sent `notes` doesn't make them another value.
+    const sent = "notes" in taken && notes !== null ? { ...data.metadata, notes } : data.metadata;
+    fields.push(metadataOutcome(sent, compared, taken));
+  }
+  if (data.notes !== undefined) {
+    fields.push(notes !== null
+      ? { field: "notes", outcome: "written" }
+      : { field: "notes", outcome: "refused", reason: isBlank(data.notes) ? "blank" : "not_stored" });
   }
 
   for (const result of fields) {
