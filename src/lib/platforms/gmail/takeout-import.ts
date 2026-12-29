@@ -1,6 +1,6 @@
 import { createContact, recalcEnrichment } from "@/lib/db/queries/contacts";
 import { ensureContactChannel } from "@/lib/db/queries/contact-channel-writes";
-import { applyLegacyCompanyTitle } from "@/lib/db/queries/contact-employment-writes";
+import { createCardJobs, type CardJobs } from "@/lib/platforms/gmail/card-jobs";
 import { createCardMatcher } from "@/lib/platforms/gmail/find-known-contact";
 import { updateKnownContact } from "@/lib/platforms/gmail/update-known-contact";
 import { cleanCardName } from "@/lib/platforms/gmail/same-person";
@@ -12,11 +12,9 @@ function mapTakeoutRowToContact(row: TakeoutContactRow) {
   return {
     ...cleanCardName({ name: row.displayName, firstName: row.firstName, lastName: row.lastName }),
     // Takeout parses an empty cell as null or "". That is no value, not "clear it": a re-import
-    // never deletes a phone number, ends the current employment or clears a title (#584).
+    // never deletes a phone number (#584). The company and the title are written by `createCardJobs`.
     email: row.email || undefined,
     phone: row.phone || undefined,
-    company: row.company || undefined,
-    title: row.title || undefined,
     location: row.location || undefined,
     bio: row.notes || undefined,
   };
@@ -60,6 +58,7 @@ function keepPhoneNumbers(contactId: string, row: TakeoutContactRow): void {
 function processTakeoutRow(
   row: TakeoutContactRow,
   matcher: CardMatcher,
+  jobs: CardJobs,
   result: SyncResult,
   workflowRunId?: string,
 ): void {
@@ -69,12 +68,14 @@ function processTakeoutRow(
   if (found.kind === "unclear") {
     result.skipped++;
     (result.unclear ??= []).push(row.displayName);
+    if (row.company || row.title) jobs.miss(found.fitting.map(({ id }) => id));
     return;
   }
 
   let contactId: string;
   if (found.kind === "known") {
     contactId = found.contact.id;
+    jobs.place(contactId);
     updateKnownContact(contactId, contactData, { seen: found.seen, isFromCard: found.isFromCard, keepsName: found.keepsName });
   } else {
     contactId = createContact(contactData, {
@@ -84,14 +85,8 @@ function processTakeoutRow(
   }
   keepPhoneNumbers(contactId, row);
   matcher.remember(card, contactId, mapTakeoutRowToAccount(row));
-  if (row.company) {
-    applyLegacyCompanyTitle(
-      contactId,
-      { company: row.company, title: row.title ?? undefined },
-      "import:gmail_takeout"
-    );
-  }
   recalcEnrichment(contactId);
+  jobs.add(contactId, row.displayName || row.email || row.resourceId, row);
   if (found.kind === "known") {
     result.updated++;
     return;
@@ -108,6 +103,7 @@ export function importTakeoutContacts(
   const result: SyncResult = { added: 0, updated: 0, skipped: 0, errors: [] };
   const matcher = createCardMatcher();
   matcher.expect(rows.map(mapTakeoutRowToOwner));
+  const jobs = createCardJobs("import:gmail_takeout", workflowRunId);
 
   for (const row of rows) {
     try {
@@ -115,14 +111,16 @@ export function importTakeoutContacts(
         result.skipped++;
         continue;
       }
-      processTakeoutRow(row, matcher, result, workflowRunId);
+      processTakeoutRow(row, matcher, jobs, result, workflowRunId);
     } catch (err) {
+      jobs.miss();
       const label = row.displayName || row.email || row.resourceId;
       result.errors.push(
         `Failed to process ${label}: ${err instanceof Error ? err.message : String(err)}`
       );
     }
   }
+  jobs.write(result);
 
   return result;
 }

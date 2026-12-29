@@ -7,6 +7,7 @@ import {
   mapGooglePersonToOwner,
 } from "@/lib/platforms/gmail/mappers";
 import { getGoogleContacts } from "@/lib/platforms/gmail/client";
+import { createCardJobs, type CardJobs } from "@/lib/platforms/gmail/card-jobs";
 import { createCardMatcher } from "@/lib/platforms/gmail/find-known-contact";
 import { updateKnownContact } from "@/lib/platforms/gmail/update-known-contact";
 import type { GooglePerson } from "@/lib/platforms/gmail/client";
@@ -47,7 +48,10 @@ export async function syncContactsFromGmail(
       try {
         const res = await getGoogleContacts(accountId, { pageToken, pageSize: 100 });
         const people = res.connections ?? [];
-        if (people.length === 0) break;
+        if (people.length === 0) {
+          pageToken = res.nextPageToken;
+          break;
+        }
         pages.push({ people, nextPageToken: res.nextPageToken });
       } catch (error) {
         // The pages that came are still worked through, and the error is reported after them.
@@ -60,11 +64,13 @@ export async function syncContactsFromGmail(
 
     const matcher = createCardMatcher();
     matcher.expect(pages.flatMap(({ people }) => people.map(mapGooglePersonToOwner)));
+    const jobs = createCardJobs("sync:gmail_contacts", workflowRunId);
     for (const { people, nextPageToken } of pages) {
       for (const person of people) {
         try {
-          processGooglePerson(person, matcher, result, workflowRunId);
+          processGooglePerson(person, matcher, jobs, result, workflowRunId);
         } catch (err) {
+          jobs.miss();
           const name = person.names?.[0]?.displayName ?? person.resourceName;
           result.errors.push(
             `Failed to process ${name}: ${err instanceof Error ? err.message : String(err)}`
@@ -78,6 +84,8 @@ export async function syncContactsFromGmail(
         cursor: nextPageToken ?? null,
       });
     }
+    // A page that failed or wasn't asked for can have more cards of these contacts. Its token is still here then.
+    jobs.write(result, !pageToken);
     if (failure) throw failure.error;
 
     // Update sync timestamps — always set lastSyncCompletedAt (partial sync pattern)
@@ -110,22 +118,25 @@ export async function syncContactsFromGmail(
 function processGooglePerson(
   person: GooglePerson,
   matcher: CardMatcher,
+  jobs: CardJobs,
   result: SyncResult,
   workflowRunId?: string,
 ): void {
   const card = mapGooglePersonToOwner(person);
-  const contactData = mapGooglePersonToContact(person);
+  const { company, title, ...contactData } = mapGooglePersonToContact(person);
   const found = matcher.find(card);
   if (found.kind === "unclear") {
     const hasName = contactData.name !== "Unknown";
     result.skipped++;
     (result.unclear ??= []).push(hasName ? contactData.name : card.emails[0]!);
+    if (company || title) jobs.miss(found.fitting.map(({ id }) => id));
     return;
   }
 
   let contactId: string;
   if (found.kind === "known") {
     contactId = found.contact.id;
+    jobs.place(contactId);
     updateKnownContact(contactId, contactData, {
       source: "sync:gmail_contacts",
       seen: found.seen,
@@ -141,6 +152,7 @@ function processGooglePerson(
   const { contactId: _contactId, platformUserId: _id, ...account } = mapGooglePersonToIdentity(person, contactId);
   matcher.remember(card, contactId, account, true);
   recalcEnrichment(contactId);
+  jobs.add(contactId, person.names?.[0]?.displayName ?? person.resourceName, { company, title });
   if (found.kind === "known") {
     result.updated++;
     return;
