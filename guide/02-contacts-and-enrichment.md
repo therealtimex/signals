@@ -230,7 +230,7 @@ Events come in through your terminal agent: it creates them with `upsert_event` 
 - **Any niche** — companies that belong to a niche, or where a member of it has a current job stored in Signals. With a niche chosen, you can list only one of the two; a company can be in both.
 - **Any domain** — choose **Missing: Domain** for the companies that have none
 
-The filters work together with the search and with each other. The tags and the niche show below as chips: remove one there, or all filters and the search with **Clear filters**. Entries marked as private don't show here, and a private membership or job doesn't count.
+The filters work together with the search and with each other. These choices show below as chips: remove one there, or all filters and the search with **Clear filters**. Entries marked as private don't show here, and a private membership or job doesn't count.
 
 ## Multi-Platform Golden Record
 
