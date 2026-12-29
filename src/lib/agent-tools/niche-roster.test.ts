@@ -54,6 +54,16 @@ describe("query_cohort_reconciliation (#748)", () => {
       }
     });
 
+    it("finds each row by the address that stands as the handle of a \"gmail\" account", async () => {
+      const [ann, bob, cara] = [person("Ann Hill"), person("Bob Reed"), person("Cara Poe")];
+      createIdentity({ contactId: cara, platform: "gmail", platformUserId: "c3", platformHandle: "cara@example.com" });
+      createIdentity({ contactId: ann, platform: "gmail", platformUserId: "c1", platformHandle: "both@example.com" });
+      createIdentity({ contactId: bob, platform: "gmail", platformUserId: "c2", platformHandle: "both@example.com" });
+      const rows = [{ name: "Bob Reed", email: "both@example.com" }, { name: "Ann Hill", email: "both@example.com" }, { name: "Cara Poe", platform: "gmail", platformHandle: "cara@example.com" }, { name: "Ann Hill", email: "other@example.com" }];
+      expect((await compare(rows.map((row) => ({ kind: "contact", ...row })))).rows.map(({ contactId, foundBy }) => [contactId, foundBy]))
+        .toEqual([[bob, ["address"]], [ann, ["address"]], [cara, ["address"]], [undefined, undefined]]);
+    });
+
     it("finds nobody by an address or a name alone", async () => {
       const ann = person("Ann Hill");
       mail(ann, "ann@example.com");
@@ -261,7 +271,7 @@ describe("query_cohort_reconciliation (#748)", () => {
     });
   });
 
-  it("goes through all people and companies once, however many rows there are", async () => {
+  it("goes through all people, accounts and companies once, however many rows there are", async () => {
     const rows = (count: number) => Array.from({ length: count }, (_, n) => (n % 2
       ? { kind: "org", name: `Company ${n}`, domain: `c${n}.example` }
       : { kind: "contact", name: `Person ${n}`, email: "all@example.com", company: "Acme", platform: "x", platformUserId: `p${n}` }));
@@ -274,11 +284,11 @@ describe("query_cohort_reconciliation (#748)", () => {
       prepare.mockRestore();
       return texts.filter((text) => /^\s*(select|with)/i.test(text)).filter((text) => {
         const args = Array.from({ length: text.match(/\?/g)?.length ?? 0 }, () => "[]");
-        return (sqlite.prepare(`EXPLAIN QUERY PLAN ${text}`).all(...args) as { detail: string }[]).some(({ detail }) => /^SCAN (?!json_each|CONSTANT)/.test(detail));
+        return (sqlite.prepare(`EXPLAIN QUERY PLAN ${text}`).all(...args) as { detail: string }[]).some(({ detail }) => /^SCAN (?!json_each|CONSTANT)|^SEARCH .*\(platform=\?\)$/.test(detail));
       }).length;
     };
     const few = await scans(4);
     expect(await scans(40)).toBe(few);
-    expect(few).toBeLessThan(4);
+    expect(few).toBeLessThan(5);
   });
 });
