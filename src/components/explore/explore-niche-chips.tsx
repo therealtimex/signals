@@ -1,4 +1,6 @@
+import Link from "next/link";
 import type { ContactExploreNiche } from "@/lib/db/queries/contact-explore";
+import { nichePageHref } from "@/lib/niches/niche-page";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 type ExploreNicheChipsProps = {
@@ -16,10 +18,10 @@ export function ExploreNicheChips({ niches }: ExploreNicheChipsProps) {
       <CardContent>
         <div className="flex flex-wrap gap-2">
           {niches.map((niche) => (
-            <a
+            <Link
               key={niche.id}
-              href="#"
-              title="Niche detail coming soon"
+              href={nichePageHref(niche.id)}
+              prefetch={false}
               className="inline-flex items-center gap-1 rounded-full border px-3 py-1 text-sm hover:bg-muted"
             >
               <span>{niche.name}</span>
@@ -28,7 +30,7 @@ export function ExploreNicheChips({ niches }: ExploreNicheChipsProps) {
                   {(niche.weight * 100).toFixed(0)}%
                 </span>
               )}
-            </a>
+            </Link>
           ))}
         </div>
       </CardContent>

@@ -6,7 +6,7 @@ import { Rocket } from "lucide-react";
 import type { ExploreMapEdge, ExploreMapNode } from "@/lib/db/queries/explore-map";
 import { ExploreMapCanvas } from "@/components/explore/explore-map-force-graph";
 import { ExploreMapToolbar } from "@/components/explore/explore-map-toolbar";
-import { ExploreMapChoice, type ChoiceMode } from "@/components/explore/explore-map-choice";
+import { ExploreMapChoice, OVER_MAP, type ChoiceMode } from "@/components/explore/explore-map-choice";
 import {
   addChosen,
   listExploreMapNiches,
@@ -17,6 +17,8 @@ import {
 } from "@/components/explore/explore-map-utils";
 import { Button } from "@/components/ui/button";
 import { formatPeopleCount, getNewLaunchHref } from "@/lib/launches-display";
+import { nichePageHref } from "@/lib/niches/niche-page";
+import { cn } from "@/lib/utils";
 
 type ExploreMapBoardProps = {
   nodes: ExploreMapNode[];
@@ -99,19 +101,26 @@ export function ExploreMapBoard({
           onChosenChange={onChosenChange}
         >
           {highlighted ? (
-            <Button asChild size="sm" className="max-w-full">
-              <Link href={getNewLaunchHref(highlighted.entityId)} prefetch={false}>
-                <Rocket aria-hidden />
-                <span className="truncate">New launch for {highlighted.label}</span>
-              </Link>
-            </Button>
+            <>
+              <Button asChild size="sm" className="max-w-full">
+                <Link href={getNewLaunchHref(highlighted.entityId)} prefetch={false}>
+                  <Rocket aria-hidden />
+                  <span className="truncate">New launch for {highlighted.label}</span>
+                </Link>
+              </Button>
+              <Button asChild size="sm" variant="outline" className={cn("max-w-full", OVER_MAP)}>
+                <Link href={nichePageHref(highlighted.entityId)} prefetch={false}>
+                  <span className="truncate">About {highlighted.label}</span>
+                </Link>
+              </Button>
+            </>
           ) : null}
         </ExploreMapChoice>
         <p role="status" className="sr-only">
           {isChoosing || chosen.size > 0
             ? `${formatPeopleCount(chosen.size)} chosen.`
             : highlighted
-              ? `A link after the map’s controls starts a launch for ${highlighted.label}.`
+              ? `Two links after the map’s controls: the first starts a launch for ${highlighted.label}, the second opens the page of this niche.`
               : mode === "off"
                 ? "0 people chosen."
                 : ""}
