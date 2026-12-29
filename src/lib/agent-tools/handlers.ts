@@ -84,6 +84,7 @@ import {
   queueContactAvatar,
 } from "@/lib/workflows/pipeline/handlers/enrich-contact-avatars";
 import { enrichContactSync } from "@/lib/agents/tools/enrich-contact";
+import { auditContactEvidence } from "@/lib/contacts/evidence-audit";
 import { listFieldEvidence } from "@/lib/contacts/field-evidence";
 import { archiveContactTool } from "@/lib/agents/tools/archive-contact";
 import { searchDuplicates } from "@/lib/contacts/dedupe/detect";
@@ -141,6 +142,7 @@ import type {
   createTaskSchema,
   updateTaskSchema,
   enrichContactSchema,
+  auditContactEvidenceSchema,
   getContactSchema,
   listWorkflowTemplatesSchema,
   queryAnalyticsSchema,
@@ -178,6 +180,7 @@ import { CreatedSourceDetailFilterError } from "@/lib/db/creation-sources";
 import {
   describePrivateEntry,
   PRIVATE_LAUNCH_ITEM,
+  PRIVATE_EVIDENCE_NOTE,
   PRIVATE_NICHE_MEMBERS_NOTE,
   withoutAddressOrPhone,
 } from "@/lib/agent-tools/private-data";
@@ -685,6 +688,11 @@ export async function handleGetContact(input: z.infer<typeof getContactSchema>) 
     ...(input.includeEvidence ? { evidence: listFieldEvidence(contact) } : {}),
     ...nurtureNextStepFor(input.runId, contact),
   };
+}
+
+export async function handleAuditContactEvidence(input: z.infer<typeof auditContactEvidenceSchema>) {
+  const audit = await auditContactEvidence(input);
+  return input.includeLocalOnly ? audit : { ...audit, note: PRIVATE_EVIDENCE_NOTE };
 }
 
 /** The next step's facts for a nurture run (#550). No key at all for any other call. */

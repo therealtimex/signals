@@ -1,5 +1,6 @@
 import {
   archiveContactSchema,
+  auditContactEvidenceSchema,
   createContactSchema,
   findDuplicateContactsSchema,
   findDuplicateOrgsSchema,
@@ -193,6 +194,7 @@ import {
   handleGetContact,
   handleListWorkflowTemplates,
   handleQueryAnalytics,
+  handleAuditContactEvidence,
   handleQueryContacts,
   handleResolvePlatformClaim,
   handleQueryContent,
@@ -344,6 +346,15 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
     schema: getContactSchema,
     parameters: zodToParameters(getContactSchema),
     execute: handleGetContact,
+  },
+  audit_contact_evidence: {
+    name: "audit_contact_evidence",
+    description:
+      "Read which statements about contacts have a web page as evidence, for a niche, a list of contacts or all. kinds: identity (a platform account), company and title (of the current job), niche (a membership), org_profile (domain, website, description, location, industry and size of a company with a current job in the set, once per company; fields names those without a page). state: self_declared, agent_verified or inferred as stored with an account; inferred also for a membership that Signals took from a persona; page when a page is stored; not_recorded when no evidence is stored: no stored date tells whether none was given or Signals didn't keep evidence yet. basis: observed_job means that the page is that of an observed job; the observation doesn't keep the title, so a later change of the title may not show. The first call has counts per kind and state (total, withPage) for the whole set. statements lists those without a page, or those in states, with the IDs for a correction. Go on with cursor until there is no nextCursor; a page can be short or empty.",
+    category: "contacts",
+    schema: auditContactEvidenceSchema,
+    parameters: zodToParameters(auditContactEvidenceSchema),
+    execute: handleAuditContactEvidence,
   },
   get_contact_arpp: {
     name: "get_contact_arpp",

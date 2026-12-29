@@ -50,7 +50,7 @@ function existingBelongsToNicheEdge(contactId: string, nicheId: string) {
     .get();
 }
 
-function isPersonaProjectionSource(source: string | null): boolean {
+export function isPersonaProjectionSource(source: string | null): boolean {
   return source != null && (source.startsWith("persona:") || source === PERSONA_INTEREST_BACKFILL_SOURCE);
 }
 

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { privateFlag } from "@/lib/agent-tools/private-data";
 import { EVIDENCE_ADDRESS_MAX_LENGTH, isEvidenceAddress } from "@/lib/contacts/web-research-page-state";
+import { EVIDENCE_KINDS, EVIDENCE_STATES } from "@/lib/contacts/evidence-states";
 import { PLATFORM_ENUM, PLATFORMS } from "@/lib/db/platforms";
 import { CONTACT_FIT_TIER_ENUM } from "@/lib/contact-fit";
 import {
@@ -274,6 +275,25 @@ export const getContactSchema = z.object({
   runId: z.string().optional().catch(undefined).describe(
     "The Contact Relationship Nurture run you work in. Adds nextStep: the facts for the contact's next step and which steps are open. Any other value is ignored.",
   ),
+});
+
+export const auditContactEvidenceSchema = z.object({
+  nicheId: z.string().min(1).optional().describe("Only the members of this niche. A private one has none without includeLocalOnly."),
+  contactIds: z.array(z.string().trim().min(1)).min(1).max(500).optional().describe(
+    "Only these contacts, at most 500, archived ones too. notFound lists the IDs that aren't there. Not together with nicheId.",
+  ),
+  kinds: z.array(z.enum(EVIDENCE_KINDS)).min(1).optional().describe("Only these kinds of statement. Default: all."),
+  states: z.array(z.enum(EVIDENCE_STATES)).min(1).optional().describe(
+    "List the statements in these states, with a page or without. Default: every statement without a page. The counts are the same either way.",
+  ),
+  limit: z.number().int().min(1).max(500).optional().describe(
+    "Default 100, at most 500. A page ends after the contact that reaches it, so it can have a few more statements.",
+  ),
+  cursor: z.string().min(1).optional().describe("nextCursor of the page before, with the same other parameters."),
+  includeLocalOnly: privateFlag("Include private jobs, companies, niches and memberships. Default false."),
+}).strict().refine((input) => !input.nicheId || !input.contactIds, {
+  message: "nicheId and contactIds can't be combined",
+  path: ["contactIds"],
 });
 
 export const getContactArppSchema = getContactSchema.omit({ includeLocalOnly: true, includeEvidence: true, runId: true }).extend({
