@@ -24,8 +24,8 @@ import { contactsByGmailHandle, createMergedNames, type ContactsByHandle, type M
 
 type Input = z.infer<typeof queryCohortReconciliationSchema>;
 type Row = Input["rows"][number];
-/** One ID: this is the one. Several: all of them fit. */
-type Found = { ids: string[]; foundBy?: Map<string, string[]>; possibleDuplicates?: string[]; problem?: string; isUnusable?: boolean };
+/** One ID: this is the one, unless `isUnclear`. Several: all of them fit. */
+type Found = { ids: string[]; foundBy?: Map<string, string[]>; possibleDuplicates?: string[]; problem?: string; isUnusable?: boolean; isUnclear?: boolean };
 type Named = { id: string; name: string; firstName: string | null; lastName: string | null; isSelf: number; createdAt: number };
 
 const READ_AT_ONCE = 1_000;
@@ -123,7 +123,7 @@ function findPerson(row: Row, known: Known): Found {
   const sameName = name && company ? findAtCompany(name, company, known) : [];
   const atCompany = sameName.filter((person) => !hasMixedUpName({ name }, person)).sort(inListOrder).map(({ id }) => id);
   if (atCompany.length > 0) return { ids: atCompany, foundBy: new Map(atCompany.map((id) => [id, ["company"]])), problem };
-  if (there?.found === "several") return { ids: there.contactIds, problem };
+  if (there?.found === "several") return { ids: there.contactIds, problem, isUnclear: true };
   if (archived.size > 0) return one(archived);
   const alike = [...sameName.sort(inListOrder), ...[...(known.people.asWritten.get(exactPersonNameKey(name)) ?? [])].sort(inListOrder)];
   return { ids: [], possibleDuplicates: [...new Set(alike.map(({ id }) => id))].slice(0, POSSIBLE_DUPLICATE_LIMIT), problem };
@@ -205,17 +205,19 @@ export async function reconcileRoster({ rows, ...scope }: Input) {
   const niche = readShownNiche(scope);
 
   const counts = { member: 0, not_member: 0, several: 0, not_found: 0, invalid: 0 };
-  const answers = found.map(({ ids: all, foundBy, possibleDuplicates = [], problem, isUnusable }, index) => {
+  const answers = found.map(({ ids: all, foundBy, possibleDuplicates = [], problem, isUnusable, isUnclear }, index) => {
     const { kind, key } = rows[index]!;
     const of = kind === "org" ? stored.org : stored.contact;
     const ids = all.filter((id) => of.has(id));
     const { member, ...values } = of.get(ids[0] ?? "") ?? {};
-    const outcome = isUnusable ? "invalid" : ids.length > 1 ? "several" : ids.length === 0 ? "not_found" : member ? "member" : "not_member";
+    // Somebody else who fits can be no listed contact. Then one ID is left, and it is still unclear who is meant.
+    const isSeveral = ids.length > 1 || (isUnclear && ids.length === 1);
+    const outcome = isUnusable ? "invalid" : isSeveral ? "several" : ids.length === 0 ? "not_found" : member ? "member" : "not_member";
     counts[outcome] += 1;
     const id = kind === "org" ? "orgId" : "contactId";
     return {
       row: index, ...(key ? { key } : {}), outcome, ...(problem ? { problem } : {}),
-      ...(ids.length > 1 ? { [`${id}s`]: ids } : ids.length === 1 ? { [id]: ids[0], foundBy: foundBy?.get(ids[0]!), ...values } : {}),
+      ...(isSeveral ? { [`${id}s`]: ids } : ids.length === 1 ? { [id]: ids[0], foundBy: foundBy?.get(ids[0]!), ...values } : {}),
       ...(possibleDuplicates.length > 0 ? { possibleDuplicates } : {}),
     };
   });
