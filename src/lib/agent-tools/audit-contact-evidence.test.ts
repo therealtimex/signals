@@ -27,8 +27,8 @@ const join = (contactId: string, nicheId: string, more: Partial<Parameters<typeo
   upsertGraphEdge({ srcType: "contact", srcId: contactId, dstType: "niche", dstId: nicheId, edgeType: "belongs_to_niche", ...more }).id;
 const job = (contactId: string, orgId: string, title: string | null = null) =>
   createContactEmployment({ contactId, orgId, title, source: "test" }).id;
-const observe = (contactId: string, orgName: string, title: string) => call("enrich_contact", {
-  contactId, employmentObservations: [{ orgName, title, isCurrent: true, evidenceUrl: OTHER_PAGE }],
+const observe = (contactId: string, orgName: string, title: string, more: Row = {}) => call("enrich_contact", {
+  contactId, employmentObservations: [{ orgName, title, isCurrent: true, evidenceUrl: OTHER_PAGE, ...more }],
 });
 const only = async (kind: string, input: Row = {}) => (await audit({ kinds: [kind], states: STATES, ...input })).statements;
 
@@ -147,6 +147,39 @@ describe("audit_contact_evidence (#746)", () => {
       expect(await only("title")).toMatchObject([{ state, title: "CEO" }]);
     });
 
+    it("get the page they had before a change of the title only with a new evidenceText", async () => {
+      const contactId = person();
+      const observedAt = Math.floor(Date.now() / 1000) - 100;
+      await call("enrich_contact", { contactId, company: "Acme", title: "CTO", fieldSources: { title: { evidenceUrl: OTHER_PAGE, observedAt } } });
+      await observe(contactId, "Acme", "CTO");
+      sqlite.prepare("update contact_employments set metadata = json_set(metadata, '$.contactWebResearch.observations[0].observedAt', ?)").run(observedAt);
+      const [{ employmentId }] = await only("title") as { employmentId: string }[];
+      updateContactEmployment(employmentId, { title: "CEO" });
+
+      expect((await observe(contactId, "Acme", "CEO")).fields).toMatchObject([{ outcome: "already_present" }]);
+      expect(await only("title")).toMatchObject([{ state: "not_recorded", title: "CEO" }]);
+
+      expect((await observe(contactId, "Acme", "CEO", { evidenceText: "Ann One, CEO" })).fields).toMatchObject([{ outcome: "written" }]);
+      expect(await only("title")).toMatchObject([{ state: "page", title: "CEO", evidenceUrl: OTHER_PAGE, basis: "observed_job", employmentId }]);
+    });
+
+    it("get a page by the job that get_contact shows, and an earlier job like it stays as it is", async () => {
+      const contactId = person();
+      const orgId = createOrg({ name: "Acme" }).id;
+      const past = createContactEmployment({ contactId, orgId, title: "CTO", isCurrent: false, endedAt: 100, source: "test" });
+      const now = createContactEmployment({ contactId, orgId, title: "CTO", startedAt: 200, source: "test" });
+      const { employments } = await call("get_contact", { contactId }) as { employments: { orgName: string; title: string; startedAt: number; isCurrent: boolean }[] };
+      const { orgName, title, startedAt } = employments.find(({ isCurrent }) => isCurrent)!;
+      const jobs = () => db.select().from(contactEmployments).all();
+      const before = jobs().find(({ id }) => id === past.id);
+
+      await observe(contactId, orgName, title, { startedAt, evidenceText: "Ann One, CTO" });
+
+      expect(await only("title")).toMatchObject([{ state: "page", employmentId: now.id }]);
+      expect(jobs()).toHaveLength(2);
+      expect(jobs().find(({ id }) => id === past.id)).toEqual(before);
+    });
+
     it("are those of the job that get_contact shows; a job without a title has no title statement", async () => {
       const contactId = person();
       const old = createOrg({ name: "Old" }).id;
@@ -216,17 +249,18 @@ describe("audit_contact_evidence (#746)", () => {
     const contactId = person();
     createIdentity({ contactId, platform: "x", platformUserId: "ann" });
     job(contactId, createOrg({ name: "Acme", industry: "Tea" }).id, "CTO");
-    join(contactId, upsertNiche({ name: "Tea" }).id);
+    join(contactId, upsertNiche({ name: "Tea" }).id, { source: "persona:p1" });
     const { statements } = await audit();
     const by = Object.fromEntries(statements.map((statement) => [statement.kind, statement]));
     expect(Object.keys(by)).toEqual(["identity", "company", "title", "niche", "org_profile"]);
 
     await call("upsert_contact_identity", { contactId, id: by.identity.identityId, provenance: { kind: "agent_verified", sourceUrl: PAGE }, requireIdentityEvidence: true });
     await observe(contactId, "Acme", by.title.title as string);
-    await call("upsert_edge", { srcType: "contact", srcId: contactId, dstType: "niche", dstId: by.niche.nicheId, edgeType: "belongs_to_niche", properties: { evidenceUrl: PAGE } });
+    await call("upsert_edge", { srcType: "contact", srcId: contactId, dstType: "niche", dstId: by.niche.nicheId, edgeType: "belongs_to_niche", properties: { evidenceUrl: PAGE }, source: by.niche.source });
     await call("update_org", { orgId: by.org_profile.orgId, industry: "Tea", fieldSources: { industry: { evidenceUrl: PAGE } } });
 
     expect((await audit()).statements).toEqual([]);
+    expect(await only("niche")).toMatchObject([{ state: "page", source: "persona:p1" }]);
   });
 
   describe("the set", () => {
@@ -254,6 +288,18 @@ describe("audit_contact_evidence (#746)", () => {
       expect(await audit({ nicheId: tea })).toMatchObject({ contacts: 1, statements: [{ contactId: ann, nicheId: tea }] });
       expect((await audit({ contactIds: [ann] })).statements).toHaveLength(2);
       expect(await audit({ nicheId: "nothing" })).toMatchObject({ contacts: 0, statements: [] });
+    });
+
+    it("leaves archived contacts and platform actors out of a niche", async () => {
+      const [ann, gone, actor] = ["Ann", "Gone", "Actor"].map((name) => person(name));
+      const tea = upsertNiche({ name: "Tea" }).id;
+      // Archiving takes a contact out of its niches, but it can be put into one afterwards.
+      archiveContact(gone, "Test");
+      for (const contactId of [ann, gone, actor]) join(contactId, tea);
+      sqlite.prepare("update contacts set metadata = json_object('platformActor', 1) where id = ?").run(actor);
+      expect(await audit({ nicheId: tea })).toMatchObject({
+        contacts: 1, counts: { niche: { not_recorded: { total: 1 } } }, statements: [{ contactId: ann }],
+      });
     });
 
     it.each([

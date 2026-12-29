@@ -100,8 +100,8 @@ function observedSources(root: Record<string, unknown> | undefined): StoredSourc
 
 /**
  * The page for the company or title that a job has now: the one stored with the value, otherwise that
- * of an observed job (#746). An observation doesn't keep the title, so it doesn't count when the value
- * stored with an own page at that time or later has changed since.
+ * of an observed job (#746). An observation keeps neither the company nor the title, so it doesn't
+ * count when the value stored with an own page at that time or later has changed since.
  */
 export function readJobValuePage(job: JobValues, field: "company" | "title"): { evidenceUrl: string; basis?: "observed_job" } | undefined {
   const root = parseContactMetadata(job.metadata);

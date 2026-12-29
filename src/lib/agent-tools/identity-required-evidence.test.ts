@@ -58,6 +58,13 @@ describe.each(TOOLS)("%s with requireIdentityEvidence (#746)", (tool) => {
     expect(await storedKind(await call(tool, inputFor(tool, { requireIdentityEvidence: true })))).toBeNull();
   });
 
+  it.each(["https://www.linkedin.com/login", "ftp://example.com/team"])("answers VALIDATION_ERROR for %s, and writes nothing", async (sourceUrl) => {
+    const input = inputFor(tool, { provenance: { kind: "agent_verified", sourceUrl }, requireIdentityEvidence: true });
+    const before = databaseRows();
+    await expect(call(tool, input)).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    expect(databaseRows()).toEqual(before);
+  });
+
   it("refuses a value that is no boolean, and writes nothing", async () => {
     const input = inputFor(tool, { provenance: { kind: "agent_verified" }, requireIdentityEvidence: "yes" });
     const before = databaseRows();
@@ -80,6 +87,12 @@ describe("requireIdentityEvidence on a stored account", () => {
 
     expect(await call("upsert_contact_identity", { contactId, id, headline: "Cook", requireIdentityEvidence: true }))
       .toMatchObject({ headline: "Cook", provenanceWrite: "not_provided", provenance: claim });
+  });
+
+  it("asks create_contact for the page also when the call names no account", async () => {
+    const input = { name: "Ann One", provenance: { kind: "agent_verified" } };
+    await expect(call("create_contact", { ...input, requireIdentityEvidence: true })).rejects.toMatchObject({ code: "MISSING_DEPENDENCY" });
+    expect(await call("create_contact", input)).toMatchObject({ id: expect.any(String) });
   });
 
   it("answers over HTTP with 409", async () => {

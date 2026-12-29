@@ -263,10 +263,17 @@ fields are null for identities written before #571 or without provenance, which 
   may also use the camelCase spellings (`provenanceKind`, `platformUserId`, `platformHandle`,
   `profileUrl`, `avatarUrl`, `identityEvidenceToken`, ...).
 - **With a page only.** With `requireIdentityEvidence: true`, both tools write `self_declared` and
-  `agent_verified` only with a `sourceUrl` that is an http(s) address without login data. Otherwise
-  the call fails with `MISSING_DEPENDENCY` (`details.missing: "evidence"`) and writes nothing.
-  `inferred`, and a call without `provenance`, go through. A version of Signals without this
-  parameter ignores it and **writes**, so check the tool's parameters first.
+  `agent_verified` only with a `sourceUrl` that is an http(s) address without login data. Without
+  one, or with login data in it, the call fails with `MISSING_DEPENDENCY` (`details.missing: "evidence"`);
+  an address that isn't http(s), or that Signals recognizes as a sign-in or challenge page, fails with
+  `VALIDATION_ERROR`. Nothing is written in either case. Signals checks the address only: check yourself
+  what the page shows.
+  `create_contact` asks for the page also when the call names no account. `inferred`, and a call
+  without `provenance`, go through. A version of Signals without this parameter ignores it and
+  **writes**, so check the tool's parameters first.
+- **The profile address stays.** `upsert_contact_identity` on an account that has a `platformUrl`
+  keeps it, unless the call sends a `platformUrl`, an `identityEvidenceToken`, another `platformHandle` or another `platform`. Signals builds an
+  address from the handle only when the account has none or its handle or platform changes.
 - **Reads.** Every identity in `get_contact.identities[]` and `query_contacts.contacts[].identities[]`
   carries `provenance: {kind, sourceUrl, observedAt} | null`. The contacts REST payloads expose
   the raw columns `provenanceKind`, `provenanceSourceUrl` and `provenanceObservedAt`.
@@ -768,8 +775,9 @@ The answer of a dry run has `dryRun: true`; an answer without it was a real call
   comes only with `includeLocalOnly: true`.
 - When `update_contact` with `employments` replaces a job instead of naming it by `id`, the job's evidence goes with it.
 - A merge can lose evidence. With two contacts, it is that of the headline and bio of the one merged away. With two
-  companies, it is that of the company and title of the jobs at the one merged away. In both, a job that is folded into
-  another loses all its evidence, the pages of observed jobs too.
+  companies, it is that of the company and title of the jobs at the one merged away: the page is still stored, but an
+  audit can show them as `not_recorded`. In both, a job that is folded into another loses all its evidence, the pages of
+  observed jobs too.
 
 **Auditing the evidence** (#746). `audit_contact_evidence` reads what is stored and writes nothing.
 
@@ -779,29 +787,30 @@ The answer of a dry run has `dryRun: true`; an answer without it was a real call
 
 | `kind` | Statement | For a correction |
 |---|---|---|
-| `identity` | A platform account | `upsert_contact_identity` with `identityId` as `id` and `provenance` |
-| `company`, `title` | Of the current job that `get_contact` shows | `enrich_contact` with `employmentObservations`: the same company and title, and the page |
-| `niche` | A membership | `upsert_edge` with the page in `properties.evidenceUrl`; `properties` replaces the stored ones, so send all of them |
+| `identity` | A platform account | `upsert_contact_identity` with `identityId` as `id` and `provenance` of the same or a stronger kind |
+| `company`, `title` | Of the current job that `get_contact` shows | `enrich_contact` with `employmentObservations`: the company's name, the title and `startedAt` of the current job with this `orgId` in `get_contact` `employments[]` (`currentEmployment` has no start), `isCurrent: true`, the page, and in `evidenceText` what it shows now. Without a new text, a page that is stored with the job already is `already_present`, and an observation from before a change of the title still doesn't count. When another company has the same name, leave the statement as it is: an observed job names its company only by the name |
+| `niche` | A membership | `upsert_edge` with the page in `properties.evidenceUrl`; `properties` replaces the stored ones, so send all of them, and send the statement's `source`, which otherwise becomes `agent`. A private membership also needs `includeLocalOnly: true` |
 | `org_profile` | Domain, website, description, location, industry and size of a company with a current job in the set | `update_org` with the values in `fields` and their `fieldSources` |
 
 - **`state`:** an account has the stored `self_declared`, `agent_verified` or `inferred`. A membership that Signals took
-  from a persona is `inferred`, too. `page` means that a page is stored; a company has it when every filled field has one.
-  `not_recorded` means that no evidence is stored. No stored date tells whether none was given or whether the entry is
+  from a persona is `inferred`, too, as long as it has no page. `page` means that a page is stored; a company has it when every filled field has one.
+  `not_recorded` means that nothing is stored that counts as evidence for the value it has now, or that a filled field of the company has no page. No stored date tells whether none was given or whether the entry is
   from before Signals kept evidence. `source` and `createdAt` say what is known about the entry.
-- **`basis: "observed_job"`** means that the page is that of an observed job. The observation doesn't keep the title, so
-  a later change of the title may not show. When Signals knows that the title has changed since, the page doesn't count.
-- **The set:** the members of `nicheId`, the `contactIds` (at most 500), or all contacts that `query_contacts` lists.
+- **`basis: "observed_job"`** means that the page is that of an observed job. The observation keeps neither
+  the company nor the title, so a later change of either may not show. When Signals knows of such a change, the page
+  doesn't count.
+- **The set:** the members of `nicheId` that `query_contacts` lists, the `contactIds` (at most 500), or all contacts that `query_contacts` lists.
   `contactIds` can name every contact that `get_contact` finds, archived ones too. For a contact that was merged into
-  another one, the entry with that ID is read, as by `get_contact`, not the other contact. `notFound` lists the IDs that
+  another one, the entry with that ID is read, as by `get_contact`, not the other contact. `notFound` in the first answer lists the IDs that
   aren't there.
 - **Counts:** the first call has `contacts` and `counts` for the whole set: for each kind and state the `total`, and how
-  many are `withPage`. A company counts once.
+  many are `withPage`. The `org_profile` of a company counts once.
 - **The list:** `statements` has those without a page, or with `states` every statement in these states. Go on with
   `nextCursor` as `cursor` until an answer has none; a page can be short or empty. For a set that doesn't change, the
-  pages together have exactly the statements that the counts name. A correction between two pages moves nothing. A
-  contact that is added meanwhile can be missing until the next audit.
+  pages together have exactly those statements that the counts name without a page, or with `states` all in these states. A correction between two pages moves nothing. A
+  contact or a job that is added meanwhile can be missing until the next audit.
 - **Private records:** jobs, companies, niches and memberships that are private are left out of the list and the counts,
-  unless `includeLocalOnly: true`. `note` says so in every answer without it.
+  unless `includeLocalOnly: true`. `note` says so in every answer without it. A page in the private properties of a membership also counts only with it.
 
 **Events** (#564). An event (a conference, hackathon or meetup) is its own graph node, `event`.
 - **Fields.** `name`, `startsAt` and `endsAt` (unix seconds), `timezone` (IANA, display only),
