@@ -17,7 +17,8 @@
  * zone stays a Vitest value.
  *
  * Every zone is checked before anything runs; an unknown one stops the run with exit code 2. Every
- * zone then runs even when an earlier one fails; the exit code is 1 when any failed.
+ * zone then runs even when an earlier one fails; the exit code is 1 when any failed. A zone that is
+ * still running after an hour stops everything.
  */
 import { spawnSync } from "./lib/child-with-limit.mjs";
 

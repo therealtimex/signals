@@ -14,6 +14,15 @@ const CHILDREN_WITH_LIMIT = ["node:child_process", "child_process"].map((name) =
   message: "In a test, import spawnSync and execFileSync from scripts/lib/child-with-limit.mjs: they end a program that never ends.",
 }));
 
+/** The same module loaded with `import()` or `require`, whatever is taken from it. */
+const CHILDREN_LOADED_BY_NAME = [
+  "error",
+  ...["ImportExpression[source.value=NAME]", "CallExpression[callee.name='require'][arguments.0.value=NAME]"].map((selector) => ({
+    selector: selector.replace("NAME", "/^(node:)?child_process$/"),
+    message: CHILDREN_WITH_LIMIT[0].message,
+  })),
+];
+
 const eslintConfig = defineConfig([
   ...nextVitals,
   globalIgnores([
@@ -48,11 +57,12 @@ const eslintConfig = defineConfig([
     files: ["src/**/*.test.ts", "src/**/*.test.tsx", "src/test/**/*.ts"],
     rules: {
       "no-restricted-imports": ["error", { patterns: [SHARED_FIXTURES_ONLY], paths: CHILDREN_WITH_LIMIT }],
+      "no-restricted-syntax": CHILDREN_LOADED_BY_NAME,
     },
   },
   {
     files: ["scripts/**/test-*.mjs", "scripts/**/*.test.mjs"],
-    rules: { "no-restricted-imports": ["error", { paths: CHILDREN_WITH_LIMIT }] },
+    rules: { "no-restricted-imports": ["error", { paths: CHILDREN_WITH_LIMIT }], "no-restricted-syntax": CHILDREN_LOADED_BY_NAME },
   },
 ]);
 
