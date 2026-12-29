@@ -628,8 +628,9 @@ run, for example when an answer got lost or when a run that failed is completed 
   `pending`. Signals normally starts it once, or lets it wait
   for its turn, within a few minutes after it runs again, if it was stored less than 24 hours ago. The next report of the end
   starts it, too. While it is `pending`, don't start another one for the same contacts. If its start
-  fails, the run is `failed`. A follow-on run that failed isn't started again, and normally neither is one
-  whose start was cut off.
+  fails, the run is `failed`. A follow-on run that failed isn't started again. One whose
+  start was cut off by a stop of Signals normally starts after the next start, if it was stored less than
+  24 hours ago.
 - **Webhook and orchestrator.** Each normally gets one message for each end: one for `failed`, and one
   more if the run is completed after that. If `completed` is stored before Signals has recorded that it
   sends the message for `failed` to one of the two, that one gets only the message for `completed`. A
@@ -654,8 +655,8 @@ run page and, except for a nurture run, in the webhook. Drafts of a private laun
 run whose start fails at once has no report: the caller gets the error. A run that fails or is
 cancelled while it waits reports to the named thread. A pipeline run that is cut off because
 Signals was closed or restarted is ended, and reports, at the next start of Signals. If Signals stops between
-the end of an agent's run and its report, the report comes only if the agent calls `complete_workflow_run`
-again, and not if Signals had already begun to send it. For a cancelled run, that call doesn't bring it, but **Try again** on the page of the run can. The report of a pipeline run isn't sent later then.
+the end of an agent's run and its report, the report normally comes after the next start, if the run ended
+less than 24 hours before. The report of a pipeline run isn't sent later then.
 
 The report of a Contact Relationship Nurture run has more: the step for each contact
 (at most ten), the shared entry it is based on, the date of the next look with its time zone, and how
