@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { describeNicheAudience } from "@/lib/db/queries/launch-audience";
+import { describeAudience } from "@/lib/db/queries/launch-audience";
 import { getLaunchById } from "@/lib/db/queries/launches";
 import { getSimulationRun } from "@/lib/db/queries/simulations";
 import { getVariantById } from "@/lib/db/queries/variants";
@@ -31,7 +31,7 @@ export default async function SimulationRunDetailPage({
   return (
     <RunDetailView
       run={run}
-      audience={describeNicheAudience(run.populationSpec)}
+      audience={describeAudience(run.populationSpec)}
       agents={agents}
       calibrations={run.calibrations ?? []}
       variant={variant}

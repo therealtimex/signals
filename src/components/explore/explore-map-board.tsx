@@ -6,14 +6,22 @@ import { Rocket } from "lucide-react";
 import type { ExploreMapEdge, ExploreMapNode } from "@/lib/db/queries/explore-map";
 import { ExploreMapCanvas } from "@/components/explore/explore-map-force-graph";
 import { ExploreMapToolbar } from "@/components/explore/explore-map-toolbar";
-import { listExploreMapNiches, type ExploreMapLayers } from "@/components/explore/explore-map-utils";
+import { ExploreMapChoice, type ChoiceMode } from "@/components/explore/explore-map-choice";
+import {
+  listExploreMapNiches,
+  listExploreMapPeople,
+  type ChosenPeople,
+  type ExploreMapLayers,
+} from "@/components/explore/explore-map-utils";
 import { Button } from "@/components/ui/button";
-import { getNewLaunchHref } from "@/lib/launches-display";
+import { formatPeopleCount, getNewLaunchHref } from "@/lib/launches-display";
 
 type ExploreMapBoardProps = {
   nodes: ExploreMapNode[];
   edges: ExploreMapEdge[];
   onContactClick: (contactId: string) => void;
+  chosen: ChosenPeople;
+  onChosenChange: (chosen: ChosenPeople) => void;
   /** What lies on top of the map. */
   children: ReactNode;
 };
@@ -22,13 +30,38 @@ type ExploreMapBoardProps = {
  * The map with its toolbar. Chips and switches change only what is drawn; nothing is loaded, and so
  * the link to a new launch isn't prefetched.
  */
-export function ExploreMapBoard({ nodes, edges, onContactClick, children }: ExploreMapBoardProps) {
+export function ExploreMapBoard({
+  nodes,
+  edges,
+  onContactClick,
+  chosen,
+  onChosenChange,
+  children,
+}: ExploreMapBoardProps) {
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [highlightedNicheId, setHighlightedNicheId] = useState<string | null>(null);
   const [layers, setLayers] = useState<ExploreMapLayers>({ follows: true, niches: true });
+  const [mode, setMode] = useState<ChoiceMode>("off");
   const mapRef = useRef<HTMLDivElement>(null);
   const niches = useMemo(() => listExploreMapNiches(nodes), [nodes]);
+  const people = useMemo(() => listExploreMapPeople(nodes), [nodes]);
   const highlighted = niches.find((niche) => niche.entityId === highlightedNicheId);
+
+  const handleContactClick = (contactId: string) => {
+    if (mode === "off") return onContactClick(contactId);
+    const person = people.find(({ id }) => id === contactId);
+    if (!person) return;
+    const next = new Map(chosen);
+    if (!next.delete(contactId)) next.set(contactId, person.name);
+    onChosenChange(next);
+  };
+  const addArea = (contactIds: string[]) => {
+    const inside = people.filter(({ id }) => contactIds.includes(id));
+    // With nobody in it, the next drag draws another one.
+    if (inside.length === 0) return;
+    onChosenChange(new Map([...chosen, ...inside.map(({ id, name }) => [id, name] as const)]));
+    setMode("choose");
+  };
 
   useEffect(() => {
     const map = mapRef.current;
@@ -55,17 +88,29 @@ export function ExploreMapBoard({ nodes, edges, onContactClick, children }: Expl
       />
       <div className="relative min-h-0 flex-1">
         {children}
-        {/* Over the map, so that the map keeps its size when a niche is highlighted. */}
-        {highlighted ? (
-          <Button asChild size="sm" className="absolute bottom-4 left-4 z-10 max-w-[calc(100%-2rem)]">
-            <Link href={getNewLaunchHref(highlighted.entityId)} prefetch={false}>
-              <Rocket aria-hidden />
-              <span className="truncate">New launch for {highlighted.label}</span>
-            </Link>
-          </Button>
-        ) : null}
+        {/* Over the map, so that the map keeps its size when a niche is highlighted or somebody chosen. */}
+        <ExploreMapChoice
+          mode={mode}
+          onModeChange={setMode}
+          people={people}
+          chosen={chosen}
+          onChosenChange={onChosenChange}
+        >
+          {highlighted ? (
+            <Button asChild size="sm" className="max-w-full">
+              <Link href={getNewLaunchHref(highlighted.entityId)} prefetch={false}>
+                <Rocket aria-hidden />
+                <span className="truncate">New launch for {highlighted.label}</span>
+              </Link>
+            </Button>
+          ) : null}
+        </ExploreMapChoice>
         <p role="status" className="sr-only">
-          {highlighted ? `A link after the map’s controls starts a launch for ${highlighted.label}.` : ""}
+          {mode !== "off" || chosen.size > 0
+            ? `${formatPeopleCount(chosen.size)} chosen.`
+            : highlighted
+              ? `A link after the map’s controls starts a launch for ${highlighted.label}.`
+              : ""}
         </p>
         <div ref={mapRef} className="absolute inset-0 overflow-hidden rounded-b-xl">
           {size.width > 0 && size.height > 0 ? (
@@ -76,7 +121,10 @@ export function ExploreMapBoard({ nodes, edges, onContactClick, children }: Expl
               height={size.height}
               highlightedNicheId={highlightedNicheId}
               layers={layers}
-              onContactClick={onContactClick}
+              chosen={chosen}
+              onContactClick={handleContactClick}
+              onAreaDrawn={mode === "area" ? addArea : null}
+              onAreaCancel={() => setMode("choose")}
             />
           ) : null}
         </div>

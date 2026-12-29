@@ -7,7 +7,7 @@ import { ExploreMapBoard } from "@/components/explore/explore-map-board";
 import { ExploreContactDrawer } from "@/components/explore/explore-contact-drawer";
 import { ExploreOwnerChip } from "@/components/explore/explore-owner-chip";
 import { ExploreSelfPicker } from "@/components/explore/explore-self-picker";
-import { formatExploreMapBadge } from "@/components/explore/explore-map-utils";
+import { formatExploreMapBadge, type ChosenPeople } from "@/components/explore/explore-map-utils";
 import { AddContactDialog } from "@/components/add-contact-dialog";
 import { EmptyState } from "@/components/empty-state";
 import { Badge } from "@/components/ui/badge";
@@ -23,6 +23,8 @@ export function ExploreMapView() {
   const [selectedContactId, setSelectedContactId] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
+  // Kept here, so that the choice outlives a new load of the map.
+  const [everChosen, setChosen] = useState<ChosenPeople>(new Map());
 
   const fetchMap = useCallback(async () => {
     setLoadState({ status: "loading" });
@@ -94,6 +96,12 @@ export function ExploreMapView() {
 
   const { data, hasContactCandidates } = loadState;
   const ownerName = data.meta.owner?.name ?? "You";
+  // A chosen person can become the owner, who can't be chosen.
+  const { ownerContactId } = data.meta;
+  const chosen =
+    ownerContactId !== null && everChosen.has(ownerContactId)
+      ? new Map([...everChosen].filter(([id]) => id !== ownerContactId))
+      : everChosen;
 
   const picker = (
     <ExploreSelfPicker
@@ -171,7 +179,13 @@ export function ExploreMapView() {
 
   return (
     <>
-      <ExploreMapBoard nodes={data.nodes} edges={data.edges} onContactClick={handleContactClick}>
+      <ExploreMapBoard
+        nodes={data.nodes}
+        edges={data.edges}
+        onContactClick={handleContactClick}
+        chosen={chosen}
+        onChosenChange={setChosen}
+      >
         {/* One row where there is room, else two. The map underneath stays in reach. */}
         <div className="pointer-events-none absolute inset-x-4 top-4 z-10 flex flex-wrap items-start justify-between gap-2">
           <ExploreOwnerChip
