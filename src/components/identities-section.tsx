@@ -27,6 +27,7 @@ import type { ContactIdentity } from "@/lib/db/types";
 import { PlatformMark } from "@/components/platform-mark";
 import { CRM_IDENTITY_PLATFORMS, platformLabels } from "@/lib/contact-identity-draft";
 import type { Platform } from "@/lib/db/platforms";
+import { isSignalsThere } from "@/lib/is-signals-there";
 import { SIGNALS_UNREACHABLE, saveErrorMessage } from "@/lib/save-error-message";
 
 const emptyForm = { platform: "x" as Platform, platformUserId: "", platformHandle: "", platformUrl: "" };
@@ -61,6 +62,12 @@ export function IdentitiesSection({
   /** A request got no answer, so the account can be there although the page doesn't show it. */
   const isUnanswered = useRef(false);
 
+  async function loadAfterNoAnswer() {
+    if (!(await isSignalsThere()) || isOpen.current || !isUnanswered.current) return;
+    isUnanswered.current = false;
+    router.refresh();
+  }
+
   async function handleAdd() {
     if (!form.platformUserId) return;
     const sentForm = formNumber.current;
@@ -74,6 +81,7 @@ export function IdentitiesSection({
         body: JSON.stringify(form),
       });
       if (res.ok) {
+        isUnanswered.current = false;
         if (isStillOpen()) handleOpenChange(false);
         if (!isOpen.current) setForm(emptyForm);
         router.refresh();
@@ -84,6 +92,7 @@ export function IdentitiesSection({
     } catch {
       isUnanswered.current = true;
       if (isStillOpen()) setError(SIGNALS_UNREACHABLE);
+      else if (!isOpen.current) void loadAfterNoAnswer();
     } finally {
       if (isStillOpen()) setAdding(false);
     }
@@ -92,10 +101,7 @@ export function IdentitiesSection({
   function handleOpenChange(nextOpen: boolean) {
     formNumber.current += 1;
     isOpen.current = nextOpen;
-    if (!nextOpen && isUnanswered.current) {
-      isUnanswered.current = false;
-      router.refresh();
-    }
+    if (!nextOpen && isUnanswered.current) void loadAfterNoAnswer();
     setOpen(nextOpen);
     setAdding(false);
     setError(null);

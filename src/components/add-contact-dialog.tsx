@@ -19,11 +19,39 @@ import type { DraftContactIdentity } from "@/lib/contact-identity-draft";
 import type { DraftContactChannel } from "@/lib/contact-channel-draft";
 import type { DraftContactEmployment } from "@/lib/contact-employment-draft";
 import { uploadAndAttachContactAvatar } from "@/lib/contact-avatar-client";
+import { isSignalsThere } from "@/lib/is-signals-there";
 import { saveErrorMessage } from "@/lib/save-error-message";
 import { Plus } from "lucide-react";
 
 /** The save got no answer, or none that can be read. The contact can be there all the same, and a second save would add another. */
 const NO_ANSWER = "Signals didn’t answer. Look in Contacts before you try again: the contact may have been created.";
+
+const NO_CONNECTION = "Signals could not be reached";
+
+/** Neither an ID nor a refusal: no answer came, or none that can be read. */
+async function sendContact(contact: object): Promise<{ id?: string; refusal?: string }> {
+  try {
+    const res = await fetch("/api/contacts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(contact),
+    });
+    if (!res.ok) return { refusal: saveErrorMessage(await res.json().catch(() => null)) };
+    const created = (await res.json()) as { id?: unknown } | null;
+    return typeof created?.id === "string" ? { id: created.id } : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Why the picture couldn't be stored, if it couldn't. */
+async function storePicture(contactId: string, picture: File): Promise<string | undefined> {
+  try {
+    await uploadAndAttachContactAvatar(contactId, picture);
+  } catch (error) {
+    return error instanceof TypeError ? NO_CONNECTION : (error as Error).message;
+  }
+}
 
 const defaultFormData = { funnelStage: "prospect" } as const;
 
@@ -32,6 +60,7 @@ type AddContactDialogProps = {
   title?: string;
   payloadExtras?: Record<string, unknown>;
   onCreated?: () => void;
+  onOpenChange?: (open: boolean) => void;
 };
 
 export function AddContactDialog({
@@ -39,6 +68,7 @@ export function AddContactDialog({
   title = "Add Contact",
   payloadExtras = {},
   onCreated,
+  onOpenChange,
 }: AddContactDialogProps = {}) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -49,8 +79,8 @@ export function AddContactDialog({
   /** Changes whenever the form opens or closes, so a save can tell its own form from a later one. */
   const formNumber = useRef(0);
   const isOpen = useRef(false);
-  /** A contact was created, or may have been, and the page behind doesn't show it yet. */
-  const hasNews = useRef(false);
+  /** The page behind doesn't show a contact yet that was created, or that may have been: then Signals didn't answer. */
+  const news = useRef<"created" | "unsure" | null>(null);
   const [formKey, setFormKey] = useState(0);
   const [displayName, setDisplayName] = useState("");
   const [firstName, setFirstName] = useState("");
@@ -74,9 +104,12 @@ export function AddContactDialog({
   }
 
   /** The page behind can take the dialog away once it has the contact, so it hears of it when no form is open. */
-  function announceNews() {
-    if (isOpen.current || !hasNews.current) return;
-    hasNews.current = false;
+  async function announceNews() {
+    if (isOpen.current || !news.current) return;
+    if (news.current === "unsure" && !(await isSignalsThere())) return;
+    // A form can have been opened meanwhile. It hears of it when it closes.
+    if (isOpen.current || !news.current) return;
+    news.current = null;
     onCreated?.();
     router.refresh();
   }
@@ -85,11 +118,12 @@ export function AddContactDialog({
     formNumber.current += 1;
     isOpen.current = nextOpen;
     if (!nextOpen) resetDraft();
-    announceNews();
+    void announceNews();
     setSaving(false);
     setError(null);
     setWithoutPicture(null);
     setOpen(nextOpen);
+    onOpenChange?.(nextOpen);
   }
 
   async function handleSave() {
@@ -97,59 +131,39 @@ export function AddContactDialog({
     if (!data.name) return;
 
     const savedForm = formNumber.current;
-    const isStillOpen = () => formNumber.current === savedForm;
     const pendingAvatar = avatarFile.current;
     setSaving(true);
     setError(null);
-    try {
-      const identities = identitiesData.current.filter(
-        (identity) => identity.platformUserId.trim().length > 0,
-      );
-      const channels = channelsData.current.filter((channel) => channel.value.trim().length > 0);
-      const employments = employmentsData.current.filter(
-        (employment) => employment.orgId?.trim() || employment.orgName?.trim(),
-      );
-
-      const res = await fetch("/api/contacts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...data,
-          createdVia: "manual",
-          ...payloadExtras,
-          ...(identities.length > 0 ? { identities } : {}),
-          ...(channels.length > 0 ? { channels } : {}),
-          ...(employments.length > 0 ? { employments } : {}),
-        }),
-      });
-      if (res.ok) {
-        const created = (await res.json()) as { id?: unknown } | null;
-        if (typeof created?.id !== "string") throw new Error("No contact in the answer");
-        hasNews.current = true;
-        if (pendingAvatar) {
-          try {
-            await uploadAndAttachContactAvatar(created.id, pendingAvatar);
-          } catch (uploadError) {
-            if (isStillOpen()) {
-              const reason = uploadError instanceof TypeError ? "Signals could not be reached" : (uploadError as Error).message;
-              setWithoutPicture({ id: created.id, reason });
-              return;
-            }
-          }
-        }
-        if (isStillOpen()) handleOpenChange(false);
-        else announceNews();
-      } else {
-        const message = saveErrorMessage(await res.json().catch(() => null));
-        if (isStillOpen()) setError(message);
-      }
-    } catch {
-      hasNews.current = true;
-      if (isStillOpen()) setError(NO_ANSWER);
-      else announceNews();
-    } finally {
-      if (isStillOpen()) setSaving(false);
+    const identities = identitiesData.current.filter(
+      (identity) => identity.platformUserId.trim().length > 0,
+    );
+    const channels = channelsData.current.filter((channel) => channel.value.trim().length > 0);
+    const employments = employmentsData.current.filter(
+      (employment) => employment.orgId?.trim() || employment.orgName?.trim(),
+    );
+    const { id, refusal } = await sendContact({
+      ...data,
+      createdVia: "manual",
+      ...payloadExtras,
+      ...(identities.length > 0 ? { identities } : {}),
+      ...(channels.length > 0 ? { channels } : {}),
+      ...(employments.length > 0 ? { employments } : {}),
+    });
+    if (refusal === undefined) news.current = id === undefined ? "unsure" : "created";
+    let pictureError: string | undefined;
+    if (id !== undefined && pendingAvatar) {
+      pictureError = await storePicture(id, pendingAvatar);
+      // Again, because the page can have been loaded without the picture meanwhile.
+      news.current = pictureError === NO_CONNECTION ? "unsure" : "created";
     }
+    if (formNumber.current !== savedForm) {
+      void announceNews();
+      return;
+    }
+    setSaving(false);
+    if (id === undefined) setError(refusal ?? NO_ANSWER);
+    else if (pictureError !== undefined) setWithoutPicture({ id, reason: pictureError });
+    else handleOpenChange(false);
   }
 
   const description =
