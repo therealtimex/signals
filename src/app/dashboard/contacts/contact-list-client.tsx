@@ -96,6 +96,8 @@ export function ContactListClient({
   const router = useRouter();
   const searchParams = useSearchParams();
   const [search, setSearch] = useState(filters.search ?? "");
+  // The form in the empty list stays while it is open, also when a contact arrives meanwhile.
+  const [isAddingFirst, setIsAddingFirst] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(() =>
     contactListHasProvenanceFilters(filters),
   );
@@ -230,7 +232,7 @@ export function ContactListClient({
   }, [provenanceFilterCount]);
   const hasListFilters = hasUserFilters || Boolean(filters.archived);
 
-  if (contacts.length === 0 && !hasListFilters) {
+  if ((contacts.length === 0 && !hasListFilters) || isAddingFirst) {
     return (
       <Card>
         <CardHeader>
@@ -243,7 +245,7 @@ export function ContactListClient({
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <AddContactDialog />
+          <AddContactDialog onOpenChange={setIsAddingFirst} />
         </CardContent>
       </Card>
     );
