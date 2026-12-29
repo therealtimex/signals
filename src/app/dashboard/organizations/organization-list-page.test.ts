@@ -84,12 +84,12 @@ describe("filters of the Companies page (#864)", () => {
     }
   });
 
-  it("offers the tags and niches of what it shows, and a tag as it is stored finds its company", async () => {
+  it("offers the tags and niches of what it shows, and a tag finds the companies that it is stored at with spaces, too", async () => {
     upsertNiche({ name: "Apple fair" });
     const { tagOptions, nicheOptions } = await open();
-    expect(tagOptions).toEqual([" contacted ", "checked", "contacted", "tea"]);
+    expect(tagOptions).toEqual(["checked", "contacted", "tea"]);
     expect(nicheOptions.map(({ name }) => name)).toEqual(["Apple fair", "Tea fair"]);
-    expect((await open({ tags: " contacted " })).names).toEqual(["Elsewhere"]);
+    for (const tags of ["contacted", " contacted "]) expect((await open({ tags })).names).toEqual(["Elsewhere", "Written to"]);
     expect((await open({ excludeTags: " contacted " })).names).toEqual(["Employer", "Open", "Unchecked"]);
   });
 

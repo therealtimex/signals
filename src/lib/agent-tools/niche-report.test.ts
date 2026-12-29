@@ -239,6 +239,32 @@ describe("the companies, gaps and counts of a niche (#748)", () => {
     expect(await names({ nicheId, missing: ["domain"] })).toEqual([["Acme", ["member"]]]);
   });
 
+  it("counts a tag with spaces around it as the same tag, and one of only spaces as none", async () => {
+    for (const tags of [["tea"], [" tea "], ["\u00a0tea\n", "tea"], [" ", ""], []]) member("Ann", { tags: JSON.stringify(tags) });
+    expect(await report({ nicheId })).toMatchObject({ tags: [{ tag: "tea", contacts: 3 }], tagCount: 1, contacts: { missing: { tags: 2 } } });
+    expect(await allIds("query_contacts", { nicheId, tags: ["tea"] })).toHaveLength(3);
+    expect(await allIds("query_contacts", { nicheId, missing: ["tags"] })).toHaveLength(2);
+  });
+
+  it("memberCount of query_niches is the people and the member companies of the report", async () => {
+    fillNiche();
+    const archived = member("Archived");
+    archiveContact(archived, "test");
+    member("Actor", { metadata: JSON.stringify({ platformActor: 1 }) });
+    const [kept, merged] = ["Kept", "Kept too"].map((name) => createOrg({ name }).id);
+    mergeOrgs({ primaryOrgId: kept!, secondaryOrgIds: [merged!] });
+    join("org", merged!, nicheId);
+    const counts = [];
+    for (const flag of [{}, { includeLocalOnly: true }]) {
+      const { contacts, companies } = await report({ nicheId, ...flag });
+      const { niches: [niche] } = await ask<{ niches: { memberCount: number }[] }>("query_niches", { id: nicheId, ...flag });
+      expect(niche!.memberCount).toBe(contacts.total + companies.member);
+      counts.push(niche!.memberCount);
+    }
+    expect(counts[0]).toBeGreaterThan(0);
+    expect(counts[1]).toBeGreaterThan(counts[0]!);
+  });
+
   describe("where memberships come from", () => {
     const from = (source: string | undefined, srcType: "contact" | "org", srcId: string, dstId = nicheId) =>
       upsertGraphEdge({ srcType, srcId, dstType: "niche", dstId, edgeType: "belongs_to_niche", source });
