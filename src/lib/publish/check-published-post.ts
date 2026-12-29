@@ -499,7 +499,10 @@ function saveCheck(contentPostId: string, check: PostCheck, tweet: XTweet | null
     if (!db.select().from(contentPosts).where(eq(contentPosts.id, contentPostId)).get()) {
       throw new PostCheckError("NOT_FOUND", "The content item was deleted during the check.");
     }
-    if (tweet) saveNumbers(contentPostId, tweet);
+    // A row has no place for "unknown": what is missing would become an earlier number or 0. X's page
+    // never has the quotes and can lack others, so only a page with all the others gives a row.
+    const hasNumbers = check.readIn !== "browser" || check.notReportedByX.every((name) => name === "quotes");
+    if (tweet && hasNumbers) saveNumbers(contentPostId, tweet);
     db.insert(contentActivities)
       .values({
         id: nanoid(),

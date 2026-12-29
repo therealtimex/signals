@@ -159,12 +159,14 @@ export function readPostPage(html: string, address: string, wanted: WantedPost):
 }
 
 /**
- * Two ways to leave the addresses out of a text, because the page can hide one that was sent. The first
- * knows only those with "https://"; the second also those without, and lets go of the words next to them.
+ * Three ways to leave the addresses out of a text, because the page can hide one that was sent: only those
+ * with "https://"; also those without, but not the words next to them; and every word with a dot inside
+ * and letters behind it, for addresses with other letters. A price has digits there and stays.
  */
 const ADDRESSES = [
   /https?:\/\/\S+/gi,
   /(?:https?:\/\/)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?::\d+)?(?:[/?#][!-~]*)?/gi,
+  /(?<!\S)\S+\.\p{L}{2,}\S*/gu,
 ];
 /** Letters and digits only: what is left has to be the same words. X can write a name in its own spelling. */
 const words = (text: string, addresses: RegExp) =>
@@ -173,9 +175,13 @@ const words = (text: string, addresses: RegExp) =>
 /** X counts up to 2 for a character and 23 for an address. It can cut a post over 280 short on its page. */
 const canBeCut = (text: string) => [...text].length * 2 + (text.match(ADDRESSES[1])?.length ?? 0) * 23 > 280;
 
-/** Whether an address stands in the text up to its end, not only as the beginning of a longer one. */
-const hasWhole = (text: string, address: string) =>
-  new RegExp(`(?<![\\p{L}\\p{N}.-])${escapeRegExp(address.replace(/^https?:\/\//, ""))}(?=\\p{P}*(?:\\s|$))`, "iu").test(text);
+/** Whether an address stands in the text up to its end, and nowhere as the beginning of a longer one. */
+function hasWhole(text: string, address: string): boolean {
+  const written = `(?<![\\p{L}\\p{N}.-])${escapeRegExp(address.replace(/^https?:\/\//, ""))}`;
+  const count = (pattern: string) => text.match(new RegExp(pattern, "giu"))?.length ?? 0;
+  const whole = count(`${written}(?=[.,;:!)\\]}"'»”’。、，！）」』]*(?:\\s|$))`);
+  return whole > 0 && whole === count(written);
+}
 
 /**
  * Compare the page with what was sent. A page leaves things out and X changes it, so only other words

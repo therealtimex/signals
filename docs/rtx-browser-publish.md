@@ -104,11 +104,12 @@ while the first is running, unless another blank tab of Signals' own is free. `l
 tab back when it started there and the post is verified; otherwise it leaves the page to look at.
 
 A **post check** without a usable X API sign-in uses the same tab of Signals' own: it loads the published
-post once, reads the page twice, half a second or more apart, and leaves the tab blank. It takes a lease
+post once, reads the page until the account, the text and the files are the same twice, half a second or more apart, and leaves the tab blank. It takes a lease
 of 90 seconds, clicks nothing and starts a stopped session, but never creates one. The tab stays as it
-is when a person has taken over, or when it shows anything but the post or X's own sign-in and security
-pages after it has been at the post. The lease goes back at the end. It runs out by itself when
-RealTimeX didn't confirm the tab and the tab can still open.
+is when a person has taken over, or when it shows anything but the post, X's own sign-in and security
+pages or the browser's own blank and error pages after it has been at the post. The lease goes back at the end. When Signals' tab
+didn't appear in time, whether the request for it failed or not, or when Signals stopped during the check, the lease runs out by itself:
+until then another check, or a publish job, finds the session in use.
 
 Login detection polls: `locator.isVisible()` returns immediately rather than waiting, and
 markers are probed one selector at a time — a comma-joined union resolves through

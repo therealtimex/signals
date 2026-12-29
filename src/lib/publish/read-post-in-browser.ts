@@ -95,7 +95,7 @@ function connectionOf(targetId: string | null) {
 }
 
 /**
- * Open one published X post in the browser session that published it and read it once, without the X
+ * Open one published X post in the browser session that Signals publishes with and read it once, without the X
  * API. Only for a check that a person or an agent asked for. It uses a tab of Signals' own, loads no
  * other page, changes nothing and never takes the session away from somebody else.
  */

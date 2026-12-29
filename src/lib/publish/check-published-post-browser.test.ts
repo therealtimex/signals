@@ -221,6 +221,29 @@ describe("a post check without X API access", () => {
     expect(x.loads[1]).toBe(POST);
   });
 
+  it("stores numbers only when the page gives all but the quotes, and shows no zeros for the others", async () => {
+    let labels = "2 replies, 1 repost, 1.2K likes, 3 bookmarks, 250 views";
+    realTimeX(browser({ html: () => html({ articles: article({ labels }) }) }));
+    const id = await publish();
+    const page = async () => renderToStaticMarkup(await ContentDetailPage({ params: Promise.resolve({ id }) }));
+    const rows = () => db.select().from(engagementMetrics).all().map((row) => row.likes);
+    expect(await page()).toContain('aria-label="Likes: 0"');
+
+    expect(await check(id)).toMatchObject({ read: true, numbers: { likes: null, replies: 2 } });
+    expect(rows()).toEqual([]);
+    expect(await page()).not.toMatch(/aria-label="Likes:|Numbers read/);
+
+    labels = LABELS;
+    await check(id);
+    expect(rows()).toEqual([1234]);
+    expect(await page()).toContain('aria-label="Likes: 1234"');
+
+    labels = "2 replies, 1 repost, 1300 likes, 3 bookmarks";
+    expect((await check(id)).numbers).toMatchObject({ likes: 1300, views: null });
+    expect(rows()).toEqual([1234]);
+    expect(await page()).toContain('aria-label="Likes: 1234"');
+  });
+
   it.each<[string, () => Response | Promise<Response>, string | undefined]>([
     ["is down", () => Response.json({ title: "Down" }, { status: 503 }), "api"],
     ["refuses the sign-in", () => Response.json({ title: "Unauthorized" }, { status: 401 }), "api"],
@@ -451,6 +474,9 @@ describe("a post check without X API access", () => {
     ["a name in X's own spelling", { body: 'Thanks <a href="/OpenAI">@OpenAI</a>' }, { text: "Thanks @openai" }, { text: "not_checked" }],
     ["a hidden link right behind a word", { body: "Read this:" }, { text: "Read this:https://example.com/a" }, { text: "not_checked" }],
     ["a hidden link without https:// between words", { body: "詳細はです" }, { text: "詳細はexample.com/aです" }, { text: "not_checked" }],
+    ["a hidden link with other letters", { body: "Xem tại" }, { text: "Xem tại example.vn/bài-viết" }, { text: "not_checked" }],
+    ["a hidden link with other letters in its name", { body: "Besuche" }, { text: "Besuche münchen.de" }, { text: "not_checked" }],
+    ["a hidden link with _", { body: "See" }, { text: "See my_app.example.com" }, { text: "not_checked" }],
     ["a translated text", { body: "Good morning", media: "Translated from Vietnamese" }, { text: "Chào buổi sáng" }, { text: "not_checked", links: "not_checked" }],
     ["the sent text with an offer to translate it", { body: "Chào", media: "Show translation" }, { text: "Chào" }, { text: "right" }],
     ["no text at all", { body: "" }, {}, { text: "not_checked" }],
@@ -462,6 +488,17 @@ describe("a post check without X API access", () => {
     const mediaAssetIds = payload.mediaAssetIds?.map((kind) => file(kind === "photo" ? "image/png" : "video/mp4")) ?? [];
     const { result } = await run({ html: html({ articles: article(shown) }) }, { ...payload, mediaAssetIds });
     for (const [part, state] of Object.entries(states)) expect(result[part as "text"], result[part as "text"].detail).toMatchObject({ state });
+  });
+
+  it.each([
+    ["a longer one begins with it", "https://example.com/launch and https://example.com/launch/very/long"],
+    ["only / is missing", "https://example.com/launch/"],
+    ["only ? is missing", "https://example.com/launch?"],
+  ])("doesn't take a shortened address for one that was sent when %s", async (_, text) => {
+    const cut = '<a href="https://t.co/2"><span>https://</span>example.com/launch<span>…</span></a>';
+    const whole = '<a href="https://t.co/1"><span>https://</span>example.com/launch</a>';
+    const { result } = await run({ html: html({ articles: article({ body: text.includes(" and ") ? `${whole} and ${cut}` : cut }) }) }, { text });
+    expect(result.links.state).toBe("not_checked");
   });
 
   it("can't tell other words from a translation on a page in another language", async () => {
