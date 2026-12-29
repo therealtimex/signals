@@ -458,7 +458,7 @@ export type DispatchGoalTacticInput = {
   customPrompt?: string;
   /** The waiting time for this run (#550); without it, the template's. */
   waitDaysAfterTouch?: number;
-  /** The caller's thread, for the report of the run (#553); without it, the run's own thread. */
+  /** The caller's thread, which gets the report of the run (#553) as well as the run's own thread. */
   replyThread?: ReplyThreadInput;
   signalsBaseUrl?: string;
   /** The run's agent may use what is private about the contact: persona, seen posts, exchanges and runbook. */

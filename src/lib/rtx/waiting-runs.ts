@@ -29,6 +29,7 @@ import {
   readWaitingRunRecord,
   type WaitingRunRecord,
 } from "@/lib/rtx/waiting-run-record";
+import { postWorkflowCompletionThreadMessage } from "@/lib/rtx/workflow-completion-thread";
 import { parseWorkflowRunConfig, readWorkflowTerminalLifecycle } from "@/lib/rtx/workflow-terminal-lifecycle";
 import type { ContactRunbookRef } from "@/lib/runbook/hand-off";
 import { withFailedStart } from "@/lib/workflows/chaining";
@@ -48,13 +49,21 @@ const PASS_WAITS_FOR_A_SEND_MS = 60_000;
 export type WaitingRunsResult = { sent: string[]; failed: string[]; cancelled: string[] };
 
 /** End a run that waits and undo what its start set. False when it doesn't wait any more. */
-export function cancelWaitingRun(runId: string, reason = CANCELLED_WHILE_WAITING): boolean {
+export function cancelWaitingRun(
+  runId: string,
+  reason = CANCELLED_WHILE_WAITING,
+  env: EnvLike = process.env,
+  fetchImpl: typeof fetch = fetch,
+): boolean {
   // Both or neither: nothing repairs a goal later whose run was cancelled.
-  return db.transaction(() => {
+  const isCancelled = db.transaction(() => {
     const run = cancelWaitingRow(runId, reason);
     if (run) settle(run, reason, "cancelled");
     return run !== null;
   }, { behavior: "immediate" });
+  // No agent will report this end. Nobody waits for the message, and it never fails.
+  if (isCancelled) void postWorkflowCompletionThreadMessage({ id: runId }, env, fetchImpl);
+  return isCancelled;
 }
 
 function settle(run: WorkflowRun, reason: string, outcome: "failed" | "cancelled"): void {
@@ -144,6 +153,9 @@ async function send(
     } catch (settleError) {
       console.warn(`[waiting-runs] could not undo the dispatch of run ${run.id}:`, settleError);
     }
+    if (ended?.status === "failed") {
+      void postWorkflowCompletionThreadMessage({ id: run.id, agentMayHaveIt: handOver !== "failed" }, env, fetchImpl);
+    }
     return "failed";
   }
 }
@@ -164,7 +176,7 @@ export async function sendWaitingRuns(
     if (!record) continue;
     if (Date.now() - record.since >= WAITING_LIMIT_MS) {
       try {
-        if (cancelWaitingRun(run.id, WAITED_TOO_LONG)) result.cancelled.push(run.id);
+        if (cancelWaitingRun(run.id, WAITED_TOO_LONG, env, fetchImpl)) result.cancelled.push(run.id);
       } catch (error) {
         console.warn(`[waiting-runs] could not end run ${run.id}:`, error);
       }

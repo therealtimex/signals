@@ -112,13 +112,13 @@ describe("Stop (#183)", () => {
     expect(runs()[0]).toMatchObject({ status: "cancelled", result: { processed: 2, continuation: { remaining: 3 } } });
   });
 
-  it("works while the last message to RealTimeX is on its way", async () => {
+  it("works while a message to RealTimeX is on its way", async () => {
     vi.spyOn(await import("@/lib/rtx/env"), "isRtxEmbedded").mockReturnValue(true);
     vi.spyOn(await import("@/lib/rtx/cli-provisioning"), "ensureRtxWorkspace").mockResolvedValue("signals");
     vi.spyOn(await import("@/lib/rtx/template-thread"), "getOrCreateTemplateThread")
       .mockResolvedValue({ threadSlug: "pipeline" } as never);
     vi.spyOn(runtimeSessions, "appendRtxThreadMessage").mockImplementation(async ({ message }) => {
-      if (message.includes("Processed")) await pressStop(running().id);
+      if (message.includes("Persona generate")) await pressStop(running().id);
       return { success: true } as never;
     });
     seedContacts(5);

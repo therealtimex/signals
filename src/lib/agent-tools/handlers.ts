@@ -2176,6 +2176,7 @@ export async function handleStartWorkflow(input: z.infer<typeof startWorkflowSch
       input: pipelineInput,
       trigger: "template",
       freshThread: input.freshThread,
+      replyThread: input.replyThread,
     });
     if (!result.success) {
       throw startWorkflowRefusal(result, "pipeline_run_refused");
@@ -2186,6 +2187,7 @@ export async function handleStartWorkflow(input: z.infer<typeof startWorkflowSch
       workflowType: result.workflowRun.workflowType,
       message: `Pipeline run started in Signals for ${result.plan.selectedContactIds.length} contact(s)`,
       ...(result.threadPath ? { threadPath: result.threadPath } : {}),
+      ...(result.replyThread ? { replyThread: result.replyThread } : {}),
       pipeline: {
         backlogTotal: result.plan.backlogTotal,
         batchSize: result.plan.batchSize,
@@ -2204,11 +2206,13 @@ export async function handleStartWorkflow(input: z.infer<typeof startWorkflowSch
       config,
       systemPrompt: input.systemPrompt,
       freshThread: input.freshThread,
+      replyThread: input.replyThread,
     });
     if (!rtxResult.success) {
       // #611: return the refusal as the run route does, instead of recording a second run.
       throw startWorkflowRefusal(rtxResult);
     }
+    const replyThread = rtxResult.replyThread ? { replyThread: rtxResult.replyThread } : {};
     if (rtxResult.waiting) {
       const { message, behindRunId } = rtxResult.waiting;
       return {
@@ -2217,6 +2221,7 @@ export async function handleStartWorkflow(input: z.infer<typeof startWorkflowSch
         workflowType: rtxResult.workflowRun.workflowType,
         message,
         waiting: { behindRunId },
+        ...replyThread,
       };
     }
     return {
@@ -2226,6 +2231,7 @@ export async function handleStartWorkflow(input: z.infer<typeof startWorkflowSch
       message: `Workflow launched in RealTimeX thread ${rtxResult.threadSlug}`,
       threadSlug: rtxResult.threadSlug,
       threadPath: rtxResult.threadPath,
+      ...replyThread,
       // #581: RealTimeX could not confirm the handoff; poll the run, do not start it again.
       ...(rtxResult.dispatchState === "uncertain"
         ? { dispatchState: rtxResult.dispatchState, dispatchMessage: rtxResult.dispatchMessage }
@@ -2904,12 +2910,7 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
       followOns,
       reportedStatus: effectiveStatus,
     }),
-    postWorkflowCompletionThreadMessage(updatedRun ?? run, {
-      status: updatedRun?.status ?? effectiveStatus,
-      summary: completionSummary,
-      processedItems: updatedRun?.processedItems ?? input.processedItems,
-      successItems: updatedRun?.successItems ?? input.successItems,
-    }),
+    postWorkflowCompletionThreadMessage(updatedRun ?? run),
     isContactResearch || isSnowball
       ? Promise.resolve(null)
       : stopReportedRunBrowserSessions(run),

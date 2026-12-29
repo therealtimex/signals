@@ -4,8 +4,9 @@ import { eq } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { createContact } from "@/lib/db/queries/contacts";
 import { createTemplate } from "@/lib/db/queries/workflow-templates";
-import { createWorkflowRun, getWorkflowRun } from "@/lib/db/queries/workflows";
-import { personaJobs, scheduledJobs, workflowRuns } from "@/lib/db/schema";
+import * as backlog from "@/lib/db/queries/profile-pipeline-backlog";
+import { createWorkflowRun, getWorkflowRun, updateWorkflowRun } from "@/lib/db/queries/workflows";
+import { personaJobs, scheduledJobs, workflowRuns, workflowSteps } from "@/lib/db/schema";
 import { PIPELINE_STEP_HANDLERS } from "@/lib/workflows/pipeline/handlers";
 import { failInterruptedPipelineRuns } from "@/lib/workflows/pipeline/interrupted-pipeline-runs";
 import { runPipelineTemplate } from "@/lib/workflows/pipeline/run-pipeline-template";
@@ -98,6 +99,72 @@ describe("pipeline runs that a restart cut off (#183)", () => {
       'To go on, run this workflow again from the agent gallery. If "Go on until all are done" is shown there, switch it on. ' +
       "A run from there takes the contacts that are due under the workflow's own filters, not only those chosen for this run, and can write personas for them.",
     );
+  });
+
+  describe("their report (#556)", () => {
+    const conversations = {
+      pipeline: {}, explicit: false, templateName: "Contact profile pipeline",
+      rtxWorkspaceSlug: "signals", rtxThreadSlug: "own", _replyThread: { workspaceSlug: "signals", threadSlug: "starting" },
+    };
+    const env = { RTX_APP_ID: "app-test", RTX_API_BASE_URL: "http://127.0.0.1:9" };
+    let sent: Array<{ thread: string; text: string }> = [];
+    /** A start of Signals: what it sends, and with which answer. */
+    const start = (answer: () => Promise<Response> = async () => Response.json({ success: true })) =>
+      failInterruptedPipelineRuns(STARTED, env, (async (url: unknown, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as { message: string; skipTerminalDispatch: boolean };
+        expect(body.skipTerminalDispatch).toBe(true);
+        sent.push({ thread: String(url).split("/cli/send-message/signals/")[1]!, text: body.message });
+        return answer();
+      }) as typeof fetch);
+    const threads = () => sent.map(({ thread }) => thread).sort();
+    const cards = (id: string) => db.select().from(workflowSteps).where(eq(workflowSteps.workflowRunId, id)).all()
+      .map((step) => step.status);
+    beforeEach(() => { sent = []; });
+
+    it("goes once to each conversation, and not again at the next start", async () => {
+      const cutOff = startedRun(STARTED - 60, conversations);
+      const persona = createWorkflowRun({
+        workflowType: "persona", status: "running", parentWorkflowId: cutOff, startedAt: STARTED - 50,
+        config: JSON.stringify({ ...conversations, pipeline: undefined }),
+      }).id;
+      expect(start()).toBe(1);
+      expect(status(persona)).toBe("failed");
+      await vi.waitFor(() => expect(cards(cutOff)).toEqual(["completed", "completed"]));
+      expect(threads()).toEqual(["own", "starting"]);
+      expect(sent[0]!.text).toContain(`Run \`${cutOff}\`: Failed. The reason is on the run page.\n`);
+      expect(start()).toBe(0);
+      expect(threads()).toEqual(["own", "starting"]);
+    });
+
+    it("isn't sent for a run that had ended, or that ends before this start gets to it", () => {
+      seedContact();
+      updateWorkflowRun(startedRun(STARTED - 90, conversations), { status: "completed" });
+      const ending = startedRun(STARTED - 60, conversations);
+      vi.spyOn(backlog, "listProfilePipelineBacklog").mockImplementation(() => {
+        updateWorkflowRun(ending, { status: "completed" });
+        return [];
+      });
+      start();
+      expect(status(ending)).toBe("completed");
+      expect(sent).toEqual([]);
+    });
+
+    it("isn't sent again when an earlier one may have arrived", async () => {
+      const cutOff = startedRun(STARTED - 60, conversations);
+      start(async () => { throw new Error("socket hang up"); });
+      await vi.waitFor(() => expect(cards(cutOff)).toEqual(["pending", "pending"]));
+      db.update(workflowRuns).set({ status: "running" }).where(eq(workflowRuns.id, cutOff)).run();
+      expect(start()).toBe(1);
+      expect(threads()).toEqual(["own", "starting"]);
+    });
+
+    it("doesn't hold up the start when RealTimeX gives no answer", async () => {
+      const runs = [startedRun(STARTED - 60, conversations), startedRun(STARTED - 50, conversations)];
+      // The answer never comes, and the call has returned all the same with every run ended.
+      expect(start(() => new Promise(() => {}))).toBe(2);
+      expect(runs.map(status)).toEqual(["failed", "failed"]);
+      await vi.waitFor(() => expect(threads()).toEqual(["own", "own", "starting", "starting"]));
+    });
   });
 
   it("starts nothing itself", () => {

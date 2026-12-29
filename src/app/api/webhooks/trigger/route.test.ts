@@ -55,12 +55,12 @@ describe("POST /api/webhooks/trigger", () => {
     };
 
     it("gets the run's completion report", async () => {
-      const { run } = await trigger(thread);
+      const { run } = await trigger({ ...thread, _replyThread: { workspaceSlug: "other", threadSlug: "unchecked" } });
       const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ success: true })));
       const env = { RTX_APP_ID: "app", RTX_API_BASE_URL: "http://127.0.0.1:3001" };
 
       await expect(
-        postWorkflowCompletionThreadMessage(run, { status: "completed" }, env, fetchImpl as typeof fetch),
+        postWorkflowCompletionThreadMessage(run, env, fetchImpl as typeof fetch),
       ).resolves.toMatchObject({ posted: true });
       expect(fetchImpl).toHaveBeenCalledTimes(1);
       expect(fetchImpl).toHaveBeenCalledWith(

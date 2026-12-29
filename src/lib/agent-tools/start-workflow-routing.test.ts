@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   ensureRtxWorkspace: vi.fn(),
   getOrCreateTemplateThread: vi.fn(),
   appendRtxThreadMessage: vi.fn(),
+  getRtxThread: vi.fn(),
 }));
 
 vi.mock("@/lib/rtx/env", async (importOriginal) => ({
@@ -25,6 +26,7 @@ vi.mock("@/lib/agents/run-template-via-rtx", async (importOriginal) => ({
 vi.mock("@/lib/rtx/cli-provisioning", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/rtx/cli-provisioning")>(),
   ensureRtxWorkspace: mocks.ensureRtxWorkspace,
+  getRtxThread: mocks.getRtxThread,
 }));
 
 vi.mock("@/lib/rtx/template-thread", async (importOriginal) => ({
@@ -230,6 +232,58 @@ describe("start_workflow routing (#612)", () => {
       remainingBacklog: 1,
     });
     expect(getPendingProfilePipelineDrainJobId(template.id)).toBeNull();
+  });
+
+  it.each([["ends", "Completed."], ["breaks off", "Failed. The reason is on the run page."]])(
+    "a pipeline run that %s reports once to its conversation and to the caller's (#556)", async (how, state) => {
+      mocks.embedded = true;
+      mocks.getRtxThread.mockResolvedValue({ presence: "exists" });
+      const template = createPipelineTemplate();
+      const contact = createContact({ name: "Lee Probe", platform: "x", platformUserId: "lee" });
+      stubPipelineSteps();
+      if (how === "breaks off") {
+        vi.spyOn(PIPELINE_STEP_HANDLERS, "generate_persona").mockRejectedValue(new Error("Lee Probe can't be read"));
+      }
+      const statusWhenSent: Array<string | undefined> = [];
+      mocks.appendRtxThreadMessage.mockImplementation(async ({ message }: { message: string }) => {
+        const id = /^Run `(.+?)`: /m.exec(message)?.[1];
+        if (id) statusWhenSent.push(getWorkflowRun(id)?.status);
+        return { success: true };
+      });
+      const answer = await handleStartWorkflow({
+        templateId: template.id, targetContactIds: [contact.id], replyThread: { threadSlug: "caller" },
+      });
+      expect(answer).toMatchObject({ replyThread: { reportGoesTo: "reply_thread" } });
+      await vi.waitFor(() => expect(statusWhenSent).toHaveLength(2));
+
+      const sent = mocks.appendRtxThreadMessage.mock.calls.map(([input]) => input as { threadSlug: string; message: string });
+      const reports = sent.filter(({ message }) => message.includes("This is a report from Signals."));
+      expect(reports.map(({ threadSlug }) => threadSlug)).toEqual(["pipeline-thread", "caller"]);
+      for (const { message } of reports) expect(message).toContain(`Run \`${answer.runId}\`: ${state}\n`);
+      expect(statusWhenSent).toEqual(Array(2).fill(how === "ends" ? "completed" : "failed"));
+      expect(sent.filter(({ threadSlug }) => threadSlug === "caller")).toHaveLength(1);
+      expect(JSON.stringify(sent)).not.toContain("Lee Probe");
+    });
+
+  it.each([
+    ["outside RealTimeX", false],
+    ["when the run can't set up its own conversation", true],
+  ])("a pipeline run starts without `replyThread` in the answer and without a report %s (#556)", async (_, embedded) => {
+    mocks.embedded = embedded;
+    mocks.ensureRtxWorkspace.mockRejectedValue(new Error("RealTimeX doesn't answer"));
+    const template = createPipelineTemplate();
+    const contact = createContact({ name: "Lee Probe", platform: "x", platformUserId: "lee" });
+    stubPipelineSteps();
+    const answer = await handleStartWorkflow({
+      templateId: template.id, targetContactIds: [contact.id], replyThread: { threadSlug: "caller" },
+    });
+    expect(answer).toMatchObject({ runId: expect.any(String), status: "running" });
+    expect(answer).not.toHaveProperty("replyThread");
+    expect(answer).not.toHaveProperty("threadPath");
+    await vi.waitFor(() => expect(getWorkflowRun(answer.runId as string)?.status).toBe("completed"));
+    expect(mocks.getRtxThread).not.toHaveBeenCalled();
+    expect(mocks.appendRtxThreadMessage).not.toHaveBeenCalled();
+    expect(mocks.ensureRtxWorkspace).toHaveBeenCalledTimes(embedded ? 1 : 0);
   });
 
   it("refuses explicit scheduleDrain before recording a pipeline run", async () => {

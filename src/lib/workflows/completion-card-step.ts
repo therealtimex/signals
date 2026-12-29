@@ -9,10 +9,11 @@ import { parseTemplateConfig } from "@/lib/workflows/template-config";
 export const COMPLETION_CARD_TOOL = "completion_card";
 
 const inputSchema = z.object({
-  /** `correction` follows a report that said the run had failed. */
+  /** `correction` follows a report that said the run had failed, when its agent reports after all. */
   kind: z.enum(["report", "correction"]),
   /** The thread that started the run, or the run's own. */
   thread: z.enum(["reply_thread", "run_thread"]),
+  /** The report said "failed", and Signals had ended the run so: an agent may still report. */
   saidWatchdogFailed: z.boolean(),
   /** The state of the run that the report names. */
   runStatus: z.string().optional(),

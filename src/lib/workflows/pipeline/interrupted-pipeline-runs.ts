@@ -7,6 +7,8 @@ import {
   withoutScoreLimit,
 } from "@/lib/db/queries/profile-pipeline-backlog";
 import { personaJobs, workflowRuns } from "@/lib/db/schema";
+import type { EnvLike } from "@/lib/rtx/env";
+import { postWorkflowCompletionThreadMessage } from "@/lib/rtx/workflow-completion-thread";
 import { runAgainAdvice, withContinuation } from "@/lib/workflows/pipeline/pipeline-chain";
 
 /** A run of a pipeline template, as opposed to a run of an agent. */
@@ -53,10 +55,13 @@ function countLeft(run: typeof workflowRuns.$inferSelect, filters: ProfilePipeli
 
 /**
  * End the pipeline runs that a former server process left running (#183). They work inside the
- * server, so nobody goes on with them, and one of them would refuse every later start.
+ * server, so nobody goes on with them, and one of them would refuse every later start. Each run that
+ * this call ends sends its report (#556); the start of Signals doesn't wait for that.
  */
 export function failInterruptedPipelineRuns(
   processStartedAt = Math.floor(Date.now() / 1000 - process.uptime()),
+  env: EnvLike = process.env,
+  fetchImpl: typeof fetch = fetch,
 ): number {
   // Whole seconds: a run of the second in which this process started may be its own.
   const interrupted = db.select().from(workflowRuns)
@@ -69,7 +74,8 @@ export function failInterruptedPipelineRuns(
   const end = (id: string, errors: string[], result?: string) => db.update(workflowRuns)
     .set({ status: "failed", completedAt: now, updatedAt: now, errors: JSON.stringify(errors), result })
     .where(and(eq(workflowRuns.id, id), eq(workflowRuns.status, "running")))
-    .run();
+    .run().changes > 0;
+  const ended: typeof interrupted = [];
   for (const run of interrupted) {
     const config = JSON.parse(run.config!) as StoredConfig;
     const left = config.explicit
@@ -78,9 +84,10 @@ export function failInterruptedPipelineRuns(
     const advice = left === 0 || config.explicit ? ""
       : ` ${left === 1 ? "1 contact still needs" : `${left} contacts still need`} profile work. ${runAgainAdvice(config.filters)}`;
     const reason = "Signals was closed or restarted during this run.";
-    end(run.id, [...storedErrors(run.errors), reason], withContinuation(run.result, {
+    const isEnded = end(run.id, [...storedErrors(run.errors), reason], withContinuation(run.result, {
       outcome: "stopped", remaining: left, message: `${reason}${advice}`,
     }));
+    if (isEnded) ended.push(run);
   }
 
   // The persona that was being written. One with a job belongs to a RealTimeX agent that may still answer.
@@ -95,5 +102,6 @@ export function failInterruptedPipelineRuns(
   for (const run of personaRuns) {
     end(run.id, ["Signals was closed or restarted while this persona was written."]);
   }
+  for (const run of ended) void postWorkflowCompletionThreadMessage(run, env, fetchImpl);
   return interrupted.length;
 }

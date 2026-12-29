@@ -41,7 +41,7 @@ it("corrects a report about a lost run only once its agent has reported, and onl
   });
 
   const report = () =>
-    postWorkflowCompletionThreadMessage(getWorkflowRun(run.id)!, { status: "failed" }, RTX_ENV, fetchImpl);
+    postWorkflowCompletionThreadMessage(getWorkflowRun(run.id)!, RTX_ENV, fetchImpl);
   await report();
   await report();
   await report();

@@ -19,6 +19,7 @@ import {
 import { RUN_THREAD_CONFIG_KEY } from "@/lib/rtx/run-thread-record";
 import { WAITING_RUN_CONFIG_KEY } from "@/lib/rtx/waiting-run-record";
 import { resultKeepingNurtureDecisions } from "@/lib/db/queries/nurture-decision-result";
+import { COMPLETION_CARD_TOOL } from "@/lib/workflows/completion-card-step";
 import { workflowRunStatusesThatMayBecome } from "@/lib/db/queries/workflow-run-status";
 
 // ── Workflow Runs ──────────────────────────────
@@ -260,12 +261,15 @@ export function listActiveUncertainScopeHoldRuns(): WorkflowRun[] {
     .all();
 }
 
-/** Unix seconds of the newest step recorded for a run, or null when it has none. */
+/**
+ * Unix seconds of the newest step recorded for a run, or null when it has none. The report that Signals
+ * sends at the end doesn't count: it is no sign of the agent.
+ */
 export function getLatestWorkflowStepCreatedAt(workflowRunId: string): number | null {
   const row = db
     .select({ createdAt: sql<number | null>`max(${workflowSteps.createdAt})` })
     .from(workflowSteps)
-    .where(eq(workflowSteps.workflowRunId, workflowRunId))
+    .where(and(eq(workflowSteps.workflowRunId, workflowRunId), sql`${workflowSteps.tool} IS NOT ${COMPLETION_CARD_TOOL}`))
     .get();
   return typeof row?.createdAt === "number" ? row.createdAt : null;
 }

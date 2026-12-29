@@ -17,6 +17,7 @@ import {
   RELATIONSHIP_GOAL_ENUM,
   RELATIONSHIP_GOAL_STATUS_ENUM,
 } from "@/lib/relationship-goals";
+import { INVALID_REPLY_THREAD, REPLY_THREAD_DESCRIPTION, replyThreadSchema } from "@/lib/rtx/reply-thread";
 import { NURTURE_OBSERVED_FACTS, NURTURE_STEPS } from "@/lib/workflows/nurture-next-step";
 
 const funnelStage = z.enum([
@@ -693,6 +694,7 @@ export const startWorkflowSchema = z.object({
   freshThread: z.boolean().optional().describe(
     "Leave it out: agent runs of a template normally share its thread and go one after the other, so this run normally waits while an agent still works on another one. true gives this run a new thread of its own, where an agent can work at the same time. Set it only when the person asks for a separate conversation.",
   ),
+  replyThread: replyThreadSchema.optional().catch(INVALID_REPLY_THREAD).describe(REPLY_THREAD_DESCRIPTION),
   parentWorkflowId: z.string().optional(),
   targetContactIds: z.array(z.string().min(1)).optional(),
 });

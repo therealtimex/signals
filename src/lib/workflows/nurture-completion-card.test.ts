@@ -15,7 +15,7 @@ import { logInteraction } from "@/lib/db/queries/interactions";
 import { ensureBrowserConnection, registerPlatformTarget } from "@/lib/db/queries/platform-targets";
 import { createTemplate } from "@/lib/db/queries/workflow-templates";
 import { createWorkflowRun, getWorkflowRun, updateWorkflowRun } from "@/lib/db/queries/workflows";
-import { contacts, contentItems, contentPosts, interactions, platformAccounts, variants, workflowRuns } from "@/lib/db/schema";
+import { contacts, contentItems, contentPosts, interactions, launches, platformAccounts, variants, workflowRuns } from "@/lib/db/schema";
 import { seedNurtureProposalFixture } from "@/lib/db/seed-fixtures/nurture-proposals";
 import { projectOwnerConnectedTo } from "@/lib/graph/relationship-edges";
 import { resetPersonalityStore } from "@/lib/personality/store-paths";
@@ -326,7 +326,7 @@ describe("the report of a nurture run", () => {
     expect(card.split("\n").slice(0, 3)).toEqual([
       "**Contact Relationship Nurture: corrected report**",
       "This is a report from Signals. It asks for nothing.",
-      "An earlier message about this run said that it had failed because its agent didn't report back. The agent has reported since, and this report replaces that message.",
+      "An earlier message about this run said that it had failed. Its agent has reported since, and this report replaces that message.",
     ]);
   });
 });
@@ -411,6 +411,16 @@ describe("the proposals in the report", () => {
     db.update(variants).set({ status: "rejected" }).where(eq(variants.id, listWorkflowRunProposals(runId).proposals[1]!.variantId)).run();
     patchWriting(listWorkflowRunProposals(runId).proposals[2]!.variantId, { units: "broken" });
     expect(proposals()).toBe("Proposals: 3 (1 blocked, can't be read; 1 rejected; 1 sending failed).");
+  });
+
+  it("aren't counted when their launch is private, in the report of any workflow", async () => {
+    const { workflowRunId: runId } = await runWithDrafts();
+    const { buildRunReport } = await import("@/lib/workflows/run-report");
+    const otherText = () => buildRunReport({ ...getWorkflowRun(runId)!, status: "completed", config: "{}" });
+    expect(otherText()).toContain("3 drafts wait for approval in Signals.");
+    db.update(launches).set({ scope: "local_only" }).run();
+    expect(lineOf(cardOf(runId), "Proposals:")).toEqual(["Proposals: none."]);
+    expect(otherText()).not.toMatch(/draft|launch/i);
   });
 
   it("carry a note when a newer shared entry came after the decision, and none for a private one", async () => {
