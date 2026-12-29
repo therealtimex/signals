@@ -1445,7 +1445,7 @@ platform didn't send keeps its last value, so look at `latestMetrics.readAt` bef
 - A time in Unix seconds: the number was read then. It can be older than `snapshotAt`, the time of the row.
 - `null` for a number: it was stored without a time of reading, as from an X archive or by an earlier
   version. A 0 can then also mean that it was never read.
-- No entry for a number: it was never read, and its 0 means nothing.
+- No entry for a number: no reading of it is stored, and its 0 means nothing.
 - `readAt: null`: nothing is known about the times of this row. `snapshotAt` says when it was stored.
 
 `create_content_draft` accepts one value from the canonical 12-platform registry and stores one

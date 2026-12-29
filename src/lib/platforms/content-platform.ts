@@ -203,7 +203,7 @@ type ShownCounterKey = EngagementMetricKey | "impressions";
 export interface EngagementMetric {
   key: ShownCounterKey;
   label: string;
-  /** null: never read. */
+  /** null: no reading of it is stored. */
   value: number | null;
 }
 
@@ -213,7 +213,7 @@ type StoredCounter =
 
 /**
  * When the counters of a snapshot row were read: a time in Unix seconds, null for a value stored
- * without one, and no key for a counter that was never read, whose 0 says nothing.
+ * without one, and no key for a counter without a stored reading, whose 0 says nothing.
  */
 export type CounterTimes = Partial<Record<StoredCounter, number | null>>;
 
@@ -310,7 +310,7 @@ export function readNumbersOfPost(post: {
 
 /**
  * The counters to show for a content item: its newest snapshot or, for a post without one, the
- * numbers stored with the post. A counter that was never read is left out. Replies are stored in the
+ * numbers stored with the post. A counter without a stored reading is left out. Replies are stored in the
  * `comments` column.
  */
 export function resolveEngagementSnapshot(item: {
@@ -333,7 +333,7 @@ export function resolveEngagementSnapshot(item: {
 /**
  * Engagement counters worth rendering for a platform.
  *
- * Known platforms get their own counters, with null for one that was never read, so a fresh
+ * Known platforms get their own counters, with null for one without a stored reading, so a fresh
  * post still shows the shape of its metrics. Unknown platforms fall back to whatever the
  * snapshot actually carries. With `views`, the views follow where they are known.
  */

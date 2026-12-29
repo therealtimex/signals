@@ -561,13 +561,15 @@ export function upsertEngagementMetrics(
     const last: Partial<EngagementMetricsRecord> = lastRow ?? countersStoredWithPost(contentPostId);
     const counters: Partial<EngagementMetricsRecord> = {};
     for (const key of ENGAGEMENT_METRIC_KEYS) counters[key] = reported[key] ?? last[key];
-    const row = { id: nanoid(), snapshotAt: Math.floor(Date.now() / 1000) };
+    const now = Math.floor(Date.now() / 1000);
+    // The new row is the newest one, also when the computer's clock was set back.
+    const row = { id: nanoid(), snapshotAt: Math.max(now, lastRow?.snapshotAt ?? 0) };
     db.insert(engagementMetrics).values({ ...row, contentPostId, ...counters }).run();
 
     const times: CounterTimes = {};
     for (const key of ENGAGEMENT_METRIC_KEYS) {
       const isReported = typeof reported[key] === "number";
-      if (isReported) times[key] = readNow ? row.snapshotAt : null;
+      if (isReported) times[key] = readNow ? now : null;
       else if (lastRow?.readAt) times[key] = lastRow.readAt[key];
       else if (last[key] !== undefined) times[key] = null;
     }

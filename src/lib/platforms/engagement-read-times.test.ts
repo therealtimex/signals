@@ -128,6 +128,19 @@ describe.each([
     expect((await page()).numbers).toEqual(["Likes: 6", ...numbers.slice(1)]);
   });
 
+  it("has the newest numbers, also when the computer's clock was set back", async () => {
+    publish();
+    await read({ like_count: 5 });
+    const earlier = MONDAY - 3600, others = ["Replies: not read", "Retweets: not read", "Quotes: not read"];
+    onDay(earlier);
+    await read({ like_count: 6 });
+    expect(await page()).toEqual({ numbers: ["Likes: 6", ...others], reading: `Numbers read ${said(earlier)}` });
+    expect((await tool()).latestMetrics).toMatchObject({ likes: 6, snapshotAt: MONDAY, readAt: { likes: earlier } });
+    onDay(TUESDAY);
+    await read({ like_count: 7 });
+    expect(await page()).toEqual({ numbers: ["Likes: 7", ...others], reading: `Numbers read ${said(TUESDAY)}` });
+  });
+
   it("gives the time when the same numbers were saved without one in the same second", async () => {
     publish();
     upsertEngagementMetrics(post().id, { likes: 5 });
