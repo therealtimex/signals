@@ -110,7 +110,7 @@ export const queryContactsSchema = z.object({
   search: z.string().optional(),
   email: z.string().min(1).optional(),
   person: personAtAddress(
-    `With email: who of the people with this address has a name that fits, as create_contact compares it. The response's person is {isAccount: false, found: "contact" | "several" | "none", contactIds}. ${PLANNED_PEOPLE}`,
+    `With email: who of the people with this address has a name that fits, as create_contact compares it. Whoever has it only as a private address is left out, unless includeLocalOnly is true. The response's person is {isAccount: false, found: "contact" | "several" | "none", contactIds}. ${PLANNED_PEOPLE}`,
   ),
   name: z
     .string()
@@ -254,7 +254,7 @@ export const resolvePlatformClaimSchema = z.object({
     "The person's name. When the account is unclaimed, the response lists existing contacts with the same name (as query_contacts name compares it) in possibleDuplicates, e.g. one imported without identities (#622).",
   ),
   person: personAtAddress(
-    `For gmail: the person, with the platformUserId and platformHandle that create_contact would get. The response's person is {isAccount, found: "contact" | "several" | "none", contactIds}: who of the people with this address or handle has a name that fits. isAccount says that the ID is one person's account, so a claimant counts whatever the name. ${PLANNED_PEOPLE}`,
+    `For gmail: the person, with the platformUserId and platformHandle that create_contact would get. The response's person is {isAccount, found: "contact" | "several" | "none", contactIds}: who of the people with this address or handle has a name that fits. Whoever has it only as a private address is left out. isAccount says that the ID is one person's account, so a claimant counts whatever the name. ${PLANNED_PEOPLE}`,
   ),
 });
 

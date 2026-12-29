@@ -21,6 +21,6 @@ npx --yes @realtimex/signals-pp-cli@"$CLI_VERSION" health
 npx --yes @realtimex/signals-pp-cli@"$CLI_VERSION" import contacts --file workflow-runs/<runId>/contacts.csv --dedupe --workflow-run-id <runId> --template-id <templateId>
 ```
 
-With `--dedupe`, an email address, or a Gmail account named by an address or handle, only matches a contact whose name fits, because two people can share an address. A row whose name is only an address or "Unknown" goes by the address. Signals compares the names. When it is too old for that, an address counts whatever the name, and `namesNotCompared` in the result counts the rows that it didn't compare.
+With `--dedupe`, an email address, or a Gmail account named by an address or handle, normally only matches a contact whose name fits, because two people can share an address. Digits, `c` with digits and `takeout:…` are IDs of one person's account, whatever the name. A row whose name is only an address or "Unknown" goes by the address. Signals compares the names. When it is too old for that, an address counts whatever the name, and `namesNotCompared` in the result counts the rows with an email address or a "gmail" account whose name it didn't compare.
 
 Do not rely on a stale global `signals-pp-cli` on `PATH` without checking `cliVersion` from `/api/health`.

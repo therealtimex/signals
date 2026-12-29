@@ -266,10 +266,11 @@ output lists each row's outcome, the matched contact and the identity that
 matched.
 
 Two people can share an email address, so an email, and a gmail account
-named by an address or by a handle without an ID, only match a contact whose
-name fits. Signals compares the names. An older Signals doesn't: then an
+named by an address or by a handle without an ID, normally only match a
+contact whose name fits. Digits, c with digits and takeout:… are IDs of one person's
+account, whatever the name. Signals compares the names. An older Signals doesn't: then an
 address counts whatever the name, and "namesNotCompared" counts the rows
-that it didn't compare. A row whose name is only an address or "Unknown"
+with an email address or a gmail account whose name it didn't compare. A row whose name is only an address or "Unknown"
 goes by the address.
 
 --dry-run runs the same read-only lookups and reports the same
