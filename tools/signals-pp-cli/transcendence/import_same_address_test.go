@@ -399,3 +399,44 @@ func runReconcileFile(t *testing.T, file string, into *reconcileSummary) {
 		t.Fatalf("reconcile = %v, %s", err, out)
 	}
 }
+
+func TestAContactGetsTheNameOfTheRowAndThePreviewRemembersIt(t *testing.T) {
+	rows := []contactRow{{Name: "Alice Hill", Email: homeAddress}, {Name: "Carl Moss", Platform: "gmail", PlatformHandle: "hills"}, {Name: "Hill"}, {Name: "Alice Hill"}}
+	person := map[string]any{"name": "Alice Hill", "byAddress": true}
+	for _, dryRun := range []bool{true, false} {
+		store := newPeopleStore(t)
+		store.add("hill", "Hill", homeAddress, false)
+		var planned []string
+		invoke := func(tool string, input map[string]any) (map[string]any, error) {
+			if sent, _ := input["person"].(map[string]any); input["contactId"] != nil && tool == "query_contacts" && sent["name"] == "Alice Hill" {
+				return map[string]any{"contacts": []any{}, "person": map[string]any{"takesName": map[string]any{
+					"name": "Alice Hill", "nameKey": "alice hill", "emails": []any{homeAddress}, "handles": []any{"hills"},
+				}}}, nil
+			}
+			return store.invoke(tool, input)
+		}
+		if dryRun {
+			invoke = dryRunInvoker(invoke, &planned)
+		}
+		summary := newSummary()
+		if err := importContactChunkWithInvoker(rows, true, dryRun, &summary, invoke); err != nil || summary.Failed > 0 {
+			t.Fatalf("import = %v, %v", err, summary.Errors)
+		}
+		if want := `the address and the name fit contact hill, which gets the name "Alice Hill"`; summary.Rows[0].Reason != want {
+			t.Errorf("reason = %q, want %q", summary.Rows[0].Reason, want)
+		}
+		if !dryRun {
+			if len(store.enriches) == 0 || !reflect.DeepEqual(store.enriches[0]["person"], person) {
+				t.Errorf("enrich_contact = %v, want the person %v", store.enriches, person)
+			}
+			continue
+		}
+		want := []map[string]any{{"id": "hill", "takes": []map[string]any{person}}}
+		if got := store.persons[1]["planned"]; !reflect.DeepEqual(got, want) {
+			t.Errorf("planned at the other address = %v, want %v", got, want)
+		}
+		if got := outcomes(summary.Rows)[2:]; got[0] != "new create row:3" || got[1] != "possible_duplicate skip " {
+			t.Errorf("by the name alone = %q, want nobody called Hill any more, and Alice Hill known", got)
+		}
+	}
+}

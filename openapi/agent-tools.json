@@ -147,6 +147,9 @@
                               "name": {
                                 "type": "string"
                               },
+                              "byAddress": {
+                                "type": "boolean"
+                              },
                               "platformUserId": {
                                 "type": "string"
                               },
@@ -163,6 +166,24 @@
                                     },
                                     "name": {
                                       "type": "string"
+                                    },
+                                    "takes": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "name": {
+                                            "type": "string"
+                                          },
+                                          "byAddress": {
+                                            "type": "boolean"
+                                          }
+                                        },
+                                        "required": [
+                                          "name"
+                                        ],
+                                        "additionalProperties": false
+                                      }
                                     }
                                   },
                                   "required": [
@@ -176,7 +197,7 @@
                               "name"
                             ],
                             "additionalProperties": false,
-                            "description": "With email: who of the people with this address has a name that fits, as create_contact compares it. Whoever has it only as a private address is left out, unless includeLocalOnly is true. The response's person is {isAccount: false, found: \"contact\" | \"several\" | \"none\", contactIds}. planned is for a preview: people who will have the address by then, {id, name} for a new one and {id} for a contact."
+                            "description": "With email: who of the people with this address has a name that fits, as create_contact compares it. Whoever has it only as a private address is left out, unless includeLocalOnly is true. The response's person is {isAccount: false, found: \"contact\" | \"several\" | \"none\", contactIds}. With contactId instead: which name enrich_contact would give this contact for the same person. The response's person is then {takesName: {name, nameKey, emails, handles} | null}, with the addresses at which others are compared with that name. planned is for a preview: people who will have the address by then, {id, name} for a new one and {id} for a contact. takes lists the persons, {name, byAddress}, whose name the contact will have been given with enrich_contact by then."
                           },
                           "name": {
                             "type": "string",
@@ -400,6 +421,9 @@
                               "name": {
                                 "type": "string"
                               },
+                              "byAddress": {
+                                "type": "boolean"
+                              },
                               "platformUserId": {
                                 "type": "string"
                               },
@@ -416,6 +440,24 @@
                                     },
                                     "name": {
                                       "type": "string"
+                                    },
+                                    "takes": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "name": {
+                                            "type": "string"
+                                          },
+                                          "byAddress": {
+                                            "type": "boolean"
+                                          }
+                                        },
+                                        "required": [
+                                          "name"
+                                        ],
+                                        "additionalProperties": false
+                                      }
                                     }
                                   },
                                   "required": [
@@ -429,7 +471,7 @@
                               "name"
                             ],
                             "additionalProperties": false,
-                            "description": "For gmail: the person, with the platformUserId and platformHandle that create_contact would get. The response's person is {isAccount, found: \"contact\" | \"several\" | \"none\", contactIds}: who of the people with this address or handle has a name that fits. Whoever has it only as a private address is left out. isAccount says that the ID is one person's account, so a claimant counts whatever the name. planned is for a preview: people who will have the address by then, {id, name} for a new one and {id} for a contact."
+                            "description": "For gmail: the person, with the platformUserId and platformHandle that create_contact would get. The response's person is {isAccount, found: \"contact\" | \"several\" | \"none\", contactIds}: who of the people with this address or handle has a name that fits. Whoever has it only as a private address is left out. isAccount says that the ID is one person's account, so a claimant counts whatever the name. planned is for a preview: people who will have the address by then, {id, name} for a new one and {id} for a contact. takes lists the persons, {name, byAddress}, whose name the contact will have been given with enrich_contact by then."
                           }
                         },
                         "required": [
@@ -1234,6 +1276,22 @@
                           "runId": {
                             "type": "string",
                             "description": "Workflow run responsible for the connection import. A settled run cannot write this signal; an unknown run is NOT_FOUND. Used only with linkedinConnection: true."
+                          },
+                          "person": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "byAddress": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "name"
+                            ],
+                            "additionalProperties": false,
+                            "description": "Who this contact is. A contact without a name, or one called like its address, gets this name. With byAddress: true (the person was found by an email address or a gmail handle, and the name fits), a short name such as \"Hill\" is completed, too. A full name always stays. One that can't be read is ignored."
                           },
                           "company": {
                             "type": "string"

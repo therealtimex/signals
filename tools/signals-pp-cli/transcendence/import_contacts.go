@@ -267,11 +267,15 @@ matched.
 
 Two people can share an email address, so an email, and a gmail account
 named by an address or by a handle without an ID, normally only match a
-contact whose name fits. Digits, c with digits and takeout:… are IDs of one person's
-account, whatever the name. Signals compares the names. An older Signals doesn't: then an
-address counts whatever the name, and "namesNotCompared" counts the rows
-with an email address or a gmail account whose name it didn't compare. A row whose name is only an address or "Unknown"
-goes by the address.
+contact whose name fits. A matched contact without a name gets the row's,
+and a short name such as "Hill" is completed when the address and the name
+fit, so that the next person with the address is somebody else; "reason"
+says so. A full name stays. Digits, c with digits and takeout:… are IDs of
+one person's account, whatever the name. Signals compares the names. An
+older Signals doesn't: then an address counts whatever the name, and
+"namesNotCompared" counts the rows with an email address or a gmail account
+whose name it didn't compare. A row whose name is only an address or
+"Unknown" goes by the address.
 
 --dry-run runs the same read-only lookups and reports the same
 classification, writing nothing; a row that belongs to the person of an
@@ -1634,6 +1638,9 @@ func enrichExistingContact(
 	}
 	if len(row.Tags) > 0 {
 		enrichInput["tags"] = row.Tags
+	}
+	if match.Takes != nil {
+		enrichInput["person"] = match.Takes.person
 	}
 	if len(enrichInput) > 1 {
 		if _, err := invoke("enrich_contact", enrichInput); err != nil {

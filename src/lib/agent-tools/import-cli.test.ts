@@ -29,6 +29,8 @@ const OTHER = "office@hill-family.example";
 const at = (name: string, email = HOME, more: Row = {}): Row => ({ name, email, ...more });
 const gmail = (name: string, handle: string): Row => ({ name, platform: "gmail", platform_handle: handle });
 const outcome = ({ outcome, action }: RowReport) => `${outcome} ${action}`;
+/** The words of a reason in any order: a conflict can list its contacts in another one. */
+const wordsOf = (reason = "") => reason.split(/[\s,;]+/).sort();
 
 let server: Server;
 let dir: string;
@@ -62,9 +64,9 @@ async function importRows(rows: Row[]): Promise<Report> {
   const created = new Map(real.rows.map((row) => [`row:${row.row}`, row.contactId]));
   const inPreview = (row: RowReport) => {
     const contactId = created.get(row.contactId ?? "") ?? row.contactId ?? (row.action === "create" ? created.get(`row:${row.row}`) : undefined);
-    return [outcome(row), contactId, row.reason?.replace(/row:\d+/g, (id) => created.get(id) ?? id)];
+    return [outcome(row), contactId, wordsOf(row.reason?.replace(/row:\d+/g, (id) => created.get(id) ?? id))];
   };
-  const done = real.rows.map((row) => [outcome(row), row.contactId, row.reason]);
+  const done = real.rows.map((row) => [outcome(row), row.contactId, wordsOf(row.reason)]);
   expect(preview.rows.map(inPreview)).toEqual(done);
   expect(reconciled.rows.map(inPreview)).toEqual(done);
   expect([preview.created, preview.enriched, preview.skipped, preview.failed]).toEqual([real.created, real.enriched, real.skipped, 0]);
@@ -97,15 +99,17 @@ describe.runIf(isAsked)("the import of signals-pp-cli", () => {
   afterAll(async () => {
     await new Promise((resolve) => server.close(resolve));
     rmSync(dir, { recursive: true, force: true });
+    // Windows can't remove the data dir while the database is open.
+    (await import("@/lib/db/client")).sqlite.close();
   });
   beforeEach(resetCoreTables);
 
   it.each<[string, string[], Row[], string[]]>([
     ["a contact called like its address", [HOME], [at("Alice Hill"), at("Bob Hill"), at("Alice Hill")], ["Alice Hill", "Bob Hill"]],
     ["a contact called Unknown", ["Unknown"], [at("Alice Hill"), at("Bob Hill")], ["Alice Hill", "Bob Hill"]],
-    ["a last name", ["Hill"], [at("Alice Hill"), at("Bob Hill"), at("Hill")], ["Alice Hill", "Bob Hill"]],
+    ["a last name", ["Hill"], [at("Alice Hill"), at("Bob Hill"), at("A. Hill")], ["Alice Hill", "Bob Hill"]],
     ["an initial", ["B. Hill"], [at("Brian Hill"), at("Bob Hill")], ["Bob Hill", "Brian Hill"]],
-    ["a suffix", ["Hill Jr."], [at("Bob Hill"), at("Bob Hill Sr.")], ["Bob Hill Jr.", "Bob Hill Sr."]],
+    ["a suffix", ["Hill Jr."], [at("Bob Hill"), at("Carl Hill")], ["Bob Hill Jr.", "Carl Hill"]],
     ["a full name", ["Alice Hill"], [at("A. Hill"), at("Alice M. Hill"), at("Bob Hill")], ["Alice Hill", "Bob Hill"]],
     ["names that say no more", ["Hill"], [at("Hill"), at(HOME), at("Unknown"), at("Alice (Acme)")], ["Alice (Acme)", "Hill"]],
     ["nobody: the file has the short name", [], [at("Hill"), at("Alice Hill"), at("Bob Hill"), at("A. Hill")], ["Alice Hill", "Bob Hill"]],
@@ -125,9 +129,9 @@ describe.runIf(isAsked)("the import of signals-pp-cli", () => {
 
   it("the report says which name a contact gets", async () => {
     const { id } = createContact({ name: "Hill", email: HOME });
-    const { rows } = await importRows([at("Alice Hill"), at("Bob Hill")]);
+    const { rows } = await importRows([at("Alice Hill"), at("Bob Hill"), at("Hill")]);
     expect(rows[0]).toMatchObject({ outcome: "match", contactId: id, reason: `the address and the name fit contact ${id}, which gets the name "Alice Hill"` });
-    expect(outcome(rows[1]!)).toBe("new create");
+    expect(rows.slice(1).map(outcome)).toEqual(["new create", "conflict skip"]);
   });
 
   it("a contact that is found by one address is somebody at its other address, too", async () => {
@@ -148,16 +152,23 @@ describe.runIf(isAsked)("the import of signals-pp-cli", () => {
     add("Reed", "eve_reed", OTHER);
     const { rows } = await importRows([
       { name: "Alice Hill", platform: "x", platform_user_id: "alicehill" }, at("Bob Hill"),
-      { name: "Eve Reed", platform: "x", platform_user_id: "eve_reed" },
+      { name: "Eve Reed", platform: "x", platform_user_id: "eve_reed" }, at("Eve Reed", OTHER, { platform: "x", platform_user_id: "eve_reed" }),
     ]);
-    expect(rows.map(outcome)).toEqual(["match update", "new create", "match update"]);
+    expect(rows.map(outcome)).toEqual(["match update", "new create", "match update", "match update"]);
     expect(allNames()).toEqual(["Alice Hill", "Bob Hill", "Reed"]);
   });
 
-  it("a later row without an address is compared with the name that a contact got, not with the one before", async () => {
-    createContact({ name: "Hill", email: HOME });
-    const { rows } = await importRows([at("Alice Hill"), { name: "Alice Hill" }, { name: "Hill" }]);
-    expect(rows.map(outcome)).toEqual(["match update", "possible_duplicate skip", "new create"]);
+  it("somebody who got a name comes before a contact without one", async () => {
+    const [first] = [HOME, HOME].map((name) => createContact({ name, email: HOME }).id);
+    createIdentity({ contactId: first!, platform: "x", platformUserId: "alicehill" });
+    const { rows } = await importRows([{ name: "Alice Hill", platform: "x", platform_user_id: "alicehill" }, at("Hill")]);
+    expect(rows.map((row) => row.contactId)).toEqual([first, first]);
+  });
+
+  it.each(["Signals", "the file"])("a later row without an address is compared with the name that a contact got, not with the one it had in %s", async (where) => {
+    if (where === "Signals") createContact({ name: "Hill", email: HOME });
+    const { rows } = await importRows([...(where === "Signals" ? [] : [at("Hill")]), at("Alice Hill"), { name: "Alice Hill" }, { name: "Hill" }]);
+    expect(rows.slice(-3).map(outcome)).toEqual(["match update", "possible_duplicate skip", "new create"]);
     expect(allNames()).toEqual(["Alice Hill", "Hill"]);
   });
 

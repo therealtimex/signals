@@ -9,7 +9,7 @@ import { resetCoreTables } from "@/test/db";
 import { allNames, HOME, wholeState } from "@/test/shared-address";
 
 type Person = { isAccount: boolean; found: string; contactIds: string[]; takesName?: Taken | null };
-type Taken = { name: string; nameKey: string; addresses: string[] };
+type Taken = { name: string; nameKey: string; emails: string[]; handles: string[] };
 type Answer = { fieldsUpdated?: string[]; claimed?: boolean; claimant?: { contactId?: string }; total?: number; person?: Person; isExisting?: boolean; id: string; emailAlreadyKnown?: { reason: string } };
 const call = (tool: string, input: object) => invokeAgentTool(tool, input) as Promise<Answer>;
 
@@ -173,8 +173,9 @@ describe("a contact whose name doesn't say who it is", () => {
     const { id } = createContact({ name: "Unknown", channels: [{ channelType: "email", value: HOME }, { channelType: "email", value: "secret@hill.example", scope: "local_only" }] });
     createIdentity({ contactId: createContact({ name: "Carl Moss" }).id, platform: "gmail", platformUserId: "hillfamily" });
     createIdentity({ contactId: id, platform: "gmail", platformUserId: sharedAccountId("hillfamily", id), platformHandle: "hillfamily" });
+    createIdentity({ contactId: id, platform: "gmail", platformUserId: "c101", platformHandle: "office@hill.example" });
     const { person } = await call("query_contacts", { contactId: id, person: { name: "Alice Hill" } });
-    expect(person).toEqual({ takesName: { name: "Alice Hill", nameKey: "alice hill", addresses: [HOME, "hillfamily"] } });
+    expect({ ...person, takesName: { ...person!.takesName, handles: person!.takesName!.handles.toSorted() } }).toEqual({ takesName: { name: "Alice Hill", nameKey: "alice hill", emails: [HOME], handles: ["hillfamily", "office@hill.example"] } });
     expect(await call("query_contacts", { contactId: "nobody", person: { name: "Alice Hill" } })).not.toHaveProperty("person");
   });
 

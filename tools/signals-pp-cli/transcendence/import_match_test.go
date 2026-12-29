@@ -293,7 +293,8 @@ func TestImportMatchesRowBySecondaryIdentityInsteadOfCreating(t *testing.T) {
 	if summary.Failed != 0 || summary.Conflicts != 0 || summary.Enriched != 1 {
 		t.Fatalf("summary = %+v", summary)
 	}
-	wantCalls := []string{"resolve_platform_claim", "resolve_platform_claim", "upsert_contact_identity"}
+	// The match is asked once whether it gets the row's name.
+	wantCalls := []string{"resolve_platform_claim", "resolve_platform_claim", "query_contacts", "upsert_contact_identity"}
 	if !reflect.DeepEqual(f.calls, wantCalls) {
 		t.Fatalf("calls = %#v, want %#v", f.calls, wantCalls)
 	}

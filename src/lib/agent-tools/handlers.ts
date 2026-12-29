@@ -101,12 +101,13 @@ import { searchDuplicates } from "@/lib/contacts/dedupe/detect";
 import { MergeContactsError, mergeContacts, mergedIntoContactId, resolveSurvivingContactId } from "@/lib/contacts/dedupe/merge";
 import { isSameCompanyName, normalizePersonName, personNameKey, orgNameKey } from "@/lib/contacts/dedupe/normalize";
 import { validateChannelSync } from "@/lib/db/queries/contact-channel-writes";
+import { listContactChannels } from "@/lib/db/queries/contact-channels";
 import { validateEmploymentSync } from "@/lib/db/queries/contact-employment-writes";
 import {
-  contactsWithChannel, createCardMatcher, holdersOfSharedId, isGmailAddress, personAt, plannedContact, sharedAccountId, type KnownContact, type MergedNames,
+  contactsWithChannel, createCardMatcher, createMergedNames, holdersOfSharedId, isGmailAddress, personAt, plannedContact, sharedAccountId, type KnownContact, type MergedNames,
 } from "@/lib/platforms/gmail/find-known-contact";
 import { fullNameOf, hasRealName, isSameName, namesFit, type PersonName } from "@/lib/platforms/gmail/same-person";
-import { takeNameOf } from "@/lib/platforms/gmail/update-known-contact";
+import { takeNameOf, withNameOf } from "@/lib/platforms/gmail/update-known-contact";
 import {
   PARENT_RUN_CANCELLED,
   dispatchWorkflowCascade,
@@ -522,7 +523,7 @@ export async function handleQueryContacts(input: z.infer<typeof queryContactsSch
       total: result.total,
       ...(input.person && input.email?.includes("@")
         ? { person: { isAccount: false, ...findPersonAt(input.person, [input.email.trim()], !input.includeLocalOnly) } }
-        : {}),
+        : input.person && input.contactId ? nameFromPerson(input.contactId, input.person, !input.includeLocalOnly) : {}),
       ...(nameKey === undefined ? {} : { nameKey }),
       ...(notes.length > 0 ? { note: notes.join(" ") } : {}),
       contacts: result.data.map((c) => ({
@@ -578,14 +579,34 @@ type SentPerson = NonNullable<z.infer<typeof resolvePlatformClaimSchema>["person
  * Whom `create_contact` would find at these addresses by the name; with `sharedOnly`, without those who have it only as a private one.
  * Only reads. A handle has no index, so each address goes through the "gmail" accounts. Whoever asks for many people gives the same `merged` each time, because that goes through all contacts once.
  */
-export function findPersonAt({ name, planned }: SentPerson, addresses: Iterable<string>, sharedOnly: boolean, merged?: MergedNames) {
+export function findPersonAt({ name, planned }: SentPerson, addresses: Iterable<string>, sharedOnly: boolean, merged: MergedNames = createMergedNames()) {
   let several: string[] = [];
   for (const address of addresses) {
-    const { contact, fitting } = findNameAtAddress({ name: fullNameOf({ name }) || name }, peopleAt(address, planned), { sharedOnly, merged });
+    const { contact, fitting } = findNameAtAddress({ name: fullNameOf({ name }) || name }, peopleAt(address, planned, merged), { sharedOnly, merged });
     if (contact) return { found: "contact", contactIds: [contact.id] };
     if (several.length === 0) several = fitting.map(({ id }) => id);
   }
   return { found: several.length > 0 ? "several" : "none", contactIds: several };
+}
+
+/**
+ * Which name `enrich_contact` gives a contact for this person, and at which addresses others are compared with it then; with
+ * `sharedOnly`, without the private ones. Only reads.
+ */
+function nameFromPerson(contactId: string, { name, byAddress, planned = [] }: SentPerson, sharedOnly: boolean) {
+  const { otherNames } = createCardMatcher();
+  const [contact] = plannedPeople([planned.find(({ id }) => id === contactId) ?? { id: contactId }], otherNames);
+  if (!contact) return {};
+  const named = withNameOf(contact, { name }, otherNames, byAddress === true);
+  if (named.name === contact.name) return { person: { takesName: null } };
+  const emails = listContactChannels(contactId).flatMap((one) =>
+    one.channelType === "email" && !(sharedOnly && one.scope !== "shared") ? [one.valueNormalized] : []);
+  const handles = (contact.identities ?? []).flatMap(({ platform, platformUserId, platformHandle }) => {
+    if (platform !== "gmail") return [];
+    const [id, handle] = [bareAccount(platformUserId).replace(`#${contactId}`, ""), bareAccount(platformHandle ?? undefined)];
+    return [...(GOOGLE_ACCOUNT_ID.test(id) ? [] : [id]), ...(isGmailAddress(handle) ? [handle] : [])];
+  });
+  return { person: { takesName: { name: named.name, nameKey: exactPersonNameKey(named.name), emails, handles: [...new Set(handles)] } } };
 }
 
 /** The same for a "gmail" account, with its ID and handle as `create_contact` would get them. */
@@ -873,6 +894,13 @@ export function sharedGmailId(input: SentAccount): string | undefined {
 const sharedGmailIn = (channel: { channelType: string; value: string }) =>
   channel.channelType === "gmail" ? sharedGmailId({ platform: "gmail", platformHandle: channel.value }) : undefined;
 
+/** The ID of the contact's "gmail" account that has this address only as its handle, unless another one has it as the ID. */
+function accountWithHandle({ id, identities }: ContactDTO, address: string): string | undefined {
+  const accounts = identities.filter((one) => one.platform === "gmail");
+  if (accounts.some((one) => one.platformUserId === sharedAccountId(address, id))) return undefined;
+  return accounts.find((one) => one.platformHandle === address)?.platformUserId;
+}
+
 /** Where people are looked up by name for a "gmail" account: its address or handle, and the address that comes next to an ID. */
 export function gmailAddressesOf(input: SentAccount): Set<string> {
   const handle = input.platform === "gmail" ? bareAccount(input.platformHandle) : "";
@@ -916,33 +944,43 @@ function storable<T extends { id?: string }>(
   return kept?.length === 0 ? undefined : kept;
 }
 
-type AtAddress = { email: string; holders: KnownContact[]; listed: (found: ContactDTO[]) => ContactDTO[] };
+/** The people of a preview, with the names that they will have by then: `takes` are those whose name was given to them, in this order. */
+function plannedPeople(planned: NonNullable<SentPerson["planned"]>, otherNames: (contact: KnownContact) => PersonName[]): KnownContact[] {
+  const stored = new Map(getContactsByIds(planned.flatMap(({ id, name }) => (name === undefined ? [id] : []))).map((one) => [one.id, one]));
+  return planned.flatMap(({ id, name, takes = [] }) => {
+    const person = name === undefined ? stored.get(id) : plannedContact(id, fullNameOf({ name }) || name);
+    return person ? [takes.reduce((one, taken) => withNameOf(one, { name: taken.name }, otherNames, taken.byAddress === true), person)] : [];
+  });
+}
+
+/** `asPlanned` gives a contact the name that it will have by then, for a preview. */
+type AtAddress = { email: string; holders: KnownContact[]; listed: (found: ContactDTO[]) => ContactDTO[]; asPlanned: (contact: ContactDTO) => ContactDTO };
 
 /** Who has a "gmail" account with the address, or with a handle that is none, and everybody in `planned`, for a preview. */
-function peopleAt(email: string, planned: SentPerson["planned"] = []): AtAddress {
+function peopleAt(email: string, planned: SentPerson["planned"] = [], merged?: MergedNames): AtAddress {
   // Hundreds of people can have the address, so everybody there is looked at, and not only the newest. That includes contacts that
   // aren't people (platform actors), which the list leaves out.
-  const stored = (found: ContactDTO[]) => (found.length > 0 ? listContacts({ ids: found.map(({ id }) => id), pageSize: found.length }).data : []);
-  const newPeople = planned.flatMap(({ id, name: sent }) => (sent === undefined ? [] : [plannedContact(id, fullNameOf({ name: sent }) || sent)]));
-  const isNew = new Set(newPeople.map(({ id }) => id));
+  const people = new Map(plannedPeople(planned, createCardMatcher(merged).otherNames).map((one) => [one.id, one]));
+  const asPlanned = (one: ContactDTO): ContactDTO => people.get(one.id) ?? one;
+  const stored = (found: ContactDTO[]) => (found.length > 0 ? listContacts({ ids: found.map(({ id }) => id), pageSize: found.length }).data.map(asPlanned) : []);
+  const isNew = new Set(planned.flatMap(({ id, name: sent }) => (sent === undefined ? [] : [id])));
   const listed = (found: ContactDTO[]) => [...found.filter(({ id }) => isNew.has(id)), ...stored(found.filter(({ id }) => !isNew.has(id)))];
-  const plannedPeople = [...newPeople, ...getContactsByIds(planned.flatMap(({ id, name: sent }) => (sent === undefined ? [id] : [])))];
-  return { email, holders: [...holdersOfSharedId(email), ...plannedPeople], listed };
+  return { email, holders: [...holdersOfSharedId(email), ...people.values()], listed, asPlanned };
 }
 
 /** The contact at this address whose name fits, by the same rule as for an imported card, or everybody who fits when nobody is clearly the one. */
 function findNameAtAddress(
-  input: PersonName, { email, holders, listed }: AtAddress, { sharedOnly = false, merged }: { sharedOnly?: boolean; merged?: MergedNames } = {},
+  input: PersonName, { email, holders, listed, asPlanned }: AtAddress, { sharedOnly = false, merged }: { sharedOnly?: boolean; merged?: MergedNames } = {},
 ): { contact?: ContactDTO; fitting: ContactDTO[] } {
   const name = { name: input.name, firstName: input.firstName, lastName: input.lastName };
   // What an earlier call with the same name created, so that a repeated call never adds another one.
   const has = (sent: string | null | undefined, stored: string | null) => !sent || sent === (stored ?? "");
   const [same] = listed(
-    [...contactsWithChannel("email", [email], sharedOnly), ...holders].filter(
-      (contact) =>
-        contact.name === input.name &&
-        (namesFit(name, contact) || (has(input.firstName, contact.firstName) && has(input.lastName, contact.lastName))),
-    ),
+    [...contactsWithChannel("email", [email], sharedOnly), ...holders].filter((one) => {
+      const contact = asPlanned(one);
+      return contact.name === input.name &&
+        (namesFit(name, contact) || (has(input.firstName, contact.firstName) && has(input.lastName, contact.lastName)));
+    }),
   );
   if (same) return { contact: same, fitting: [] };
 
@@ -1275,9 +1313,7 @@ function createContactWithResolvedEvidence(
     let identityResult: ReturnType<typeof upsertContactIdentityWithEvidence> | undefined;
     // An account with an ID of its own has the address as its handle: the call didn't name that ID, so the account stays as it is.
     // Only an address is looked up among those handles. Any other handle gets an account, or the next call wouldn't find it.
-    const gmailAccounts = sharedId ? existing.identities.filter((one) => one.platform === "gmail") : [];
-    const isOnlyHandle = !!sharedId && isGmailAddress(sharedId) && gmailAccounts.some((one) => one.platformHandle === sharedId) &&
-      !gmailAccounts.some((one) => one.platformUserId === accountOf(existing.id).platformUserId);
+    const isOnlyHandle = !!sharedId && isGmailAddress(sharedId) && accountWithHandle(existing, sharedId) !== undefined;
     if (rest.platform && (rest.platformUserId || rest.platformHandle) && !isOnlyHandle) {
       identityResult = upsertContactIdentityWithEvidence({
         contactId: existing.id,
@@ -1753,10 +1789,12 @@ function upsertContactIdentityWithEvidence(
     ? snowballEvidence.platformHandle
     : input.platformHandle ?? existingIdentity?.platformHandle;
   const sharedId = input.platformUserId ? sharedGmailId({ ...input, platform: identityPlatform }) : undefined;
+  // The address alone can also name the contact's account that has an ID of its own, with the address as its handle. That one isn't added again.
+  const isOnlyAddress = !!sharedId && !input.id && isGmailAddress(sharedId) && ["", sharedId].includes(bareAccount(input.platformHandle));
   const suppliedPlatformUserId = snowballEvidence
     ? snowballEvidence.platformUserId
     : sharedId
-      ? sharedAccountId(sharedId, input.contactId)
+      ? (isOnlyAddress ? accountWithHandle(contact, sharedId) : undefined) ?? sharedAccountId(sharedId, input.contactId)
       : input.platformUserId;
 
   let avatarUrl: string | undefined;

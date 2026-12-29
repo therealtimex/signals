@@ -23,6 +23,7 @@ import type { KnownContact } from "@/lib/platforms/gmail/find-known-contact";
 import { nameWords } from "@/lib/platforms/gmail/takeout-parse";
 
 type Names = { name: string; firstName: string | null; lastName: string | null };
+type OtherNames = (contact: KnownContact) => PersonName[];
 
 const wordsOf = (text: string) => nameWords(text).split(" ").filter(Boolean);
 const areSameWords = (a: string[], b: string[]) => a.length === b.length && a.every((word, i) => isSameWord(word, b[i]!));
@@ -91,6 +92,16 @@ function nameOfUnnamed(stored: PersonName, card: PersonName): Names | undefined 
   return { name: shown, ...parseName(shown) };
 }
 
+type CardOptions = { seen?: PersonName; isFromCard?: boolean; keepsName?: boolean };
+
+/** What a card changes in the name of a contact; a value that stays is undefined. */
+function namesFrom(stored: KnownContact, card: ContactWriteInput, { seen, isFromCard, keepsName }: CardOptions = {}): Partial<Names> {
+  const change: Partial<Names> =
+    (isRealName(stored.name) ? undefined : nameOfUnnamed(stored, card)) ?? nameChange(stored, card, seen, isFromCard);
+  // An import never makes a name say less: with "A. Hill" on a card, Alice Hill stays Alice Hill.
+  return keepsName || saysLess({ name: change.name }, stored) ? {} : change;
+}
+
 /**
  * Write what a Google card or person says to a contact Signals already has. A value Google doesn't
  * have is undefined here and changes nothing.
@@ -107,15 +118,12 @@ function nameOfUnnamed(stored: PersonName, card: PersonName): Names | undefined 
 export function updateKnownContact(
   contactId: string,
   card: ContactWriteInput,
-  { source, seen, isFromCard, keepsName }: { source?: string; seen?: PersonName; isFromCard?: boolean; keepsName?: boolean } = {},
+  { source, ...options }: CardOptions & { source?: string } = {},
 ): void {
   const stored = getContactById(contactId);
   if (!stored) return;
   const { name: _name, ...details } = card;
-  const change: Partial<Names> =
-    (isRealName(stored.name) ? undefined : nameOfUnnamed(stored, card)) ?? nameChange(stored, card, seen, isFromCard);
-  // An import never makes a name say less: with "A. Hill" on a card, Alice Hill stays Alice Hill.
-  const { name, firstName, lastName } = keepsName || saysLess({ name: change.name }, stored) ? {} : change;
+  const { name, firstName, lastName } = namesFrom(stored, card, options);
 
   db.transaction(() => {
     updateContact(contactId, { ...details, firstName, lastName }, source);
@@ -182,44 +190,63 @@ function splitWithoutTitle(name: string): ReturnType<typeof parseName> {
 }
 
 /**
- * Give a contact the name of somebody who was just put on it, when its own name doesn't say who it is. Otherwise the next one
+ * What `takeNameOf` writes: the name of somebody who was just put on a contact, when its own name doesn't say who it is. Otherwise the next one
  * with the same address would be put there as well (#766). Only a plain name counts, never one that can't be any of the
  * contact's other names: "Mrs. Hill", with whom Alice was merged, is never Anna Hill. Nor is "Hill" with the first name Alice.
  *
  * A contact without a name gets it. A short name, such as "Hill" or "A. Hill", was typed by somebody. It is only completed,
  * and only with `completes`: when somebody who isn't a stranger says it, and says it of the person with this address. The first
  * and last name that are stored beside it are completed as well, never replaced: "Smith" with the first name J.R. isn't James. A contact
- * that is called like its address, but has a first and a last name, is shown by these. Returns whether the name is another one now.
+ * that is called like its address, but has a first and a last name, is shown by these.
  */
-export function takeNameOf(
-  contact: KnownContact,
-  person: PersonName,
-  otherNames: (contact: KnownContact) => PersonName[],
-  { source, completes }: { source?: string; completes: boolean },
-): boolean {
-  if (!hasRealName(person)) return false;
+function cardToTake(contact: KnownContact, person: PersonName, otherNames: OtherNames, completes: boolean): PersonName & { name: string } | undefined {
+  if (!hasRealName(person)) return undefined;
   const isShown = isRealName(contact.name);
   const isPossible = (other: PersonName) => namesFit(person, other) || namesFit(other, person);
   const own = fullNameOf(contact);
   const parts = [contact.firstName, contact.lastName].filter(isRealName).join(" ");
   if (hasFullName(contact)) {
-    if (isShown || !isPossible(contact)) return false;
-    updateKnownContact(contact.id, { name: own, firstName: contact.firstName, lastName: contact.lastName }, { source });
-    return true;
+    return isShown || !isPossible(contact) ? undefined : { name: own, firstName: contact.firstName, lastName: contact.lastName };
   }
 
   const { firstName, lastName } = person;
   let name = fullerNameOf(person);
-  if (![name, firstName, lastName].every((text) => !text || isPlain(text))) return false;
+  if (![name, firstName, lastName].every((text) => !text || isPlain(text))) return undefined;
   if (own) {
-    if (!completes || ![own, parts].every((text) => !text || isCompletedBy(text, name))) return false;
+    if (!completes || ![own, parts].every((text) => !text || isCompletedBy(text, name))) return undefined;
     // "Hill Jr." is Alice Hill Jr. then.
     if (readName(own).generation && !readName(name).generation) name = `${name} ${own.trim().split(/[\s,]+/).at(-1)}`;
   }
-  if (!isPossible({ name: parts })) return false;
+  if (!isPossible({ name: parts })) return undefined;
   // Asked last, because it can go through all contacts.
-  if (!otherNames(contact).filter(hasRealName).every(isPossible)) return false;
+  if (!otherNames(contact).filter(hasRealName).every(isPossible)) return undefined;
   const split = !isShown || (firstName && lastName) ? { firstName, lastName } : splitWithoutTitle(name);
-  updateKnownContact(contact.id, { name, ...split }, { source });
+  return { name, ...split };
+}
+
+/** Give a contact the name of somebody who was just put on it, when its own doesn't say who it is. Returns whether the name is another one now. */
+export function takeNameOf(
+  contact: KnownContact,
+  person: PersonName,
+  otherNames: OtherNames,
+  { source, completes }: { source?: string; completes: boolean },
+): boolean {
+  const card = cardToTake(contact, person, otherNames, completes);
+  if (!card) return false;
+  updateKnownContact(contact.id, card, { source });
   return getContactById(contact.id)?.name !== contact.name;
+}
+
+/** The contact as `takeNameOf` would leave it. Writes nothing, so it can be asked about a contact that a preview only plans. */
+export function withNameOf(contact: KnownContact, person: PersonName, otherNames: OtherNames, completes: boolean): KnownContact {
+  const card = cardToTake(contact, person, otherNames, completes);
+  if (!card) return contact;
+  // A changed first or last name always comes with the full one.
+  const { name, firstName, lastName } = namesFrom(contact, card);
+  return {
+    ...contact,
+    name: name || contact.name,
+    firstName: firstName === undefined ? contact.firstName : firstName,
+    lastName: lastName === undefined ? contact.lastName : lastName,
+  };
 }
