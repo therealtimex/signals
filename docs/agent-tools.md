@@ -2184,15 +2184,18 @@ after `--`, because it can start with a dash. The answer has the `file`, the `na
 `companies` are in it.
 
 - **To compare two exports, use the JSON of the tool,** not this file. Here several values of one cell are joined with `; `,
-  `currentJob.startedAt` is a day in UTC, and `provenance`, the private values and the ID of an account that has a handle are left out.
+  `currentJob.startedAt` is a day in UTC. Left out are the `id`, `profileUrl` and `provenance` of each account, its
+  `platformUserId` when it has a handle, `currentJob.id`, `membership.edgeId` and the private values.
 - **Formulas:** a `'` stands before each `=`, `+`, `-` or `@` with which a spreadsheet could start a formula, also behind
   spaces, a semicolon, a tab or a line break, and in IDs and handles: `@sam` is `'@sam` there. Numbers stay numbers.
 - **The file** is UTF-8 with a byte-order mark and commas between the cells. It gets its name only when all rows are in it. A file
   with this name isn't replaced, unless you add `--overwrite`.
 - **Not for importing.** An import reads at most `name`, `company` and `tags` of it, and takes each company for a person.
-  `import contacts --dedupe` skips a row whose name a contact already has, and creates a contact for every other one, also for
-  a company. Without `--dedupe`, and with the Google import in the app, almost every row becomes a new contact, and a `'` stays
-  in its name. The LinkedIn import refuses the file. For another Signals, build the rows of `import contacts` from the JSON.
+  `import contacts --dedupe` skips a row whose name a contact already has, and creates a contact for every other one, also
+  for a company. Without `--dedupe`, a person whose name and current company fit one contact is taken for that contact, which
+  also gets the tags of the file: a `'` stays in them, and a tag with a `;` becomes several. Almost every other row becomes a
+  new contact, and with the Google import in the app almost every row does, the first time; a `'` stays in its name. The
+  LinkedIn import refuses the file. For another Signals, build the rows of `import contacts` from the JSON.
 - **Private entries** are left out, and a private niche is answered like an unknown one, with exit code 3. The command has no
   option for them. But a Gmail account, a tag or a job title can hold an email address: look before you pass the file on.
 - **A change during the export** can be in one part and not in the other, as with the tool.
