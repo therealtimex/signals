@@ -126,9 +126,10 @@ describe("the enrichment score that a tool answers with", () => {
   });
 
   it("counts shared entries after a merge, also in what the run records and says in its thread", async () => {
-    const [kept, second, third] = [person(), person(), person()];
+    const [kept, second, third, fourth] = [person(), person(), person(), person()];
     channel(kept, "phone", "+15550100", "local_only");
     expect((await invoke("merge_contacts", { primaryContactId: kept, secondaryContactIds: [second] })).enrichmentScore).toBe(10);
+    expect((await invoke("merge_contacts", { primaryContactId: kept, secondaryContactIds: [fourth], includeLocalOnly: true })).enrichmentScore).toBe(20);
 
     const { id: templateId } = createTemplate({ name: "Deduplicate", templateType: "pruning", config: "{}" });
     vi.stubEnv("RTX_APP_ID", "signals-test");
