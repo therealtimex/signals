@@ -218,13 +218,13 @@ Events come in through your terminal agent: it creates them with `upsert_event` 
 
 ## Companies
 
-**Companies** in the sidebar lists your companies, funds and teams, also the ones without linked people. Above the list you can choose:
+**Companies** in the sidebar lists your companies, funds and teams, also the ones without linked people. Above the list you can choose, once there are tags or niches:
 
 - **Tags** — companies that have every tag you tick
 - **Without tags** — companies that have none of the tags you tick, for example the ones that aren't tagged as contacted yet
-- **Any niche** — companies that belong to a niche, or where a member of it works now
+- **Any niche** — companies that belong to a niche, or where a member of it has a current job stored in Signals
 
-The filters work together with the search and with each other. The tags and the niche show below as chips: remove one there, or all filters and the search with **Clear filters**. Entries marked as private don't show here.
+The filters work together with the search and with each other. The tags and the niche show below as chips: remove one there, or all filters and the search with **Clear filters**. Entries marked as private don't show here, and a private membership or job doesn't count.
 
 ## Multi-Platform Golden Record
 
