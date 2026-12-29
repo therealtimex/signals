@@ -16,6 +16,7 @@ import { normalizeChannelValue } from "@/lib/db/channel-types";
 import type { ContactDTO } from "@/lib/db/queries/contact-dto";
 import { getOrgById } from "@/lib/db/queries/orgs";
 import { parseContactMetadata } from "@/lib/db/queries/resolve-contact-profile";
+import type { RejectedCompany } from "@/lib/orgs/rejected-links";
 import type { ContactChannel, ContactEmployment, Org } from "@/lib/db/types";
 
 /** A result with the row of the job it is about; `finish` turns the row into `job`. */
@@ -36,9 +37,10 @@ export function textOutcome(
   before: string | null,
   after: string | null,
   /** `present`: how the sent value is stored already, when comparing the texts can't tell. */
-  { missing, present }: { missing?: EnrichDependency; present?: string } = {},
+  { missing, present, rejectedCompany }: { missing?: EnrichDependency; present?: string; rejectedCompany?: RejectedCompany } = {},
 ): EnrichFieldResult {
   if (isBlank(sent)) return { field, outcome: "refused", reason: "blank" };
+  if (rejectedCompany) return { field, outcome: "refused", reason: "rejected_company", rejectedCompany };
   if (missing) return { field, outcome: "missing_dependency", missing };
   if (before) {
     const isPresent = present !== undefined || isSameText(sent, before);

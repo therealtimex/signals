@@ -84,6 +84,13 @@ function isSource(value: Partial<StoredSource>): value is StoredSource {
   return typeof value.evidenceUrl === "string" && isEvidenceAddress(value.evidenceUrl.trim()) && typeof value.observedAt === "number";
 }
 
+/** Every page stored with a job, also for a company or title that it had before. */
+export function listJobPages(metadata: string | null): string[] {
+  const root = parseContactMetadata(metadata);
+  const own = [storedSource(root, "company"), storedSource(root, "title")].filter((source) => source !== undefined);
+  return [...own, ...observedSources(root)].map(({ evidenceUrl }) => evidenceUrl.trim());
+}
+
 type JobValues = { metadata: string | null; orgId: string; title: string | null };
 
 /** The page stored with the job's company or title, if the job still has that value. */

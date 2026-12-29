@@ -52,3 +52,19 @@ export function isEvidenceAddress(value: string): boolean {
   const { username, password } = new URL(value);
   return !username && !password && !isBlockedResearchUrl(value);
 }
+
+/** Some sites name the page in the fragment: `#/team` or `#!/team`. Any other fragment is a place on the page. */
+export function pageFragment(url: URL): string {
+  return /^#!?\//.test(url.hash) ? url.hash : "";
+}
+
+/**
+ * The same page, whatever stands in these: http or https, a leading `www.`, upper or lower case of
+ * the host, a slash at the end of the path, login data, a fragment that is a place on the page, and
+ * the country in a LinkedIn host such as `vn.linkedin.com`. Another path or query is another page.
+ */
+export function samePageKey(page: string): string {
+  const url = new URL(page);
+  const host = url.host.replace(/^www\./, "").replace(/^[a-z]{2}\.linkedin\.com$/, "linkedin.com");
+  return `${host}${url.pathname.replace(/\/+$/, "")}${url.search}${pageFragment(url)}`;
+}

@@ -301,6 +301,8 @@ export function applyRunbookDeltas(input: {
               ...(toWrite.has("bio") ? { bio: live("bio") } : {}),
             },
             "api:update_contact",
+            // The person confirmed exactly this change, and it is stored or refused as a whole (#747).
+            { isByHand: true },
           )!;
           // An ordinary edit saves the rest and reports this. A confirmed change is stored or refused.
           if (edit.notStored.length > 0) {

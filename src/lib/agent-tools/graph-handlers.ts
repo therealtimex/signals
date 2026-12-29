@@ -21,6 +21,9 @@ import {
   updateContactEmployment,
 } from "@/lib/db/queries/contact-employments";
 import { logOrgActivity, listOrgTimeline } from "@/lib/db/queries/org-activities";
+import { checkRejection, describeRejection, logUnlinked, removeWorksAtEdges } from "@/lib/orgs/rejected-links";
+import { resolveSurvivingOrgId } from "@/lib/orgs/tombstone";
+import { isEvidenceAddress } from "@/lib/contacts/web-research-page-state";
 import {
   generateOrgEmailCandidates,
   getOrgEmailIntelligence,
@@ -37,7 +40,7 @@ import { checkOrgMailDomains } from "@/lib/contacts/email-verification/mail-doma
 import { db } from "@/lib/db/client";
 import { withoutNote } from "@/lib/db/import-notes";
 import { contactEmailCandidates, contactEmployments, orgs } from "@/lib/db/schema";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { listOrgIdentities, upsertOrgIdentity } from "@/lib/db/queries/org-identities";
 import { getLaunchById, listLaunches, toLaunchVariantSummary, upsertLaunch } from "@/lib/db/queries/launches";
 import { fillPrivateNicheByName, listNiches, upsertNiche } from "@/lib/db/queries/niches";
@@ -253,6 +256,10 @@ export async function handleListOrgContacts(input: z.infer<typeof listOrgContact
 export async function handleLinkContactToOrg(input: z.infer<typeof linkContactToOrgSchema>) {
   const org = requireOrg(input.orgId);
   if (!getContactById(input.contactId)) throw new AgentToolError("NOT_FOUND", "Contact not found");
+  const rejectedCompany = checkRejection(input, { showPrivate: false });
+  if (rejectedCompany) {
+    return { changed: false, employment: null, rejectedCompany, message: describeRejection(rejectedCompany) };
+  }
   const current = listCurrentJobsAt(input.contactId, input.orgId);
   if (current.length > 0 && (input.isCurrent ?? true)) return answerStoredJob(current, org.scope, input);
   const employment = createContactEmployment({
@@ -301,30 +308,50 @@ export async function handleUnlinkContactFromOrg(
   input: z.infer<typeof unlinkContactFromOrgSchema>,
 ) {
   requireOrg(input.orgId);
+  const mode = input.mode ?? "remove";
+  const reason = input.reason || undefined;
+  const isRejection = mode === "remove" && reason !== undefined;
+  // The id of a merged company: the company that was kept is rejected.
+  const orgIds = isRejection ? [...new Set([input.orgId, resolveSurvivingOrgId(input.orgId)])] : [input.orgId];
   const rows = db.select().from(contactEmployments).where(and(
-    eq(contactEmployments.orgId, input.orgId),
+    inArray(contactEmployments.orgId, orgIds),
     eq(contactEmployments.contactId, input.contactId),
   )).all();
-  if (!rows.length) throw new AgentToolError("NOT_FOUND", "Employment not found");
-  const mode = input.mode ?? "remove";
-  if (mode === "mark_former") {
-    const endedAt = Math.floor(Date.now() / 1000);
-    for (const row of rows.filter((row) => row.isCurrent)) {
-      updateContactEmployment(row.id, { isCurrent: false, endedAt });
+  if (!rows.length && !isRejection) throw new AgentToolError("NOT_FOUND", "Employment not found");
+  if (!rows.length && !getContactById(input.contactId)) throw new AgentToolError("NOT_FOUND", "Contact not found");
+  // One transaction, so that no job goes without its reason.
+  db.transaction(() => {
+    if (mode === "mark_former") {
+      const endedAt = Math.floor(Date.now() / 1000);
+      for (const row of rows.filter((row) => row.isCurrent)) {
+        updateContactEmployment(row.id, { isCurrent: false, endedAt });
+      }
+    } else {
+      for (const row of rows) deleteContactEmployment(row.id);
+      if (isRejection) for (const orgId of orgIds) removeWorksAtEdges({ contactId: input.contactId, orgId });
     }
-  } else {
-    for (const row of rows) deleteContactEmployment(row.id);
+    for (const orgId of orgIds) recalcOrgEnrichment(orgId);
+    logUnlinked({ ...input, orgId: orgIds.at(-1)!, mode, reason, by: "agent", jobs: rows });
+  });
+  const sent = [...new Set((input.evidenceUrls ?? []).map((page) => page.trim()))];
+  const unusable = sent.filter((page) => !isEvidenceAddress(page));
+  const more = mode === "mark_former" ? sent.filter(isEvidenceAddress).slice(1) : [];
+  const warnings: string[] = [];
+  if (input.reason === "") warnings.push("reason not stored: it has no text, so it rejects nothing");
+  if (reason === undefined && (input.evidenceUrls ?? input.scope) !== undefined) {
+    warnings.push("evidenceUrls and scope not stored: they need a reason");
+  } else if (unusable.length > 0) {
+    warnings.push(`evidenceUrls not stored, because they can't be used as evidence: ${unusable.map((page) => page || "(no text)").join(", ")}`);
   }
-  recalcOrgEnrichment(input.orgId);
-  logOrgActivity({
+  if (reason !== undefined && more.length > 0) warnings.push(`evidenceUrls not stored, because mark_former keeps only the first: ${more.join(", ")}`);
+  return {
     orgId: input.orgId,
     contactId: input.contactId,
-    activityType: "contact_unlinked",
-    title: mode === "mark_former" ? "Person marked as former" : "Person unlinked from company",
-    source: "agent:unlink_contact_from_org",
-    dedupeKey: `contact_unlinked:${input.orgId}:${input.contactId}:${Date.now()}`,
-  });
-  return { orgId: input.orgId, contactId: input.contactId, mode, message: "Company link updated." };
+    mode,
+    ...(isRejection ? { rejected: true } : {}),
+    message: isRejection ? "Company link updated. The company is rejected for this contact." : "Company link updated.",
+    ...(warnings.length > 0 ? { warnings } : {}),
+  };
 }
 
 export async function handleGetOrgEmailIntelligence(
@@ -639,6 +666,14 @@ export async function handleUpsertEdge(input: z.infer<typeof upsertEdgeSchema>) 
       "CONFLICT",
       `Goal ${input.srcId} already targets another niche, and a goal targets at most one. Use upsert_goal with nicheId to replace the link.`,
     );
+  }
+
+  const rejectedCompany = input.edgeType === "works_at" && input.srcType === "contact" && input.dstType === "org"
+    ? checkRejection({ contactId: input.srcId, orgId: input.dstId }, { showPrivate: input.includeLocalOnly ?? false })
+    : undefined;
+  if (rejectedCompany) {
+    const { edgeType, srcType, srcId, dstType, dstId } = input;
+    return { stored: false, edgeType, srcType, srcId, dstType, dstId, rejectedCompany, message: describeRejection(rejectedCompany) };
   }
 
   const contactRelationship = input.srcType === "contact" && input.dstType === "contact";

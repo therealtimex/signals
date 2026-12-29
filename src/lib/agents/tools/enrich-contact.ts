@@ -54,6 +54,7 @@ import { CONTACT_ALIASES_MAX, mergeContactAliases } from "@/lib/contact-aliases"
 import { addNoteText } from "@/lib/contacts/contact-note-text";
 import { FIELD_EVIDENCE_KEY, storeFieldEvidence, type FieldSource, type SourcedField } from "@/lib/contacts/field-evidence";
 import { isEvidenceAddress } from "@/lib/contacts/web-research-page-state";
+import { checkRejection, describeRejection } from "@/lib/orgs/rejected-links";
 import type { ContactEmployment, Org } from "@/lib/db/types";
 
 export const TITLE_NOT_STORED_WARNING =
@@ -342,8 +343,20 @@ function writeEnrichment(
   // Fill gaps — only set if the contact field is currently empty
   const isCompanySent = !isBlank(data.company);
   const companyOrg = data.company !== undefined && isCompanySent ? findOrgByName(data.company) : undefined;
+  let rejectedCompany: ReturnType<typeof checkRejection>;
+  // Every page that this call sends for a company, so that all its parts get the same answer.
+  const sentPages = Map.groupBy(
+    [{ orgName: data.company, evidenceUrl: sourceOf("company")?.evidenceUrl }, ...(data.employmentObservations ?? [])],
+    ({ orgName }) => (isBlank(orgName) ? undefined : findOrgByName(orgName!)?.id),
+  );
+  const findRejection = (orgId: string) => checkRejection({ contactId, orgId }, {
+    showPrivate, pages: (sentPages.get(orgId) ?? []).flatMap(({ evidenceUrl }) => evidenceUrl ?? []),
+  });
   if (!contact.company && isCompanySent && !lacksEvidence("company")) {
-    if (companyOrg || mayCreateOrgs) {
+    rejectedCompany = companyOrg && findRejection(companyOrg.id);
+    if (rejectedCompany) {
+      warnings.push(`company not stored: ${describeRejection(rejectedCompany)}`);
+    } else if (companyOrg || mayCreateOrgs) {
       updates.company = data.company;
       fieldsUpdated.push("company");
     } else {
@@ -365,6 +378,8 @@ function writeEnrichment(
     } else if (updates.company !== undefined || contact.currentEmployment) {
       updates.title = data.title;
       fieldsUpdated.push("title");
+    } else if (rejectedCompany) {
+      warnings.push("title not stored: the company sent with it wasn't stored");
     } else if (missing.has("company")) {
       missing.set("title", missing.get("company") === "evidence" ? "company" : "organization");
       warnings.push("title not stored: the company sent with it wasn't stored");
@@ -487,6 +502,7 @@ function writeEnrichment(
       ...textOutcome("company", data.company, contact.company, after.company, {
         missing: missing.get("company"),
         present: jobAtOrg?.orgName,
+        rejectedCompany,
       }),
       jobId: contact.company && jobAtOrg ? jobAtOrg.id : jobId,
     });
@@ -495,7 +511,10 @@ function writeEnrichment(
   }
   if (data.title !== undefined) {
     fields.push({
-      ...textOutcome("title", data.title, contact.title, after.title, { missing: missing.get("title") }),
+      ...textOutcome("title", data.title, contact.title, after.title, {
+        missing: missing.get("title"),
+        rejectedCompany: contact.title || missing.has("title") ? undefined : rejectedCompany,
+      }),
       jobId: missing.has("title") ? undefined : jobId,
     });
   }
@@ -553,6 +572,14 @@ function writeEnrichment(
       warnings.push(orgNotCreatedWarning(`employmentObservations[${index}]`, observation.orgName));
       fields.push({
         field: "employmentObservations", index, outcome: "missing_dependency", missing: "organization",
+      });
+      continue;
+    }
+    const rejected = known && findRejection(known.id);
+    if (rejected) {
+      warnings.push(`employmentObservations[${index}] not stored: ${describeRejection(rejected)}`);
+      fields.push({
+        field: "employmentObservations", index, outcome: "refused", reason: "rejected_company", rejectedCompany: rejected,
       });
       continue;
     }

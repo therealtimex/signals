@@ -1,5 +1,5 @@
 import { and, eq, inArray } from "drizzle-orm";
-import { isBlockedResearchUrl } from "@/lib/contacts/web-research-page-state";
+import { isBlockedResearchUrl, pageFragment, samePageKey } from "@/lib/contacts/web-research-page-state";
 import { db } from "@/lib/db/client";
 import { listContactChannels } from "@/lib/db/queries/contact-channels";
 import { getContactById } from "@/lib/db/queries/contacts";
@@ -21,11 +21,6 @@ function webPages(value: unknown): string[] {
   return Array.isArray(value) ? value.filter(isWebPage) : [];
 }
 
-/** Some sites name the page in the fragment: `#/team` or `#!/team`. Any other fragment is a place on the page. */
-function pageFragment(url: URL): string {
-  return /^#!?\//.test(url.hash) ? url.hash : "";
-}
-
 /** Without login data, and without a fragment that is only a place on the page. */
 function cleanPage(page: string): string {
   const url = new URL(page);
@@ -33,17 +28,6 @@ function cleanPage(page: string): string {
   url.password = "";
   url.hash = pageFragment(url);
   return url.href;
-}
-
-/**
- * The same page, whatever stands in these: http or https, a leading `www.`, upper or lower case of
- * the host, a slash at the end of the path, login data, a fragment that is a place on the page, and
- * the country in a LinkedIn host such as `vn.linkedin.com`. Another path or query is another page.
- */
-export function samePageKey(page: string): string {
-  const url = new URL(page);
-  const host = url.host.replace(/^www\./, "").replace(/^[a-z]{2}\.linkedin\.com$/, "linkedin.com");
-  return `${host}${url.pathname.replace(/\/+$/, "")}${url.search}${pageFragment(url)}`;
 }
 
 /** Results of a search, on any site, and login pages aren't the page where somebody published an address. */

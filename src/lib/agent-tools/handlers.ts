@@ -16,7 +16,7 @@ import {
   profileValueOrNull,
   type ContactProfileField,
 } from "@/lib/db/queries/resolve-contact-profile";
-import { getOrgById } from "@/lib/db/queries/orgs";
+import { findOrgByName, getOrgById } from "@/lib/db/queries/orgs";
 import {
   settleFailedGoalTacticDispatch,
   updateGoalTacticDispatchTask,
@@ -94,6 +94,7 @@ import {
   queueContactAvatar,
 } from "@/lib/workflows/pipeline/handlers/enrich-contact-avatars";
 import { enrichContactSync } from "@/lib/agents/tools/enrich-contact";
+import { describeRejection, listRejectedCompanies, type RejectedCompany } from "@/lib/orgs/rejected-links";
 import { auditContactEvidence } from "@/lib/contacts/evidence-audit";
 import { listFieldEvidence } from "@/lib/contacts/field-evidence";
 import { archiveContactTool } from "@/lib/agents/tools/archive-contact";
@@ -695,6 +696,7 @@ export async function handleGetContact(input: z.infer<typeof getContactSchema>) 
     return { error: `Contact not found: ${input.contactId}` };
   }
 
+  const rejectedCompanies = listRejectedCompanies(contact.id, { showPrivate: input.includeLocalOnly ?? false });
   return {
     id: contact.id,
     name: contact.name,
@@ -719,6 +721,7 @@ export async function handleGetContact(input: z.infer<typeof getContactSchema>) 
       startedAt: employment.startedAt,
       endedAt: employment.endedAt,
     })),
+    ...(rejectedCompanies.length > 0 ? { rejectedCompanies } : {}),
     currentEmployment: contact.currentEmployment,
     company: contact.company,
     title: contact.title,
@@ -1093,7 +1096,13 @@ function shownContact(contact: ContactDTO): ContactDTO {
 /** At most this many possible duplicates are returned; the agent can list the rest with query_contacts {name}. */
 export const POSSIBLE_DUPLICATE_LIMIT = 25;
 
-type PossibleDuplicate = { id: string; name: string; company: string | null };
+type PossibleDuplicate = {
+  id: string;
+  name: string;
+  company: string | null;
+  /** The company of the new contact was rejected for this one (#747). */
+  rejectedCompany?: RejectedCompany;
+};
 
 /**
  * Existing contacts a new contact by this name may duplicate (#622): the same name as
@@ -1101,7 +1110,7 @@ type PossibleDuplicate = { id: string; name: string; company: string | null };
  * plus any same-name contacts at the same company (`personNameKey`, so also "Fan Linxi" for
  * "Linxi Fan"). Archived contacts are left out. A name alone never merges: these are only reported.
  */
-function possibleDuplicatesFor(name: string | undefined, sameNameAndCompany: ContactDTO[] = []): PossibleDuplicate[] {
+function possibleDuplicatesFor(name: string | undefined, sameNameAndCompany: ContactDTO[] = [], company?: string): PossibleDuplicate[] {
   const nameKey = exactPersonNameKey(name ?? "");
   if (!nameKey) return [];
   const byId = new Map<string, ContactDTO>();
@@ -1109,9 +1118,11 @@ function possibleDuplicatesFor(name: string | undefined, sameNameAndCompany: Con
   for (const cand of listContacts({ nameKey, pageSize: POSSIBLE_DUPLICATE_LIMIT }).data) {
     if (!isContactArchived(cand)) byId.set(cand.id, cand);
   }
-  return [...byId.values()]
-    .slice(0, POSSIBLE_DUPLICATE_LIMIT)
-    .map((cand) => ({ id: cand.id, name: cand.name, company: shownContact(cand).company ?? null }));
+  const orgId = company?.trim() ? findOrgByName(company)?.id : undefined;
+  return [...byId.values()].slice(0, POSSIBLE_DUPLICATE_LIMIT).map((cand) => {
+    const rejectedCompany = orgId && listRejectedCompanies(cand.id, { showPrivate: false }).find((one) => one.orgId === orgId);
+    return { id: cand.id, name: cand.name, company: shownContact(cand).company ?? null, ...(rejectedCompany ? { rejectedCompany } : {}) };
+  });
 }
 
 function possibleDuplicateMessage(candidates: PossibleDuplicate[]): string {
@@ -1397,9 +1408,10 @@ function createContactWithResolvedEvidence(
     if (rest.location && !existing.location) enrichData.location = rest.location;
     if (rest.website && !existing.website) enrichData.website = rest.website;
     if (rest.notes) enrichData.notes = rest.notes;
-    if (Object.keys(enrichData).length > 0) {
-      enrichContactSync(existing.id, enrichData);
-    }
+    const enriched = Object.keys(enrichData).length > 0
+      ? enrichContactSync(existing.id, enrichData, undefined, { showPrivate: false })
+      : undefined;
+    const rejectedCompany = enriched?.fields?.find(({ field }) => field === "company")?.rejectedCompany;
 
     if (existing.identities && existing.identities.length > 0 && (rest.headline || rest.bio || rest.location || rest.website || rest.avatarUrl)) {
       const primaryIdent = existing.identities.find((i) => i.isPrimary) ?? existing.identities[0];
@@ -1432,8 +1444,10 @@ function createContactWithResolvedEvidence(
         ? { identityProvenanceWrite: identityResult.provenanceWrite }
         : {}),
       ...skippedAvatar?.fields,
+      ...(rejectedCompany ? { rejectedCompany } : {}),
       message:
         `Contact "${updated.name}" already exists (${updated.id}); enriched existing record.` +
+        (rejectedCompany ? ` ${describeRejection(rejectedCompany)}` : "") +
         (skippedAvatar?.message ?? ""),
       ...serializeContactBirthFields(updated),
     };
@@ -1462,7 +1476,7 @@ function createContactWithResolvedEvidence(
   }
 
   // Nothing chose an existing contact. Same-name contacts are reported, never merged into (#622).
-  const possibleDuplicates = possibleDuplicatesFor(rest.name, getSameNameAndCompany());
+  const possibleDuplicates = possibleDuplicatesFor(rest.name, getSameNameAndCompany(), rest.company);
 
   const payload: Parameters<typeof createContact>[0] = {
     name: rest.name,
@@ -1596,7 +1610,8 @@ export async function handleUpdateContact(input: z.infer<typeof updateContactSch
   if (!result) {
     return { error: `Failed to update contact: ${contactId}` };
   }
-  const notStored = result.notStored.filter(({ field }) => field !== "employments");
+  const rejected = result.notStored.filter((left) => left.reason === "rejected_company");
+  const notStored = result.notStored.filter(({ field, reason }) => field !== "employments" && reason !== "rejected_company");
   const updated = includeLocalOnly ? result.contact : shownContact(result.contact);
   if (notStored.length > 0) {
     // The same words enrich_contact uses.
@@ -1604,9 +1619,19 @@ export async function handleUpdateContact(input: z.infer<typeof updateContactSch
       `${notStored.map(({ field }) => field).join(", ")} not stored: contact has no platform identity; add one with upsert_contact_identity`,
     );
   }
+  // Those without the id of a job, whose job stays as it is.
+  const rejectedEntries = rejected.flatMap((left) =>
+    left.field === "employments" ? left.entries.filter((entry) => !fields.employments?.[entry].id) : []);
+  for (const left of rejected) {
+    const names = left.field === "employments" ? left.entries.map((entry) => `employments[${entry}]`) : [left.field];
+    const companies = [...new Map(left.companies.map((company) => [company.orgId, company])).values()];
+    warnings.push(left.field === "title"
+      ? "title not stored: the company sent with it wasn't stored"
+      : `${names.join(", ")} not stored: ${companies.map(describeRejection).join(" ")}`);
+  }
   for (const left of result.notStored) {
-    if (left.field !== "employments") continue;
-    const nothingLeft = left.entries.length === fields.employments?.length;
+    if (left.field !== "employments" || left.reason === "rejected_company") continue;
+    const nothingLeft = left.entries.length + rejectedEntries.length === fields.employments?.length;
     warnings.push(
       `${left.entries.map((entry) => `employments[${entry}]`).join(", ")} not stored: an entry needs the id of one of this contact's jobs (of a private one only with includeLocalOnly: true), or orgId or orgName. ${nothingLeft ? "No job was deleted" : `The list replaces the contact's jobs: ${includeLocalOnly ? "a job" : "a shared job"} that it doesn't name is deleted`}.`,
     );

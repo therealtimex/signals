@@ -201,7 +201,7 @@ export function ContactDetailClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...data,
-          ...(hasEmploymentChanges ? { employments: draftsWithCompany(employments) } : {}),
+          ...(hasEmploymentChanges ? { employments: draftsWithCompany(employments), updatedVia: "manual" } : {}),
         }),
       });
       if (isGatewayError(res.status)) throw new Error("No answer from Signals");

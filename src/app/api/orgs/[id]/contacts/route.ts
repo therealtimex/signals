@@ -5,12 +5,15 @@ import { getContactById } from "@/lib/db/queries/contacts";
 import { createContactEmployment, findRepeatedJob, listCurrentJobsAt } from "@/lib/db/queries/contact-employments";
 import { listOrgPeople } from "@/lib/db/queries/org-people";
 import { logOrgActivity } from "@/lib/db/queries/org-activities";
+import { checkRejection, describeRejection } from "@/lib/orgs/rejected-links";
 
 const linkSchema = z.object({
   contactId: z.string().min(1),
   title: z.string().trim().max(500).nullable().optional(),
   isCurrent: z.boolean().optional(),
   startedAt: z.number().int().nullable().optional(),
+  /** Sent by the form: a person's hand brings a rejected company back (#747). */
+  createdVia: z.literal("manual").optional().catch(undefined),
 });
 
 export async function GET(
@@ -51,6 +54,12 @@ export async function POST(
   const sharedEmailsOnly = new URL(req.url).searchParams.get("includeLocalOnly") !== "true";
   if (!getContactById(body.contactId)) {
     return NextResponse.json({ error: "Contact not found" }, { status: 404 });
+  }
+  const pair = { contactId: body.contactId, orgId: id };
+  const isByHand = body.createdVia === "manual";
+  const rejectedCompany = checkRejection(pair, { showPrivate: isByHand, isByHand });
+  if (rejectedCompany) {
+    return NextResponse.json({ changed: false, rejectedCompany, message: describeRejection(rejectedCompany) });
   }
   const current = listCurrentJobsAt(body.contactId, id);
   if (current.length > 0 && (body.isCurrent ?? true)) {

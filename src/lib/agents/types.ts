@@ -1,3 +1,4 @@
+import type { RejectedCompany } from "@/lib/orgs/rejected-links";
 import type { WorkflowType } from "@/lib/workflows/types";
 
 /** Search provider for web search routing. */
@@ -61,7 +62,9 @@ export interface EnrichFieldResult {
   index?: number;
   outcome: "written" | "already_present" | "kept_existing" | "missing_dependency" | "refused";
   missing?: EnrichDependency;
-  reason?: "blank" | "is_owner" | "not_stored";
+  reason?: "blank" | "is_owner" | "not_stored" | "rejected_company";
+  /** With `rejected_company`: which one, and why (#747). */
+  rejectedCompany?: RejectedCompany;
   /** The value stored now. Never one that `get_contact` doesn't show. */
   stored?: string;
   /** Of `tags` and `aliases`. */
