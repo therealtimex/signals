@@ -4,9 +4,9 @@
  * Skips when the native binary is not built for this host; fails instead when CI is set.
  */
 import path from "node:path";
-import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { exitIfBinaryMissing, signalsPpCliBinaryPath } from "./lib/signals-pp-cli-binary.mjs";
+import { spawnSync } from "./lib/child-with-limit.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 exitIfBinaryMissing(signalsPpCliBinaryPath(root));
@@ -16,6 +16,7 @@ const result = spawnSync(process.execPath, [vitest, "run", "--project", "unit", 
   cwd: root,
   stdio: "inherit",
   env: { ...process.env, SIGNALS_PP_CLI_NAMES: "1" },
+  timeout: 10 * 60_000,
 });
 if (result.error) throw result.error;
 process.exit(result.status ?? 1);

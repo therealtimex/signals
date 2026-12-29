@@ -7,7 +7,8 @@ import { resetCoreTables } from "@/test/db";
 import { backfillWorksAtAtBoot } from "./works-at";
 import { backfillEngagedWithEdgesAtBoot } from "./engaged-with";
 
-it("projects a contact with many employers and aggregates a skewed interaction group", async () => {
+/** The longest pause of the event loop in ms, on fresh rows. */
+async function measureLongestPause(): Promise<number> {
   resetCoreTables();
   sqlite.transaction(() => {
     db.insert(contacts).values({ id: "skew-contact", name: "Skew" }).run();
@@ -28,6 +29,8 @@ it("projects a contact with many employers and aggregates a skewed interaction g
   })();
   const delay = monitorEventLoopDelay({ resolution: 10 });
   delay.enable();
+  // The monitor counts from its first tick on: without this wait it misses a step that blocks right away.
+  await new Promise<void>(resolve => setTimeout(resolve, 50));
   const start = performance.now();
   await backfillWorksAtAtBoot();
   const works = performance.now();
@@ -40,6 +43,13 @@ it("projects a contact with many employers and aggregates a skewed interaction g
   const engagement = db.select().from(graphEdges).where(eq(graphEdges.edgeType, "engaged_with")).get();
   expect(JSON.parse(engagement?.properties ?? "{}").count).toBe(10000);
   console.log(`[skew-benchmark] works_at_ms=${Math.round(works-start)} engaged_with_ms=${Math.round(performance.now()-works)} max_block_ms=${Math.round(maxBlockMs)}`);
+  return maxBlockMs;
+}
+
+it("projects a contact with many employers and aggregates a skewed interaction group", async () => {
   // Measured at 22 to 52 ms. In one turn the works_at step alone would block for 400 ms or more.
-  expect(maxBlockMs).toBeLessThan(250);
+  // A pause of the machine counts, too, so the smallest of up to three measurements decides: a step that really blocks does so in each.
+  let longestPause = Infinity;
+  for (let i = 0; i < 3 && longestPause >= 250; i++) longestPause = Math.min(longestPause, await measureLongestPause());
+  expect(longestPause).toBeLessThan(250);
 }, 60000);

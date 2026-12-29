@@ -1,7 +1,7 @@
 // eslint-disable-next-line no-restricted-imports -- Node's own functions, to see what they are given
 import * as childProcess from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
-import { CHILD_LIMIT_MS, closeWithLimit, execFileSync, spawnSync } from "../../scripts/lib/child-with-limit.mjs";
+import { closeWithLimit, execFileSync, spawnSync } from "../../scripts/lib/child-with-limit.mjs";
 
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
@@ -53,13 +53,13 @@ describe.each([
   it("has the usual limit when the call names none, and its own otherwise", () => {
     const limit = () => vi.mocked(original).mock.lastCall?.[2]?.timeout;
     run(node, ["-e", ""]);
-    expect(limit()).toBe(CHILD_LIMIT_MS);
+    expect(limit()).toBe(60_000);
     run(node, ["-e", ""], { timeout: 0 });
-    expect(limit()).toBe(CHILD_LIMIT_MS);
+    expect(limit()).toBe(60_000);
     run(node, ["-e", ""], { timeout: 90_000 });
     expect(limit()).toBe(90_000);
-    run(node, { input: "" });
-    expect(limit()).toBe(CHILD_LIMIT_MS);
+    run(node, { input: "", timeout: 80_000 });
+    expect(limit()).toBe(80_000);
   });
 });
 
@@ -84,6 +84,12 @@ describe("closeWithLimit", () => {
       message: expect.stringContaining(`${node} had ended with exit code 7, but after 3 s another program still held its output open.`),
       status: null,
     });
+  });
+
+  it("doesn't keep a script waiting for the limit when the program has ended", () => {
+    const helper = new URL("../../scripts/lib/child-with-limit.mjs", import.meta.url).href;
+    const script = `import { spawn } from "node:child_process"; import { closeWithLimit } from "${helper}"; await closeWithLimit(spawn(process.execPath, ["-e", ""]));`;
+    expect(spawnSync(node, ["--input-type=module", "-e", script], { timeout: 20_000 }).status).toBe(0);
   });
 
   it("gives the exit code of one that ends, and Node's error for one that can't start", async () => {

@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawnSync } from "../../scripts/lib/child-with-limit.mjs";
 import { signalGroup, spawnInGroup, stopGroup } from "../../scripts/lib/server-process-group.mjs";
 
@@ -197,6 +197,17 @@ describe.skipIf(process.platform === "win32")("server process group", () => {
 
     expect(() => signalGroup(child, "SIGKILL")).not.toThrow();
     if (process.platform === "darwin") expect(signalGroup(child, "SIGKILL")).toBe(false);
+  });
+
+  it.runIf(process.platform === "linux")("tells EPERM on Linux, where it means a group of somebody else", () => {
+    const kill = vi.spyOn(process, "kill").mockImplementation(() => {
+      throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+    });
+    try {
+      expect(() => signalGroup({ pid: 12345 } as ReturnType<typeof spawnInGroup>, "SIGTERM")).toThrow("kill EPERM");
+    } finally {
+      kill.mockRestore();
+    }
   });
 
   it("stops the group when the process that started it exits without a signal", async () => {
