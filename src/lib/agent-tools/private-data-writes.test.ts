@@ -416,6 +416,15 @@ describe("a write that meets a private entry", () => {
       expect(stored()).toMatchObject({ orgId: own, title: "New", startedAt: 1_700_000_000, endedAt: null, isCurrent: true });
     });
 
+    it("fills nothing without a company: the id counts as unknown", async () => {
+      const { contactId, id, other, stored } = place(null, null);
+      const send = (named: string) => invoke("update_contact", { contactId, employments: [{ id: other }, { id: named, title: "New", startedAt: 1_700_000_000 }] });
+      const answer = await send(id);
+      expect(stored()).toMatchObject({ title: null, startedAt: null, isCurrent: true });
+      expect(answer.warnings).toHaveLength(1);
+      expect(answer.warnings).toEqual((await send("nope")).warnings);
+    });
+
     it("fills it once when the list names it twice", async () => {
       const { contactId, id, stored } = place(null, null);
       const answer = await invoke("update_contact", { contactId, employments: [{ id, orgName: "Birch", title: "New" }, { id, orgName: "Birch", title: "Newer" }] });
