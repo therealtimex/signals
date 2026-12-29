@@ -942,10 +942,10 @@ given, at most 500). Go on with `nextCursor` as `cursor` until an answer has non
   goal, the survivor's stays active and the other moves as `superseded`. `merge_contacts` and
   `merge_orgs` report these as `moved` and `dropped`.
   Rows left on a record merged by an earlier release stay with that archived record. Archiving a contact deletes all its edges, event roles
-  included, as it does niche memberships; unarchiving does not restore them. The exceptions are the links
-  to the employers in the contact's stored jobs, which come back at once, and those of a follow or a LinkedIn connection,
-  which come back with the next sync or import that brings the contact. While the contact is archived,
-  these write no link.
+  included, as it does niche memberships; unarchiving does not restore them. The exception is the links
+  to the employers in the contact's stored jobs, which come back at once. While the contact is archived, a sync or
+  an import writes no link of it. After that, the next one that brings the contact writes the links of a follow or a
+  LinkedIn connection again.
 - **Import.** `signals-pp-cli import contacts --event <id> [--event-role <role>]` writes the role
   edge for every created or matched row (default `registered_for`).
 
