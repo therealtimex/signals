@@ -99,6 +99,16 @@ describe("query_cohort_reconciliation (#748)", () => {
       expect(await one({ name: "Bob Reed", platform: "gmail", platformUserId: "ann@example.com" })).toEqual({ row: 0, outcome: "not_found" });
     });
 
+    it("compares each row with the stored names, and create_contact completes a short one", async () => {
+      const hill = person("Hill");
+      mail(hill, "hill@example.com");
+      const [alice, bob] = [{ kind: "contact", name: "Alice Hill", email: "hill@example.com" }, { kind: "contact", name: "Bob Hill", email: "hill@example.com" }];
+      const found = { outcome: "not_member", contactId: hill, foundBy: ["address"] };
+      expect((await compare([alice, bob])).rows).toMatchObject([{ ...found, name: "Hill" }, { ...found, name: "Hill" }]);
+      expect(await invokeAgentTool("create_contact", { name: alice.name, email: alice.email })).toMatchObject({ id: hill });
+      expect((await compare([alice, bob])).rows).toMatchObject([{ ...found, name: "Alice Hill" }, { outcome: "not_found" }]);
+    });
+
     it("names at most 25 people with the same name", async () => {
       const ids = Array.from({ length: 26 }, () => person("Ann Hill"));
       const { possibleDuplicates } = await one({ name: "Ann Hill" });
