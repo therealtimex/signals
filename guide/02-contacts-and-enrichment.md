@@ -22,7 +22,7 @@ Key features of the contacts list:
 - **Search** — Find contacts by name, company, or headline
 - **Stage filter** — Filter by funnel stage (All Stages, Prospect, Engaged, Qualified, Opportunity, Customer, Advocate)
 - **Any niche** — Show the contacts that belong to a niche. Niches and memberships marked as private don't show here.
-- **Missing or not** — Show the contacts without an account, a current job, an email address, a headline and a bio, a fit score, or tags
+- **Missing or not** — Show the contacts without an account, a current job, an email address, a fit score or tags, or those with neither a headline nor a bio
 - **Any fit** — Show the contacts with fit tier A, B, C or Unknown, as your agent scored them
 - **Show Archived** toggle — Reveal contacts that agents have flagged for pruning (hidden by default)
 - **Add Contact** — Manually create a contact or let agents discover them automatically
