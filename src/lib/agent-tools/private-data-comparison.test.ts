@@ -33,7 +33,7 @@ const READING_TOOLS = Object.keys(AGENT_TOOLS)
   .filter((name) => /^(audit|export|get|list|query|find|resolve|semantic)_/.test(name))
   .sort();
 const EXTRA: Record<string, ToolInput[]> = {
-  query_contacts: [{ search: "secret" }, { email: "secret@example.com" }, { sort: "enrichmentScore" }, { minEnrichmentScore: 1 }],
+  query_contacts: [{ search: "secret" }, { email: "secret@example.com" }, { sort: "enrichmentScore" }, { minEnrichmentScore: 1 }, { minEnrichmentScore: 40 }, { maxEnrichmentScore: 39, sort: "createdAt" }],
   query_orgs: [{ search: "secret" }],
   query_niches: [{ search: "secret" }],
   query_events: [{ search: "secret" }],
@@ -138,6 +138,12 @@ const ENTRIES: [string, (rows: Rows) => void][] = [
     createContactChannel({
       contactId: namesake.id, channelType: "email", value: "j.lee@acme.example", isVerified: true, scope: "local_only", source: "import:test",
     });
+  }],
+  // Each counts for the stored enrichment score.
+  ["a phone number of one, and an address and a job of somebody without any", ({ owner, namesake, org }) => {
+    createContactChannel({ contactId: namesake.id, channelType: "phone", value: "+15550100", scope: "local_only", source: "test" });
+    createContactChannel({ contactId: owner.id, channelType: "email", value: "owner@example.com", isVerified: true, scope: "local_only", source: "test" });
+    createContactEmployment({ contactId: owner.id, orgId: org.id, title: "secret", scope: "local_only", source: "test" });
   }],
   ["a job", ({ person, org }) => {
     createContactEmployment({ contactId: person.id, orgId: org.id, title: "secret", isCurrent: false, scope: "local_only", source: "test" });
