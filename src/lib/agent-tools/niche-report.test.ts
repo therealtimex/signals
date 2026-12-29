@@ -320,7 +320,7 @@ describe("the companies, gaps and counts of a niche (#748)", () => {
       expect(await sources()).toEqual({ contacts: 0, companies: 0, sourceCount: 0, withoutSource: { contacts: 0, companies: 0 }, sources: [] });
     });
 
-    it("names the source that the last write gave", async () => {
+    it("names the source that a later upsert_edge gave", async () => {
       const id = person("import");
       await ask("upsert_edge", { srcType: "contact", srcId: id, dstType: "niche", dstId: nicheId, edgeType: "belongs_to_niche" });
       expect(await sources()).toMatchObject({ sources: [{ source: "agent", contacts: 1, companies: 0 }] });

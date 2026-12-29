@@ -6,7 +6,7 @@ import { db, sqlite } from "@/lib/db/client";
 import { archiveContact, createContact } from "@/lib/db/queries/contacts";
 import { upsertGraphEdge } from "@/lib/db/queries/graph";
 import { upsertNiche } from "@/lib/db/queries/niches";
-import { createOrg } from "@/lib/db/queries/orgs";
+import { createOrg, listOrgs } from "@/lib/db/queries/orgs";
 import { contactEmployments, contacts, graphEdges, orgs } from "@/lib/db/schema";
 import { mergeOrgs } from "@/lib/orgs/dedupe/merge";
 import { resetCoreTables } from "@/test/db";
@@ -74,6 +74,7 @@ describe("filters by tags (#864)", () => {
       const answer = await (await GET(new NextRequest(`http://localhost/api/orgs?tag=${encodeURIComponent(tag)}`))).json() as { data: { name: string }[]; total: number };
       expect([tag, answer.total, answer.data.map(({ name }) => name).sort()]).toEqual([tag, 2, ["spaced", "tea"]]);
     }
+    expect(listOrgs({ excludeTags: [" tea "] }).data.map(({ name }) => name)).toEqual(["capital"]);
   });
 
   describe.each(TOOLS)("%s", (tool) => {
