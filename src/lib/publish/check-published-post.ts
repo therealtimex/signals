@@ -469,18 +469,20 @@ function readInTurn(checkable: CheckablePost): Promise<ReadResult> {
   return read;
 }
 
-/** Add the numbers X sent, unless a sync stored the same ones in this very second. */
+/** Add the numbers X sent, unless a sync read the same ones in this very second. */
 function saveNumbers(contentPostId: string, tweet: XTweet): void {
   const metrics = extractTweetMetrics(tweet);
   if (!metrics) return;
   const last = getLatestEngagementMetrics(contentPostId);
   if (
     last && last.snapshotAt >= now() &&
-    ENGAGEMENT_METRIC_KEYS.every((key) => metrics[key] === undefined || metrics[key] === last[key])
+    ENGAGEMENT_METRIC_KEYS.every(
+      (key) => metrics[key] === undefined || (metrics[key] === last[key] && last.readAt?.[key] === last.snapshotAt)
+    )
   ) {
     return;
   }
-  upsertEngagementMetrics(contentPostId, metrics);
+  upsertEngagementMetrics(contentPostId, metrics, { readNow: true });
 }
 
 function summarize(check: PostCheck): string {

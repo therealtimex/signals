@@ -123,12 +123,6 @@ export async function POST(req: NextRequest) {
             platformUrl: `https://x.com/${me.username}/status/${tweet.id}`,
             publishedAt: Math.floor(Date.now() / 1000),
             status: "published",
-            engagementSnapshot: JSON.stringify({
-              likes: 0,
-              replies: 0,
-              retweets: 0,
-              quotes: 0,
-            }),
           }
         );
         return item;
@@ -173,12 +167,6 @@ export async function POST(req: NextRequest) {
         platformUrl: `https://x.com/${me.username}/status/${tweet.id}`,
         publishedAt: Math.floor(Date.now() / 1000),
         status: "published",
-        engagementSnapshot: JSON.stringify({
-          likes: 0,
-          replies: 0,
-          retweets: 0,
-          quotes: 0,
-        }),
       }
     );
 

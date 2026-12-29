@@ -271,7 +271,18 @@ export async function handleGetContent(input: z.infer<typeof getContentSchema>) 
         ? detail.media.map((media) => ({ ...media, caption: null, filename: null }))
         : detail.media,
     post: detail.post,
-    ...(input.includeMetrics ? { latestMetrics: detail.latestMetrics } : {}),
+    ...(input.includeMetrics
+      ? {
+          latestMetrics: detail.latestMetrics,
+          posts: detail.posts.map(({ post, platform, metrics }) => ({
+            id: post.id,
+            platform,
+            platformPostId: post.platformPostId,
+            platformUrl: post.platformUrl,
+            latestMetrics: metrics,
+          })),
+        }
+      : {}),
     gtm: redacted ? null : readGtmContext(item.id, input.includeLocalOnly ?? false),
   };
 }

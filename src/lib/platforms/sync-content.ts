@@ -168,7 +168,7 @@ function matchXContact(ids: (string | undefined)[], ownerId: string): string | n
 function recordTweetMetrics(contentPostId: string, tweet: XTweet): boolean {
   const metrics = extractTweetMetrics(tweet);
   if (!metrics) return false;
-  upsertEngagementMetrics(contentPostId, metrics);
+  upsertEngagementMetrics(contentPostId, metrics, { readNow: true });
   return true;
 }
 
