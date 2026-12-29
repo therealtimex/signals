@@ -36,7 +36,8 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string; contactId: string }> },
 ) {
   const { id, contactId } = await params;
-  if (!getOrgById(id)) return NextResponse.json({ error: "Company not found" }, { status: 404 });
+  const org = getOrgById(id);
+  if (!org) return NextResponse.json({ error: "Company not found" }, { status: 404 });
   const existing = employments(id, contactId).sort((a, b) => Number(b.isCurrent) - Number(a.isCurrent))[0];
   if (!existing) return NextResponse.json({ error: "Employment not found" }, { status: 404 });
   const sent = updateSchema.parse(await req.json());
@@ -46,7 +47,7 @@ export async function PATCH(
   const person = listOrgPeople(id, {
     employment: "all", pageSize: Number.MAX_SAFE_INTEGER, includeLocalOnly, sharedEmailsOnly: true, alsoJobId: existing.id,
   }).data.find((row) => row.employment.id === existing.id);
-  if (!person || includeLocalOnly || existing.scope === "shared") return NextResponse.json(person);
+  if (!person || includeLocalOnly || (existing.scope === "shared" && org.scope === "shared")) return NextResponse.json(person);
   const { worksAtTitle: _stored, ...shown } = person;
   return NextResponse.json({
     ...shown,
