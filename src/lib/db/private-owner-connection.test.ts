@@ -18,7 +18,7 @@ import { projectOwnerConnectedTo } from "@/lib/graph/relationship-edges";
 import { preflightGoalTacticDispatch } from "@/lib/workflows/dispatch-goal-tactic";
 import { resetCoreTables } from "@/test/db";
 
-let owner = "", ada = "", bea = "", org = "";
+let owner = "", ada = "", bea = "", cleo = "", org = "";
 const links = (id = ada) =>
   db.select().from(graphEdges).where(or(eq(graphEdges.srcId, id), eq(graphEdges.dstId, id))).all()
     .map(({ edgeType, scope }) => `${edgeType} ${scope}`).sort();
@@ -33,6 +33,7 @@ beforeEach(() => {
   owner = createContact({ name: "Owner", isSelf: true }).id;
   ada = createContact({ name: "Ada Example", company: "Example Robotics", title: "Engineer" }).id;
   bea = createContact({ name: "Bea Example", company: "Example Robotics", title: "Designer" }).id;
+  cleo = createContact({ name: "Cleo Example" }).id;
   org = getContactById(ada)!.currentEmployment!.orgId;
 });
 
@@ -107,7 +108,7 @@ describe("archiving a contact", () => {
 
 describe("a private connection of an archived contact", () => {
   /** What is answered now, with everything that it writes taken back. */
-  async function answered(ask: () => unknown) {
+  async function answered<T>(ask: () => T) {
     sqlite.exec("BEGIN");
     try { return await ask(); } finally { sqlite.exec("ROLLBACK"); }
   }
@@ -149,6 +150,44 @@ describe("a private connection of an archived contact", () => {
       expect(kept).toEqual(await answered(ask));
       if (_name.includes("query_graph of the owner, private")) expect(alive).not.toEqual(kept);
     } finally { vi.useRealTimers(); }
+  });
+
+  it.each<[string, () => [string, string[]], number | undefined]>([
+    ["with a connected one", () => [cleo, [ada, bea]], undefined],
+    ["with a connected one before it", () => [cleo, [bea, ada]], undefined],
+    ["as the one that stays", () => [ada, [bea]], undefined],
+    ["as the one that stays, with two connected ones", () => {
+      link(cleo, owner, "connected_to", "shared");
+      return [ada, [bea, cleo]];
+    }, 1],
+    ["into the owner", () => [owner, [ada, bea]], 1],
+  ])("changes no number of merge_contacts, %s", async (_name, choose, dropped) => {
+    link(ada, owner);
+    link(bea, owner, "connected_to", "shared");
+    archiveContact(ada, "not a fit");
+    const [primaryContactId, secondaryContactIds] = choose();
+    const merge = (dryRun: boolean) =>
+      answered(() => mergeContacts({ primaryContactId, secondaryContactIds, options: { dryRun } }));
+    const numbers = async () => [await merge(true), await merge(false)];
+    const kept = await numbers();
+    db.delete(graphEdges).where(and(eq(graphEdges.edgeType, "connected_to"), eq(graphEdges.srcId, ada))).run();
+    expect(kept).toEqual(await numbers());
+    expect(kept[1].dropped.graphEdges).toBe(dropped);
+  });
+
+  it("is the only link that the numbers of merge_contacts leave out", () => {
+    archiveContact(ada, "not a fit");
+    link(ada, owner);
+    link(ada, bea);
+    expect(mergeContacts({ primaryContactId: cleo, secondaryContactIds: [ada] }).moved.graphEdges).toBe(1);
+  });
+
+  it("is one of a living contact when its metadata says `archived: true`", async () => {
+    link(ada, owner);
+    await invokeAgentTool("enrich_contact", { contactId: ada, metadata: { archived: true } });
+    expect(await invokeAgentTool("query_graph", { nodeType: "contact", nodeId: owner, includeLocalOnly: true }))
+      .toMatchObject({ edgeCount: 1 });
+    expect(findOwnerConnection(ada)).not.toBeNull();
   });
 
   it("doesn't lead to a colleague", () => {
