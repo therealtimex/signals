@@ -83,7 +83,7 @@ describe("filters of the Contacts page (#748)", () => {
     expect((await open({ niche: fair, missing: "email" })).names).toEqual(["No address"]);
     expect((await open({ niche: fair, missing: "current_job" })).names).toEqual(["Private address", "Reachable"]);
     const agent = async (input: object) =>
-      ((await invokeAgentTool("query_contacts", { nicheId: fair, ...input })) as { data: { name: string }[] }).data.map(({ name }) => name).sort();
+      ((await invokeAgentTool("query_contacts", { nicheId: fair, ...input })) as { contacts: { name: string }[] }).contacts.map(({ name }) => name).sort();
     expect(await agent({ missing: ["email"] })).toEqual(["No address", "Private address"]);
     expect(await agent({ missing: ["current_job"] })).toEqual(["No address", "Private address", "Reachable"]);
   });
