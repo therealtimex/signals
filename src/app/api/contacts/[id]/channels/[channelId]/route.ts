@@ -10,6 +10,7 @@ import {
   describeZodError,
   updateChannelForContact,
 } from "@/lib/contact-channels-api";
+import { withoutNote } from "@/lib/db/import-notes";
 import { getContactById } from "@/lib/db/queries/contacts";
 
 type Params = { params: Promise<{ id: string; channelId: string }> };
@@ -34,7 +35,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     if (!channel) {
       return NextResponse.json({ error: "Channel not found" }, { status: 404 });
     }
-    return NextResponse.json(channel);
+    return NextResponse.json(withoutNote(channel));
   } catch (error) {
     if (error instanceof z.ZodError) {
       return NextResponse.json({ error: describeZodError(error) }, { status: 400 });

@@ -152,7 +152,7 @@ function processGooglePerson(
   const { contactId: _contactId, platformUserId: _id, ...account } = mapGooglePersonToIdentity(person, contactId);
   matcher.remember(card, contactId, account, true);
   recalcEnrichment(contactId);
-  jobs.add(contactId, person.names?.[0]?.displayName ?? person.resourceName, { company, title });
+  jobs.add(contactId, person.names?.[0]?.displayName ?? person.resourceName, { company, title, email: contactData.email, phone: contactData.phone });
   if (found.kind === "known") {
     result.updated++;
     return;

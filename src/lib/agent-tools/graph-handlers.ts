@@ -33,6 +33,7 @@ import {
 } from "@/lib/contacts/email-verification/candidates";
 import { checkOrgMailDomains } from "@/lib/contacts/email-verification/mail-domains";
 import { db } from "@/lib/db/client";
+import { withoutNote } from "@/lib/db/import-notes";
 import { contactEmailCandidates, contactEmployments, orgs } from "@/lib/db/schema";
 import { and, eq } from "drizzle-orm";
 import { listOrgIdentities, upsertOrgIdentity } from "@/lib/db/queries/org-identities";
@@ -264,7 +265,7 @@ export async function handleLinkContactToOrg(input: z.infer<typeof linkContactTo
     source: "agent:link_contact_to_org",
     dedupeKey: `contact_linked:${employment.id}`,
   });
-  return { employment, message: "Contact linked to company." };
+  return { employment: withoutNote(employment), message: "Contact linked to company." };
 }
 
 export async function handleUnlinkContactFromOrg(

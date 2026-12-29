@@ -1,15 +1,18 @@
-import { applyCardJobs, applyLegacyCompanyTitle, type CardJob } from "@/lib/db/queries/contact-employment-writes";
-import { normalizeEmploymentTitle } from "@/lib/db/employment-fold";
-import { listContactEmployments } from "@/lib/db/queries/contact-employments";
+import { applyCardAddresses } from "@/lib/db/queries/contact-channel-writes";
+import { applyCardJobs, applyCardTitles, type CardJob } from "@/lib/db/queries/contact-employment-writes";
 import type { CreationTag } from "@/lib/db/creation-sources";
 import type { SyncResult } from "@/lib/platforms/adapter";
 
+type Card = { company?: string | null; title?: string | null; email?: string | null; phone?: string | null };
+type Collected = { label: string; jobs: CardJob[]; titles: string[]; emails: string[]; phones: string[] };
+
 /**
- * Collects the jobs on the cards of one import or sync. Somebody can have several cards with a company each, so which
- * job is the current one is decided once for a contact, when all cards are placed (#852).
+ * Collects the jobs on the cards of one import or sync, and the main address and number of each. Somebody can have several
+ * cards with a company each, so which job is the current one, and which address the main one, is decided once for a contact,
+ * when all cards are placed (#852).
  */
 export function createCardJobs(tag: CreationTag, workflowRunId?: string) {
-  const byContact = new Map<string, { label: string; jobs: CardJob[]; titles: string[] }>();
+  const byContact = new Map<string, Collected>();
   /** The contacts for which a card can be missing. */
   const partial = new Set<string>();
   let isAllPartial = false;
@@ -29,25 +32,29 @@ export function createCardJobs(tag: CreationTag, workflowRunId?: string) {
     },
 
     /** `label` is how an error names the card. */
-    add(contactId: string, label: string, { company, title }: { company?: string | null; title?: string | null }): void {
+    add(contactId: string, label: string, { company, title, email, phone }: Card): void {
       placed = undefined;
-      if (!company?.trim() && !title) return;
-      const { jobs, titles } = byContact.get(contactId) ?? { jobs: [], titles: [] };
-      if (company?.trim()) byContact.set(contactId, { label, titles, jobs: [...jobs, { company, title }] });
+      const all = byContact.get(contactId) ?? { label, jobs: [], titles: [], emails: [], phones: [] };
+      if (company?.trim() || title) all.label = label;
+      if (company?.trim()) all.jobs.push({ company, title });
       // A title without a company is the one of the current job, when no other card has a title.
-      else if (title) byContact.set(contactId, { label, jobs, titles: [...titles, title] });
+      else if (title) all.titles.push(title);
+      if (email?.trim()) all.emails.push(email);
+      if (phone?.trim()) all.phones.push(phone);
+      byContact.set(contactId, all);
     },
 
     /** Write them. Without `isComplete`, there can be more cards than came. */
     write(result: SyncResult, isComplete = true): void {
-      for (const [contactId, { label, jobs, titles }] of byContact) {
-        const isPartial = !isComplete || isAllPartial || partial.has(contactId);
+      for (const [contactId, { label, jobs, titles, emails, phones }] of byContact) {
+        const isMissed = isAllPartial || partial.has(contactId);
         try {
-          if (jobs.length > 0) applyCardJobs(contactId, jobs, tag, { tag, workflowRunId }, isPartial);
-          if (titles.length === 0 || jobs.some((job) => job.title)) continue;
-          const names = new Set(titles.map(normalizeEmploymentTitle));
-          if (listContactEmployments(contactId).some((job) => job.isCurrent && names.has(normalizeEmploymentTitle(job.title)))) continue;
-          applyLegacyCompanyTitle(contactId, { title: titles.at(-1) }, tag);
+          if (!isMissed) {
+            applyCardAddresses(contactId, "email", emails, tag);
+            applyCardAddresses(contactId, "phone", phones, tag);
+          }
+          if (jobs.length > 0) applyCardJobs(contactId, jobs, tag, { tag, workflowRunId }, !isComplete || isMissed);
+          if (titles.length > 0 && !jobs.some((job) => job.title)) applyCardTitles(contactId, titles, tag);
         } catch (err) {
           result.errors.push(`Failed to process ${label}: ${err instanceof Error ? err.message : String(err)}`);
         }

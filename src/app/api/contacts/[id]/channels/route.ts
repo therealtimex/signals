@@ -8,6 +8,7 @@ import {
   createChannelForContact,
   describeZodError,
 } from "@/lib/contact-channels-api";
+import { withoutNote } from "@/lib/db/import-notes";
 import { listContactChannels } from "@/lib/db/queries/contact-channels";
 import { getContactById } from "@/lib/db/queries/contacts";
 
@@ -19,7 +20,7 @@ export async function GET(
   if (!getContactById(id)) {
     return NextResponse.json({ error: "Contact not found" }, { status: 404 });
   }
-  return NextResponse.json(listContactChannels(id));
+  return NextResponse.json(listContactChannels(id).map(withoutNote));
 }
 
 export async function POST(
@@ -39,7 +40,7 @@ export async function POST(
     }
 
     const channel = createChannelForContact(id, contactChannelCreateSchema.parse(body));
-    return NextResponse.json(channel, { status: 201 });
+    return NextResponse.json(withoutNote(channel), { status: 201 });
   } catch (error) {
     if (error instanceof z.ZodError) {
       return NextResponse.json({ error: describeZodError(error) }, { status: 400 });

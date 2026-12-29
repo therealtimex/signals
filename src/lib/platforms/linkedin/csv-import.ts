@@ -17,6 +17,7 @@ import {
   type KnownContact,
 } from "@/lib/platforms/gmail/find-known-contact";
 import { hasFullName, namesFit, withoutTextBehindComma, type PersonName } from "@/lib/platforms/gmail/same-person";
+import { createCardJobs, type CardJobs } from "@/lib/platforms/gmail/card-jobs";
 import { takeNameOf } from "@/lib/platforms/gmail/update-known-contact";
 import type { SyncResult } from "@/lib/platforms/adapter";
 import { projectOwnerConnectedTo } from "@/lib/graph/relationship-edges";
@@ -125,26 +126,29 @@ function extractVanityName(url: string): string | null {
  *      address, so the name has to fit too, by the same rule as for a Google card (#766)
  *   3. Otherwise create new contact + identity
  *
- * CSV provides company + position fields that API sync doesn't,
- * so we always update those when merging.
+ * CSV provides company + position fields that API sync doesn't. They are written when all rows are placed, by the same rules
+ * as the jobs on Google cards (`createCardJobs`).
  */
 export function importLinkedInCsv(rows: LinkedInCsvRow[], workflowRunId?: string): SyncResult {
   const result: SyncResult = { added: 0, updated: 0, skipped: 0, errors: [] };
   const matcher = createCardMatcher();
   const all = rows.map((row): FileRow => ({ row, person: personAt(nameIn(row), row.email), vanityName: extractVanityName(row.url) }));
   matcher.expect(all.map(({ person }) => person));
+  const jobs = createCardJobs("import:linkedin_csv", workflowRunId);
 
   for (const one of all) {
     const { row } = one;
     try {
-      db.transaction(() => processRow(one, all, matcher, result, workflowRunId));
+      db.transaction(() => processRow(one, all, matcher, jobs, result, workflowRunId));
     } catch (err) {
+      jobs.miss();
       const name = `${row.firstName} ${row.lastName}`.trim();
       result.errors.push(
         `Failed to process ${name}: ${err instanceof Error ? err.message : String(err)}`
       );
     }
   }
+  jobs.write(result);
 
   return result;
 }
@@ -240,11 +244,13 @@ function processRow(
   one: FileRow,
   all: FileRow[],
   matcher: CardMatcher,
+  jobs: CardJobs,
   result: SyncResult,
   workflowRunId?: string,
 ): void {
   const { row, person, vanityName } = one;
   const fullName = fullNameOf(row);
+  const job = { company: row.company, title: row.position };
 
   if (!vanityName && !fullName) {
     // Row has no usable identifier — skip it (e.g. all-empty rows with just a date)
@@ -288,21 +294,17 @@ function processRow(
       if (isSamePerson && isFromFile(existingIdentity) && platformData !== existingIdentity.platformData) {
         db.update(contactIdentities).set({ platformData }).where(eq(contactIdentities.id, existingIdentity.id)).run();
       }
-      // Update existing contact with CSV data (company, title, and the email when it is surely this person)
-      const updates: Record<string, string | undefined> = {};
-      if (row.company) updates.company = row.company;
-      if (row.position) updates.title = row.position;
-      if (row.email && isSamePerson) updates.email = row.email;
-
-      if (Object.keys(updates).length > 0) {
-        updateContact(existingIdentity.contactId, updates);
-      }
+      jobs.place(existingIdentity.contactId);
+      // The email only when it is surely this person.
+      const email = isSamePerson ? row.email : "";
+      if (email) updateContact(existingIdentity.contactId, { email }, "import:linkedin_csv");
       matcher.take(person, existingIdentity.contactId);
       // The account says who it is, not what the user calls the contact. So only one without a name gets it.
       if (owner && isNameFitting) takeNameOf(owner, person.name, matcher.otherNames, { completes: false });
 
       recalcEnrichment(existingIdentity.contactId);
       projectOwnerConnectedTo(existingIdentity.contactId, "import:linkedin_csv");
+      jobs.add(existingIdentity.contactId, fullName || row.email, { ...job, email });
       result.updated++;
       return;
     }
@@ -315,6 +317,7 @@ function processRow(
     if (found.kind === "unclear") {
       result.skipped++;
       (result.unclear ??= []).push(fullName);
+      if (row.company || row.position) jobs.miss(found.fitting.map(({ id }) => id));
       return;
     }
 
@@ -322,19 +325,11 @@ function processRow(
       isAddressKnown = found.knownAddress;
     } else {
       const existingContact = found.contact;
+      jobs.place(existingContact.id);
       if (misplaced) takeAccountOffContact(misplaced, "import:linkedin_csv");
       matcher.take(person, existingContact.id);
       // Without a name that says who it is, the contact would fit the next person with this address too.
       takeNameOf(existingContact, person.name, matcher.otherNames, { completes: true });
-
-      // Update contact fields from CSV
-      const updates: Record<string, string | undefined> = {};
-      if (row.company) updates.company = row.company;
-      if (row.position) updates.title = row.position;
-
-      if (Object.keys(updates).length > 0) {
-        updateContact(existingContact.id, updates);
-      }
 
       // Add LinkedIn identity to existing contact
       if (vanityName) {
@@ -350,6 +345,7 @@ function processRow(
 
       recalcEnrichment(existingContact.id);
       projectOwnerConnectedTo(existingContact.id, "import:linkedin_csv");
+      jobs.add(existingContact.id, fullName || row.email, { ...job, email: row.email });
       result.updated++;
       return;
     }
@@ -362,8 +358,6 @@ function processRow(
     firstName: row.firstName || undefined,
     lastName: row.lastName || undefined,
     email: row.email || undefined,
-    company: row.company || undefined,
-    title: row.position || undefined,
     profileUrl: row.url || undefined,
   }, {
     tag: "import:linkedin_csv",
@@ -385,6 +379,7 @@ function processRow(
   }
 
   projectOwnerConnectedTo(contact.id, "import:linkedin_csv");
+  jobs.add(contact.id, fullName || row.email, { ...job, email: row.email });
   result.added++;
   if (isAddressKnown) result.addedWithKnownAddress = (result.addedWithKnownAddress ?? 0) + 1;
 }

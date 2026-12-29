@@ -202,7 +202,7 @@ describe.each(WAYS)("$way: a value the Google card doesn't have changes nothing"
     expect(details(contactId)).toMatchObject({ company: "Globex", title: null, jobs: ["CTO", "null (current)"] });
   });
 
-  it("values the card has still arrive", async () => {
+  it("values the card has still arrive, and the number that was stored here stays the main one", async () => {
     const contactId = filledContact(googleUserId);
     const card = {
       given: "Ada",
@@ -218,10 +218,10 @@ describe.each(WAYS)("$way: a value the Google card doesn't have changes nothing"
       firstName: "Ada",
       lastName: "King",
       email: EMAIL,
-      phone: "+1 202-555-0103",
+      phone: PHONE,
       company: "Globex",
       title: "VP Engineering",
-      channels: [`email ${EMAIL} (main)`, `phone ${PHONE}`, "phone +1 202-555-0103 (main)"].sort(),
+      channels: [`email ${EMAIL} (main)`, `phone ${PHONE} (main)`, "phone +1 202-555-0103"].sort(),
       jobs: ["CTO", "VP Engineering (current)"],
     });
   });
@@ -364,7 +364,7 @@ describe.each([
 });
 
 describe.each(WAYS.filter((way) => way.googleUserId))("$way", ({ bring, googleUserId }) => {
-  it("a card without an email address keeps it, and a new one arrives", async () => {
+  it("a card without an email address keeps it, and a new one is added", async () => {
     const contactId = filledContact(googleUserId);
     const before = details(contactId);
     await bring({ given: "Ada", family: "Lovelace", phone: PHONE });
@@ -373,7 +373,7 @@ describe.each(WAYS.filter((way) => way.googleUserId))("$way", ({ bring, googleUs
 
     await bring({ given: "Ada", family: "Lovelace", email: "ada.new@example.com", phone: PHONE });
     expect(details(contactId).channels).toEqual(
-      [`email ${EMAIL}`, "email ada.new@example.com (main)", `phone ${PHONE} (main)`].sort(),
+      [`email ${EMAIL} (main)`, "email ada.new@example.com", `phone ${PHONE} (main)`].sort(),
     );
   });
 });
