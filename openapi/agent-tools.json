@@ -300,10 +300,12 @@
                             "type": "string"
                           },
                           "minEnrichmentScore": {
-                            "type": "number"
+                            "type": "number",
+                            "description": "Inclusive. The score counts private channels and employments only with includeLocalOnly: true."
                           },
                           "maxEnrichmentScore": {
-                            "type": "number"
+                            "type": "number",
+                            "description": "Inclusive. Counted as for minEnrichmentScore."
                           },
                           "tags": {
                             "type": "array",
