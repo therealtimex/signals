@@ -84,6 +84,34 @@ function isSource(value: Partial<StoredSource>): value is StoredSource {
   return typeof value.evidenceUrl === "string" && isEvidenceAddress(value.evidenceUrl.trim()) && typeof value.observedAt === "number";
 }
 
+type JobValues = { metadata: string | null; orgId: string; title: string | null };
+
+/** The page stored with the job's company or title, if the job still has that value. */
+function sourceOfJobValue(root: Record<string, unknown> | undefined, field: "company" | "title", { orgId, title }: JobValues) {
+  const source = storedSource(root, field);
+  const isSame = source?.orgId === orgId && (field === "company" || (title !== null && source.sha256 === sha256(title)));
+  return isSame ? source : undefined;
+}
+
+function observedSources(root: Record<string, unknown> | undefined): StoredSource[] {
+  const { observations } = objectOf(root?.contactWebResearch);
+  return (Array.isArray(observations) ? observations : []).map(objectOf).filter((source): source is StoredSource => isSource(source));
+}
+
+/**
+ * The page for the company or title that a job has now: the one stored with the value, otherwise that
+ * of an observed job (#746). An observation doesn't keep the title, so it doesn't count when the value
+ * stored with an own page at that time or later has changed since.
+ */
+export function readJobValuePage(job: JobValues, field: "company" | "title"): { evidenceUrl: string; basis?: "observed_job" } | undefined {
+  const root = parseContactMetadata(job.metadata);
+  const own = sourceOfJobValue(root, field, job);
+  if (own) return { evidenceUrl: own.evidenceUrl };
+  const changed = storedSource(root, field);
+  const observed = observedSources(root).findLast(({ observedAt }) => !changed || observedAt > changed.observedAt);
+  return observed && { evidenceUrl: observed.evidenceUrl.trim(), basis: "observed_job" };
+}
+
 /**
  * The evidence of the headline and bio this contact shows now, and of its jobs, past ones too. Of a
  * job only when the job is among those given.
@@ -96,20 +124,16 @@ export function listFieldEvidence(contact: ContactDTO): FieldEvidence[] {
     if (!source || value === null || source.sha256 !== sha256(value)) return [];
     return [{ field, evidenceUrl: source.evidenceUrl, observedAt: source.observedAt }];
   });
-  const jobs = contact.employments.flatMap(({ metadata, orgId, title, isCurrent }) => {
-    const root = parseContactMetadata(metadata);
+  const jobs = contact.employments.flatMap((job) => {
+    const { orgId, title, isCurrent } = job;
+    const root = parseContactMetadata(job.metadata);
     const own = (["company", "title"] as const).flatMap((field) => {
-      const source = storedSource(root, field);
-      const isSame = source?.orgId === orgId && (field === "company" || (title !== null && source.sha256 === sha256(title)));
-      if (!source || !isSame) return [];
+      const source = sourceOfJobValue(root, field, job);
+      if (!source) return [];
       return [{ field, evidenceUrl: source.evidenceUrl, observedAt: source.observedAt, orgId, ...(field === "title" ? { title } : {}), isCurrent }];
     });
-    const { observations } = objectOf(root?.contactWebResearch);
-    const observed = (Array.isArray(observations) ? observations : []).flatMap((observation) => {
-      const source: Partial<StoredSource> = objectOf(observation);
-      if (!isSource(source)) return [];
-      return [{ field: "employmentObservations" as const, evidenceUrl: source.evidenceUrl.trim(), observedAt: source.observedAt, orgId, isCurrent }];
-    });
+    const observed = observedSources(root).map(({ evidenceUrl, observedAt }) =>
+      ({ field: "employmentObservations" as const, evidenceUrl: evidenceUrl.trim(), observedAt, orgId, isCurrent }));
     return [...own, ...observed];
   });
   return [...profile, ...jobs];

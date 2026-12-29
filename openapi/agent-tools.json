@@ -556,6 +556,75 @@
                     "type": "object",
                     "properties": {
                       "tool": {
+                        "const": "audit_contact_evidence"
+                      },
+                      "input": {
+                        "type": "object",
+                        "properties": {
+                          "nicheId": {
+                            "type": "string",
+                            "description": "Only the members of this niche. A private one has none without includeLocalOnly."
+                          },
+                          "contactIds": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "Only these contacts, at most 500, archived ones too. notFound lists the IDs that aren't there. Not together with nicheId."
+                          },
+                          "kinds": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "identity",
+                                "company",
+                                "title",
+                                "niche",
+                                "org_profile"
+                              ]
+                            },
+                            "description": "Only these kinds of statement. Default: all."
+                          },
+                          "states": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "self_declared",
+                                "agent_verified",
+                                "inferred",
+                                "page",
+                                "not_recorded"
+                              ]
+                            },
+                            "description": "List the statements in these states, with a page or without. Default: every statement without a page. The counts are the same either way."
+                          },
+                          "limit": {
+                            "type": "number",
+                            "description": "Default 100, at most 500. A page ends after the contact that reaches it, so it can have a few more statements."
+                          },
+                          "cursor": {
+                            "type": "string",
+                            "description": "nextCursor of the page before, with the same other parameters."
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "Include private jobs, companies, niches and memberships. Default false."
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "tool"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
                         "const": "get_contact_arpp"
                       },
                       "input": {
@@ -5032,7 +5101,8 @@
                             "type": "object",
                             "additionalProperties": {
                               "type": "object"
-                            }
+                            },
+                            "description": "Replaces the stored properties. For belongs_to_niche, evidenceUrl is the web page that shows the membership; audit_contact_evidence reads it."
                           },
                           "propertiesPrivate": {
                             "type": "object",
@@ -7044,6 +7114,7 @@
                       "list_snowball_candidates",
                       "update_snowball_candidates",
                       "get_contact",
+                      "audit_contact_evidence",
                       "get_contact_arpp",
                       "create_contact",
                       "update_contact",
@@ -7299,6 +7370,6 @@
   ],
   "x-signals-agent-tools": {
     "manifestVersion": "1",
-    "toolCount": 115
+    "toolCount": 116
   }
 }

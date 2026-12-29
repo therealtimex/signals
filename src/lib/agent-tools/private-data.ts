@@ -12,6 +12,10 @@ export function privateFlag(description: string) {
 export const PRIVATE_NICHE_MEMBERS_NOTE =
   "People of a private niche, and private memberships of any niche, are left out of contacts and total. Pass includeLocalOnly: true to include them.";
 
+/** In every `audit_contact_evidence` answer without `includeLocalOnly`, whatever is left out. */
+export const PRIVATE_EVIDENCE_NOTE =
+  "Private jobs, companies, niches and memberships are left out. Pass includeLocalOnly: true to include them.";
+
 /** What a private company answers without `includeLocalOnly`: that it exists, and none of its fields. */
 export function redactPrivateOrg(orgId: string) {
   return {
