@@ -547,7 +547,7 @@ function countersStoredWithPost(contentPostId: string): Partial<EngagementMetric
  * the post, and with the value the time it was read.
  *
  * `readNow` says that the reported numbers were read from the platform just now. Without it they are
- * stored without a time of reading. If the post's JSON can't be read, it stays as it is: the snapshot
+ * stored without a time of reading. If the post's JSON can't be read or has no keys, it stays as it is: the snapshot
  * is stored all the same, and nothing is known about its times.
  */
 export function upsertEngagementMetrics(
@@ -570,11 +570,11 @@ export function upsertEngagementMetrics(
       else if (lastRow?.readAt) times[key] = lastRow.readAt[key];
       else if (last[key] !== undefined) times[key] = null;
     }
-    // SQLite changes this one key and leaves the text of all others as it is.
+    // SQLite changes this one key and leaves the text of all others as it is, and JSON that has no keys.
     const json = sql`coalesce(nullif(${contentPosts.engagementSnapshot}, ''), '{}')`;
     db.update(contentPosts)
       .set({ engagementSnapshot: sql`json_set(${json}, '$.readAt', json(${JSON.stringify({ row: row.id, ...times })}))` })
-      .where(and(eq(contentPosts.id, contentPostId), sql`CASE WHEN json_valid(${json}) THEN json_type(${json}) END = 'object'`))
+      .where(and(eq(contentPosts.id, contentPostId), sql`json_valid(${json})`))
       .run();
   }, { behavior: "immediate" });
 }

@@ -204,7 +204,9 @@ describe("the numbers stored with a post", () => {
     expect(await page()).toEqual({
       numbers: ["Likes: not read", "Replies: not read", "Retweets: not read", "Quotes: not read"], reading: null,
     });
+    // One dash for all of them.
     expect(list()).toMatch(/<span aria-hidden="true">—<\/span><span class="sr-only">not read<\/span>/);
+    expect(words(list()).numbers).toEqual([]);
     await sync({ like_count: 5 });
     expect((await page()).numbers).toEqual(["Likes: 5", "Replies: not read", "Retweets: not read", "Quotes: not read"]);
   });
