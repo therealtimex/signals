@@ -109,7 +109,8 @@ not a workflow run, so do not call `complete_workflow_run`.
 
 To get the short report of a run in your own thread, too, pass `replyThread: { threadSlug }` to
 `start_workflow` or `dispatch_goal_tactic`. An agent that RealTimeX started finds the slug of its thread in
-`RTX_THREAD_SLUG`. `replyThread` in the answer says where the report goes. It starts no turn of yours.
+`RTX_THREAD_SLUG`. `replyThread` in the answer says where the report goes; without it, no report comes to
+your thread. The report starts no turn of yours.
 
 `dispatch_goal_tactic` gives a contact's fresh runbook for the goal to the nurture run it starts. Its
 result's `runbook` is null when there is none; otherwise `used` and `reasons` say whether the run got

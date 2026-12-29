@@ -265,6 +265,27 @@ describe("start_workflow routing (#612)", () => {
       expect(JSON.stringify(sent)).not.toContain("Lee Probe");
     });
 
+  it.each([
+    ["outside RealTimeX", false],
+    ["when the run can't set up its own conversation", true],
+  ])("a pipeline run starts without `replyThread` in the answer and without a report %s (#556)", async (_, embedded) => {
+    mocks.embedded = embedded;
+    mocks.ensureRtxWorkspace.mockRejectedValue(new Error("RealTimeX doesn't answer"));
+    const template = createPipelineTemplate();
+    const contact = createContact({ name: "Lee Probe", platform: "x", platformUserId: "lee" });
+    stubPipelineSteps();
+    const answer = await handleStartWorkflow({
+      templateId: template.id, targetContactIds: [contact.id], replyThread: { threadSlug: "caller" },
+    });
+    expect(answer).toMatchObject({ runId: expect.any(String), status: "running" });
+    expect(answer).not.toHaveProperty("replyThread");
+    expect(answer).not.toHaveProperty("threadPath");
+    await vi.waitFor(() => expect(getWorkflowRun(answer.runId as string)?.status).toBe("completed"));
+    expect(mocks.getRtxThread).not.toHaveBeenCalled();
+    expect(mocks.appendRtxThreadMessage).not.toHaveBeenCalled();
+    expect(mocks.ensureRtxWorkspace).toHaveBeenCalledTimes(embedded ? 1 : 0);
+  });
+
   it("refuses explicit scheduleDrain before recording a pipeline run", async () => {
     const template = createPipelineTemplate();
     stubPipelineSteps();

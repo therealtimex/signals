@@ -25,7 +25,7 @@ export function startAgentWorkflow(config: AgentRunConfig): WorkflowRun {
 
   const runConfig = {
     ...config.config,
-    // Without RealTimeX this run has no thread for a report (#556), whatever its config says.
+    // This run is never handed to RealTimeX, so it has no thread for a report (#556), whatever its config says.
     rtxWorkspaceSlug: undefined,
     rtxThreadSlug: undefined,
     [REPLY_THREAD_CONFIG_KEY]: undefined,
