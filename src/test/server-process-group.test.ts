@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { spawnSync } from "../../scripts/lib/child-with-limit.mjs";
 import { signalGroup, spawnInGroup, stopGroup } from "../../scripts/lib/server-process-group.mjs";
 
 const helperUrl = new URL("../../scripts/lib/server-process-group.mjs", import.meta.url).href;
@@ -184,6 +185,19 @@ describe.skipIf(process.platform === "win32")("server process group", () => {
     expect(signalGroup(child, "SIGTERM")).toBe(false);
     await expect(stopGroup(child)).resolves.toBeUndefined();
   }, 20_000);
+
+  it("finds nothing left in a group whose processes are dead but not collected yet", () => {
+    const child = spawnInGroup(process.execPath, ["-e", ""], { stdio: "ignore" });
+    // Without a turn of the event loop, Node doesn't collect the child: it stays a zombie.
+    const state = () => spawnSync("ps", ["-o", "stat=", "-p", String(child.pid)], { encoding: "utf8" }).stdout.trim();
+    for (let look = 0; look < 200 && !state().startsWith("Z"); look += 1) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+    expect(state()).toMatch(/^Z/);
+
+    expect(() => signalGroup(child, "SIGKILL")).not.toThrow();
+    if (process.platform === "darwin") expect(signalGroup(child, "SIGKILL")).toBe(false);
+  });
 
   it("stops the group when the process that started it exits without a signal", async () => {
     const { wrapper, pidFile } = writeTree(true);
