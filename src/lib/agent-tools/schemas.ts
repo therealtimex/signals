@@ -177,7 +177,7 @@ export const queryContactsSchema = z.object({
     .optional()
     .describe("Inclusive lower bound on fitScore; unscored contacts never match."),
   missing: z.array(z.enum(CONTACT_GAPS)).min(1).optional().describe(
-    "Contacts that lack every listed value: an account, a current job, an email address, a headline and a bio (profile), a fitScore, tags. The rows behind missing in query_niche_report. Without includeLocalOnly a private address or job doesn't count, so the person can have one that this answer doesn't show.",
+    "Contacts that lack every listed value: an account, a current job, an email address (one that is only the ID or handle of a Gmail account, or only predicted, doesn't count), a headline and a bio (profile), a fitScore, tags. The rows behind missing in query_niche_report. Without includeLocalOnly a private address, a private job or a job at a private company doesn't count, so the person can have one that this answer doesn't show.",
   ),
   missingPlatform: platform.optional().describe("Contacts without an account on this platform."),
 });

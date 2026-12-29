@@ -177,7 +177,8 @@ describe("export_niche_members (#748)", () => {
       if (/SELECT DISTINCT "orgs"/.test(text)) setImmediate(change);
       return prepare(text);
     });
-    const answer = await page({ nicheId, cursor: "org:0", limit: 1 });
+    // Before every ID: a random one can begin with "-", which comes before "0".
+    const answer = await page({ nicheId, cursor: "org:!", limit: 1 });
     spy.mockRestore();
     expect(change).toHaveBeenCalledOnce();
     expect(answer).toMatchObject({ members: [], nextCursor: `org:${first}` });

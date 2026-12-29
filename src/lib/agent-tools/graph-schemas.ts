@@ -48,14 +48,14 @@ export const queryOrgsSchema = z.object({
     "Companies of this niche. Each row's inNiche says how: member (a belongs_to_niche membership of its own), employer (a member of the niche has a current job there), or both. A private niche has none without includeLocalOnly.",
   ),
   nicheLink: z.enum(NICHE_LINKS).optional().describe("With nicheId: only the companies that belong to it in this way."),
-  missing: z.array(z.enum(ORG_GAPS)).min(1).optional().describe("Companies that lack every listed value."),
+  missing: z.array(z.enum(ORG_GAPS)).min(1).optional().describe("Companies that lack every listed value. domain: no primary domain; a company that has only alias domains is listed, too."),
 }).refine((input) => !input.nicheLink || input.nicheId, { message: "nicheLink needs nicheId", path: ["nicheLink"] });
 
 export const exportNicheMembersSchema = z.object({
   nicheId: z.string().min(1),
   limit: z.number().int().min(1).max(500).optional().describe("Members on a page. Default 200, at most 500."),
   cursor: z.string().regex(/^(contact|org):./).optional().describe("nextCursor of the page before, with the same other parameters."),
-  includeLocalOnly: privateFlag("Include a private niche, and private memberships, companies and jobs, each with its scope. Default false."),
+  includeLocalOnly: privateFlag("Include a private niche, and private memberships, companies and jobs, each with its scope. A private email address then counts as an address, too, so missing doesn't name email. Default false."),
 }).strict();
 
 export const queryNicheReportSchema = z.object({

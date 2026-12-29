@@ -325,7 +325,7 @@
                                 "tags"
                               ]
                             },
-                            "description": "Contacts that lack every listed value: an account, a current job, an email address, a headline and a bio (profile), a fitScore, tags. The rows behind missing in query_niche_report. Without includeLocalOnly a private address or job doesn't count, so the person can have one that this answer doesn't show."
+                            "description": "Contacts that lack every listed value: an account, a current job, an email address (one that is only the ID or handle of a Gmail account, or only predicted, doesn't count), a headline and a bio (profile), a fitScore, tags. The rows behind missing in query_niche_report. Without includeLocalOnly a private address, a private job or a job at a private company doesn't count, so the person can have one that this answer doesn't show."
                           },
                           "missingPlatform": {
                             "type": "string",
@@ -3989,7 +3989,7 @@
                                 "domain"
                               ]
                             },
-                            "description": "Companies that lack every listed value."
+                            "description": "Companies that lack every listed value. domain: no primary domain; a company that has only alias domains is listed, too."
                           }
                         },
                         "additionalProperties": false
@@ -5524,7 +5524,7 @@
                           },
                           "includeLocalOnly": {
                             "type": "boolean",
-                            "description": "Include a private niche, and private memberships, companies and jobs, each with its scope. Default false."
+                            "description": "Include a private niche, and private memberships, companies and jobs, each with its scope. A private email address then counts as an address, too, so missing doesn't name email. Default false."
                           }
                         },
                         "required": [

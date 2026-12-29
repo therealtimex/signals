@@ -819,7 +819,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   },
   query_orgs: {
     name: "query_orgs",
-    description: "Search organization nodes in the graph. nicheId lists the companies of a niche, and missing those without a domain.",
+    description: "Search organization nodes in the graph. nicheId lists the companies of a niche, and missing those without a primary domain.",
     category: "graph",
     schema: queryOrgsSchema,
     parameters: zodToParameters(queryOrgsSchema),
@@ -1039,7 +1039,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   query_niche_report: {
     name: "query_niche_report",
     description:
-      "Read how complete a niche is, in counts. contacts: total, accounts (people with an account, per platform), fit (people per fitTier) and missing (people who lack a value). companies: total, member (with a membership of its own), employer (a member of the niche has a current job there; a company can be both) and missing. tags: the 50 most frequent, tagCount all. evidence: the counts of audit_contact_evidence. The rows behind missing: query_contacts or query_orgs with the same nicheId, missing and includeLocalOnly. Archived contacts and platform actors are left out, so memberCount in query_niches can be higher. An unknown niche answers niche: null, and a private one does too without includeLocalOnly.",
+      "Read how complete a niche is, in counts. contacts: total, accounts (people with an account, per platform), fit (people per fitTier) and missing (people who lack a value). companies: total, member (with a membership of its own), employer (a member of the niche has a current job there; a company can be both) and missing. tags: the 50 most frequent, tagCount all. evidence: the counts of audit_contact_evidence. The rows behind missing: query_contacts or query_orgs with the same nicheId, missing and includeLocalOnly. Archived contacts and platform actors are left out, and memberCount in query_niches counts the memberships of companies too, so it can be higher than contacts.total. An unknown niche answers niche: null, and a private one does too without includeLocalOnly.",
     category: "graph",
     schema: queryNicheReportSchema,
     parameters: zodToParameters(queryNicheReportSchema),
@@ -1048,7 +1048,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   export_niche_members: {
     name: "export_niche_members",
     description:
-      "Read the members of a niche in a form that two exports can be compared in. members has people by ID (tags, fitScore, fitTier, missing, accounts with provenance, currentJob as in get_contact, membership with its properties), then companies by ID (domain, missing, inNiche, membership or null). The same data gives the same members byte for byte; times of saving and follower counts are left out, except provenance.observedAt: it is the time of the call when evidence is recorded without a time, also when it is the same evidence again. A person's email addresses aren't a field of their own, but the ID or handle of a Gmail account can be one, and so can a name: check before you pass an export on. The people and companies are those that query_niche_report counts. Go on with cursor until there is no nextCursor. A change between two pages can make the export a mix of before and after, so compare exports that nobody wrote to meanwhile.",
+      "Read the members of a niche in a form that two exports can be compared in. members has people by ID (tags, fitScore, fitTier, missing, accounts with provenance, currentJob as in get_contact, membership with its properties), then companies by ID (domain, missing, inNiche, membership or null). The same data gives the same members byte for byte; times of saving and follower counts are left out, except provenance.observedAt: it is the time of the call when evidence is recorded without a time, also when it is the same evidence again. A person's email addresses aren't a field of their own, but the ID or handle of a Gmail account can be one, and a name, a tag, a job title or the properties of a membership can hold one: check before you pass an export on. The people and companies are those that query_niche_report counts. Go on with cursor until there is no nextCursor. A change during the export, also while one page is read, can make it a mix of before and after, so compare exports that nobody wrote to meanwhile.",
     category: "graph",
     schema: exportNicheMembersSchema,
     parameters: zodToParameters(exportNicheMembersSchema),
