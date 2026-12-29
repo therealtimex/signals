@@ -51,12 +51,15 @@ export function createCardJobs(tag: CreationTag, workflowRunId?: string) {
       byContact.set(contactId, all);
     },
 
-    /** Write them. Without `isComplete`, there can be more cards than came. */
-    write(result: SyncResult, isComplete = true): void {
+    /**
+     * Write them. `rest` says that there can be more cards than came: the others weren't asked for, or a page of them failed.
+     * An account with more cards than a sync reads never has them all, so there the main address and number still follow.
+     */
+    write(result: SyncResult, rest?: "unread" | "failed"): void {
       for (const [contactId, { label, jobs, titles, emails, phones }] of byContact) {
-        const isPartial = !isComplete || isAllPartial;
+        const isPartial = rest !== undefined || isAllPartial;
         try {
-          if (!isPartial && !missingCards.has(contactId)) {
+          if (rest !== "failed" && !isAllPartial && !missingCards.has(contactId)) {
             applyCardAddresses(contactId, "email", emails, tag);
             applyCardAddresses(contactId, "phone", phones, tag);
           }

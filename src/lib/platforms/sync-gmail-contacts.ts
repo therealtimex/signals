@@ -85,7 +85,7 @@ export async function syncContactsFromGmail(
       });
     }
     // A page that failed or wasn't asked for can have more cards of these contacts. Its token is still here then.
-    jobs.write(result, !pageToken);
+    jobs.write(result, failure ? "failed" : pageToken ? "unread" : undefined);
     if (failure) throw failure.error;
 
     // Update sync timestamps — always set lastSyncCompletedAt (partial sync pattern)
