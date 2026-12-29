@@ -98,6 +98,27 @@ function rememberedByAddress(id: string): ContactIdentity[] {
     .all();
 }
 
+/**
+ * Everybody who has an account with this address, or this handle, as its id, archived contacts included. An address also counts
+ * when it is the handle next to an id of its own, such as Google's.
+ */
+export function holdersOfSharedId(id: string): KnownContact[] {
+  const isHandle = and(eq(contactIdentities.platform, "gmail"), eq(contactIdentities.platformHandle, id));
+  const byHandle = isGmailAddress(id) ? db.select().from(contactIdentities).where(isHandle).all() : [];
+  return getContactsByIds([...new Set([...rememberedByAddress(id), ...byHandle].map((one) => one.contactId))]);
+}
+
+/** The id under which a contact has, or can get, the account with an address that several people can have. */
+export function sharedAccountId(id: string, contactId: string): string {
+  const remembered = rememberedByAddress(id);
+  const here = remembered.find((identity) => identity.contactId === contactId);
+  const isFree = !remembered.some((identity) => identity.platformUserId === id);
+  return here?.platformUserId ?? (isFree ? id : `${id}#${contactId}`);
+}
+
+/** Whether the id of a "gmail" account is an email address, which several people can have. The import's own ids have a colon. */
+export const isGmailAddress = (id: string): boolean => /^[^\s@:]+@[^\s@:#]+$/.test(id);
+
 /** The names of all contacts that were merged into another one, by the contact that is left. */
 function namesByMerge(): Map<string, string[]> {
   const into = sql<string | null>`CASE WHEN instr(${contacts.metadata}, '"mergedIntoContactId"') AND json_valid(${contacts.metadata}) THEN json_extract(${contacts.metadata}, '$.mergedIntoContactId') END`;
@@ -199,9 +220,10 @@ function rememberedNames(contactId: string): PersonName[] {
 
 /**
  * Finds the contacts that the cards of one import or sync belong to (#766). Two people can share an
- * email address, so an address alone never says who it is; the names have to fit too.
+ * email address, so an address alone never says who it is; the names have to fit too. `alsoThere` are more contacts with the
+ * address of the card than the import itself looks at.
  */
-export function createCardMatcher(merged: MergedNames = createMergedNames()) {
+export function createCardMatcher(merged: MergedNames = createMergedNames(), alsoThere: KnownContact[] = []) {
   const cardsByAddress = new Map<string, CardOwner[]>();
   /** The cards that have gone to a contact so far. */
   const cardsByContact = new Map<string, CardOwner[]>();
@@ -337,7 +359,7 @@ export function createCardMatcher(merged: MergedNames = createMergedNames()) {
       const remembered = card.idIsAddress ? rememberedByAddress(card.id) : [];
       const holders = remembered.map((identity) => identity.contactId);
       const withAddress = contactsWithChannel("email", card.emails);
-      const candidates = new Map([...withAddress, ...getContactsByIds(holders)].map((one) => [one.id, one]));
+      const candidates = new Map([...withAddress, ...getContactsByIds(holders), ...alsoThere].map((one) => [one.id, one]));
       const isInUse = (one: KnownContact) => !isContactArchived(one.metadata);
       const fitting = [...candidates.values()].filter((one) => fits(card.name, one) || staysHere(card, one));
       const free = fitting.filter((one) => !isOfAnotherCard(card, one));
@@ -381,12 +403,11 @@ export function createCardMatcher(merged: MergedNames = createMergedNames()) {
             .run();
           return;
         }
-        const isFree = !remembered.some((identity) => identity.platformUserId === card.id);
         createIdentity({
           ...data,
           platformData: withNames(data.platformData, { cardNames: name ? [name] : [] }),
           contactId,
-          platformUserId: isFree ? card.id : `${card.id}#${contactId}`,
+          platformUserId: sharedAccountId(card.id, contactId),
         });
         return;
       }

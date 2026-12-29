@@ -79,8 +79,8 @@ tools included, with `403` and a `code`:
 
 | Tool | Category | Description |
 |------|----------|-------------|
-| `query_contacts` | contacts | Search/filter the default Contacts population (non-archived, non-platform-actor contacts; self included); `email` is an exact normalized match (incl. non-primary channels), `platformUserId` an exact identity match. Also filters by `tags[]` (all must match), `nicheId` (`belongs_to_niche` membership), `fitTier` and `minFitScore`, and sorts by `fitScore`. `name` matches the same name after normalization (case, accents, punctuation, honorifics and suffixes ignored, and letters such as `Đ`, `ø`, `ł`, `ß`, `Ə`, `Ħ`, `ŋ`, `ɛ` folded, so "Dinh Van An" matches "Đinh Văn An" and "Ali Hasanov" matches "Əli Həsənov"; a name holding a Latin letter that isn't folded (phonetic, click or tone letters) matches only as typed, case aside; a non-Latin name by case only; a mixed-script name such as "张伟 David" keys on its Latin part, `david`) and the response's `nameKey` is the key it compared. `contactId` returns that one contact, archived or not. Each row carries `tags` (the JSON string array `get_contact` returns), `archived`, `mergedIntoContactId` when the contact was merged into another, its identities and ICP fit fields. Not a claim lookup — use `resolve_platform_claim`. Without `includeLocalOnly: true`, a private niche matches nobody and private memberships don't count in `contacts` and `total`, and every answer to a `nicheId` carries the same `note` that says so. Private channels and employments of a contact, and predicted addresses of a person whose job at that company is private, are left out, too, and `email` and `search` don't match the private channels and employments |
-| `resolve_platform_claim` | contacts | Is this platform account already claimed, by a contact **or an org** identity? Same resolution `upsert_contact_identity` enforces. Returns `{claimed:false}` or `{claimed:true, claimant:{kind, …, archived}}`. With the optional `name`, an unclaimed account also returns `possibleDuplicates` (see below) |
+| `query_contacts` | contacts | Search/filter the default Contacts population (non-archived, non-platform-actor contacts; self included); `email` is an exact normalized match (incl. non-primary channels), `platformUserId` an exact identity match (for "gmail" and an email address, only the contact whose account ID is exactly that). Also filters by `tags[]` (all must match), `nicheId` (`belongs_to_niche` membership), `fitTier` and `minFitScore`, and sorts by `fitScore`. `name` matches the same name after normalization (case, accents, punctuation, honorifics and suffixes ignored, and letters such as `Đ`, `ø`, `ł`, `ß`, `Ə`, `Ħ`, `ŋ`, `ɛ` folded, so "Dinh Van An" matches "Đinh Văn An" and "Ali Hasanov" matches "Əli Həsənov"; a name holding a Latin letter that isn't folded (phonetic, click or tone letters) matches only as typed, case aside; a non-Latin name by case only; a mixed-script name such as "张伟 David" keys on its Latin part, `david`) and the response's `nameKey` is the key it compared. `contactId` returns that one contact, archived or not. Each row carries `tags` (the JSON string array `get_contact` returns), `archived`, `mergedIntoContactId` when the contact was merged into another, its identities and ICP fit fields. Not a claim lookup — use `resolve_platform_claim`. Without `includeLocalOnly: true`, a private niche matches nobody and private memberships don't count in `contacts` and `total`, and every answer to a `nicheId` carries the same `note` that says so. Private channels and employments of a contact, and predicted addresses of a person whose job at that company is private, are left out, too, and `email` and `search` don't match the private channels and employments |
+| `resolve_platform_claim` | contacts | Is this platform account already claimed, by a contact **or an org** identity? Same resolution `upsert_contact_identity` enforces. Returns `{claimed:false}` or `{claimed:true, claimant:{kind, …, archived}}`. With the optional `name`, an unclaimed account also returns `possibleDuplicates` (see below). For "gmail" and an email address, the claimant is only the contact whose account ID is exactly that, and `upsert_contact_identity` doesn't refuse another contact: other people can have the address too, so compare the name |
 | `attest_snowball_linkedin_identity` | platforms | Verify a proposed LinkedIn identity in the run-bound authenticated browser; failed gates automatically enter candidate quarantine |
 | `list_snowball_candidates` | contacts | List failed Snowball person/company proposals without exposing them as canonical graph records |
 | `update_snowball_candidates` | contacts | Dismiss or reopen quarantined candidates by id, 1 to 100 per call, with one result per id. Never promotes |
@@ -268,7 +268,8 @@ fields are null for identities written before #571 or without provenance, which 
 **Import dedupe across every identity** (#568). `signals-pp-cli import contacts --dedupe`,
 `import contacts --dedupe --dry-run` and `reconcile` classify each row by its email
 (`query_contacts.email`) and **every** platform identity on it (`resolve_platform_claim`, the same
-resolution the `upsert_contact_identity` guard enforces), not just the primary one:
+resolution the `upsert_contact_identity` guard enforces, except for a "gmail" address, see "gmail"
+accounts below), not just the primary one:
 
 | `rows[].outcome` | When | Import does |
 |---|---|---|
@@ -344,7 +345,8 @@ is called by them. Otherwise, unless exactly one contact has the name and compan
 
 - `reason` is `other_name` when nobody with the address has a name that fits, and `several_fit` when
   more than one does and none is clearly the one.
-- `contacts` lists at most 5 contacts: those that fit, or else those with the address. `name` is
+- `contacts` lists at most 5 contacts: those that fit, or else those with the address (of several in
+  one call, the first that is known). `name` is
   `null` for a contact without a real name, or when the name holds an email address or a phone number;
   the same goes for `company`.
 - The `message` gives their ids too. Check them with `get_contact`, and merge with `merge_contacts` if
@@ -352,6 +354,34 @@ is called by them. Otherwise, unless exactly one contact has the name and compan
 - In this case a channel or employment that can't be stored, such as an unknown `orgId` or channel type, is
   left out instead of refused, and the `message` says so. The `id` of a channel or employment is ignored. The same
   goes for a new contact when a contact at the same company has the same words in its name in another order.
+
+**"gmail" accounts** (#766). With `platform: "gmail"`, the ID of one person's account decides first (which IDs those are is below the list):
+a contact in use that has it is reused, whatever the name. When the call has no such ID, or a new one, `create_contact` compares the name as above for:
+
+- an email address as the `platformHandle` or the `platformUserId`. It is looked up among the email addresses of
+  the contacts and among the IDs and handles of their "gmail" accounts, there in the same spelling, and so is `email`;
+- a `platformHandle` that is no address, without a `platformUserId` or with the same one. Google has no public handles, so it can be the front
+  part of an address, or a name. The `message` then says "handle" instead of "email address".
+
+Any other `platformUserId`, such as Google's own `c123` or the `takeout:…` of an import, is one person's account: the same
+ID is the same contact, whatever the name. `c` with digits, digits alone and `takeout:…` are such IDs also as the handle, alone or repeated as the ID.
+When the ID is new and the handle is a known address, the name is compared with the contacts that have the address.
+
+Two contacts can't hold one account ID. When the call names the account by an address or handle that another contact holds as its
+account ID, the account gets `<address>#<contactId>`, with the plain address in `platformHandle` if the call names no other handle. An ID such as `c123` stays as it is. The `message` names this ID when a new contact gets it.
+When the call names the account only by its address and finds a contact that has it as the handle of an account with another ID, it adds no second account,
+and that one keeps its handle, page address and picture.
+`upsert_contact_identity` and `POST /api/contacts` store the address of a second contact in the same way.
+
+When an archived contact has the address or handle as its account ID, `create_contact` still finds a contact in use whose
+name fits. When it finds nobody, the call is a `CONFLICT`. The same goes for the account of a company, but then the contact
+that is found also needs an account of its own with the address. A call that only sends the address as `email` is never refused for this.
+
+"gmail" is no channel type. An email address in `channels[]` with this type is looked up like `email`, and a new contact gets
+it as an `email` channel, also when nobody has the address. Google's or the import's ID there only finds the contact with this account.
+Any other value is a handle: the name is compared, and when only others have it, a new contact gets it as its "gmail" account,
+unless the call names another account. A handle that a company has, or that no account can have, is left out, and the `message`
+says so. When nobody has it, or only a company, and nothing else in the call is known, the call is refused.
 
 During an active Network Snowball, both `create_contact` and `upsert_contact_identity` block unattributed writes with `platform: "linkedin"`. Only for an unrelated account supplied by the user, query contacts first. Reuse the matching contact or create one without platform fields and without the Snowball run’s `workflowRunId`. Without fresh identity evidence, `create_contact` refuses a running LinkedIn Snowball’s `workflowRunId` regardless of the platform fields. For the unrelated manual request, ask the operator to attach the account in Contacts → Add contact or Edit. The agent can also wait until the run finishes. Snowball-sourced candidates never use this manual path, even after a run ends. They require fresh run-bound attestation or operator promotion from quarantine in the dashboard.
 

@@ -82,7 +82,8 @@ export function findOrgPlatformClaimant(
  * Canonical claim resolution: the single answer to "is this platform account already
  * spoken for". Both the `resolve_platform_claim` read tool and the
  * `upsert_contact_identity` write path resolve through this, so a caller cannot get a
- * different answer than the guard that rejects it.
+ * different answer than the guard that rejects it, except for a "gmail" address, which
+ * several contacts can have.
  *
  * A platform account can be claimed by a contact identity or an org identity; both
  * block a new contact identity, so both are reported.

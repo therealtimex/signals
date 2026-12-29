@@ -91,7 +91,9 @@ import { MergeContactsError, mergeContacts, mergedIntoContactId } from "@/lib/co
 import { isSameCompanyName, normalizePersonName, personNameKey, orgNameKey } from "@/lib/contacts/dedupe/normalize";
 import { validateChannelSync } from "@/lib/db/queries/contact-channel-writes";
 import { validateEmploymentSync } from "@/lib/db/queries/contact-employment-writes";
-import { contactsWithChannel, createCardMatcher, personAt } from "@/lib/platforms/gmail/find-known-contact";
+import {
+  contactsWithChannel, createCardMatcher, holdersOfSharedId, isGmailAddress, personAt, sharedAccountId,
+} from "@/lib/platforms/gmail/find-known-contact";
 import { fullNameOf, hasRealName, isSameName, namesFit } from "@/lib/platforms/gmail/same-person";
 import { takeNameOf } from "@/lib/platforms/gmail/update-known-contact";
 import { dispatchWorkflowCascade, nameContactsNotPassedOn, type DispatchCascadeResult } from "@/lib/workflows/chaining";
@@ -698,8 +700,9 @@ function findMatchingExistingContact(
   input: z.infer<typeof createContactSchema>,
   sameNameAndCompany: () => ContactDTO[],
 ): ExistingContact {
-  // 1. By platform identity claim
-  if (input.platform) {
+  // 1. By platform identity claim. An address, or a "gmail" handle, isn't one: step 2 compares the name there.
+  const sharedId = sharedGmailId(input);
+  if (input.platform && !sharedId) {
     const p = assertPlatform(input.platform);
     const userIdOrHandle = (input.platformUserId || input.platformHandle || "").trim().replace(/^@/, "");
     if (userIdOrHandle) {
@@ -719,7 +722,7 @@ function findMatchingExistingContact(
       const p = ch.channelType;
       if (p === "x" || p === "linkedin" || p === "gmail" || p === "substack" || p === "instagram" || p === "facebook" || p === "threads" || p === "tiktok" || p === "youtube" || p === "bluesky" || p === "telegram" || p === "whatsapp") {
         const val = ch.value?.trim().replace(/^@/, "");
-        if (val) {
+        if (val && !sharedGmailIn(ch)) {
           try {
             const claim = resolvePlatformClaim(assertPlatform(p), val);
             if (claim.claimed && claim.claimant.kind === "contact") {
@@ -738,11 +741,21 @@ function findMatchingExistingContact(
 
   // 2. By email and name: two people can share an address (#766)
   let emailAlreadyKnown: EmailAlreadyKnown | undefined;
+  let isHandleKnown = false;
   const email = input.email?.trim() || input.channels?.find((ch) => ch.channelType === "email")?.value?.trim();
-  if (email && email.includes("@")) {
-    const byEmail = findContactByEmailAndName(input, email);
+  const handle = input.platform === "gmail" ? bareAccount(input.platformHandle) : "";
+  const addresses = new Set(isGmailAddress(handle) ? [handle] : []);
+  if (sharedId) addresses.add(sharedId);
+  for (const channel of input.channels ?? []) {
+    const shared = sharedGmailIn(channel);
+    if (shared) addresses.add(shared);
+  }
+  if (email?.includes("@")) addresses.add(email);
+  for (const address of addresses) {
+    const byEmail = findContactByEmailAndName(input, address);
     if (byEmail.contact) return { contact: byEmail.contact, isByEmail: true };
-    emailAlreadyKnown = byEmail.emailAlreadyKnown;
+    if (!emailAlreadyKnown && byEmail.emailAlreadyKnown) isHandleKnown = !address.includes("@");
+    emailAlreadyKnown ??= byEmail.emailAlreadyKnown;
   }
 
   // 3. By normalized name + company. The keys fold accents, Đ, ß, ø ..., which a SQL LIKE on the
@@ -757,8 +770,34 @@ function findMatchingExistingContact(
   const candidates = sameName.filter((one) => !hasMixedUpName(input, one));
   if (candidates.length === 1) return { contact: getContactById(candidates[0].id) };
 
-  return { emailAlreadyKnown, wasReused: !!emailAlreadyKnown || sameName.length === 1 };
+  // A contact that is no person, such as a platform actor, can hold the account too. It isn't named as somebody with the address.
+  const isHeld = [...addresses].some((address) => {
+    const claim = resolvePlatformClaim("gmail", address);
+    return claim.claimed && claim.claimant.kind === "contact";
+  });
+  return { emailAlreadyKnown, isHandleKnown, wasReused: !!emailAlreadyKnown || isHeld || sameName.length === 1 };
 }
+
+const bareAccount = (value: string | undefined) => (value ?? "").trim().replace(/^@/, "");
+
+/** Google's own ids and those of the import, also when they come as the handle. */
+const GOOGLE_ACCOUNT_ID = /^(?:c?\d+|takeout:.+)$/;
+
+/**
+ * What a call names a "gmail" account by, when several people can have it: an address, or a handle without an id or with the
+ * same one, because Google has no handles of its own (#766). Undefined for an id, which one person has.
+ */
+function sharedGmailId(input: Pick<z.infer<typeof createContactSchema>, "platform" | "platformUserId" | "platformHandle">): string | undefined {
+  if (input.platform !== "gmail") return undefined;
+  const id = bareAccount(input.platformUserId || input.platformHandle);
+  const isHandle = !input.platformUserId || id === bareAccount(input.platformHandle);
+  const isShared = isGmailAddress(id) || (isHandle && id !== "" && !GOOGLE_ACCOUNT_ID.test(id));
+  return isShared ? id : undefined;
+}
+
+/** The same for a channel of the type "gmail". That is no type that can be stored, but an address can, as an email. */
+const sharedGmailIn = (channel: { channelType: string; value: string }) =>
+  channel.channelType === "gmail" ? sharedGmailId({ platform: "gmail", platformHandle: channel.value }) : undefined;
 
 /** Why a new contact was made although its email address was known, and who has that address. */
 type EmailAlreadyKnown = {
@@ -767,7 +806,9 @@ type EmailAlreadyKnown = {
 };
 
 /** `wasReused`: there is no contact now, but before names were compared (#766) the call was put on one. */
-type ExistingContact = { contact?: ContactDTO; isByEmail?: boolean; emailAlreadyKnown?: EmailAlreadyKnown; wasReused?: boolean };
+type ExistingContact = {
+  contact?: ContactDTO; isByEmail?: boolean; emailAlreadyKnown?: EmailAlreadyKnown; isHandleKnown?: boolean; wasReused?: boolean;
+};
 
 const EMAIL_ALREADY_KNOWN_LIMIT = 5;
 
@@ -794,20 +835,25 @@ function storable<T extends { id?: string }>(
   return kept?.length === 0 ? undefined : kept;
 }
 
-/** The contact with this email address and a name that fits, by the same rule as for an imported card. */
+/**
+ * The contact with this email address and a name that fits, by the same rule as for an imported card. Who has a "gmail" account
+ * with the address, or with a handle that is none, counts as somebody with it.
+ */
 function findContactByEmailAndName(input: z.infer<typeof createContactSchema>, email: string): ExistingContact {
-  // Self first, then newest, as listContacts orders them.
-  const withEmail = listContacts({ email, pageSize: 100 }).data.filter((contact) => !isContactArchived(contact));
-  if (withEmail.length === 0) return {};
-
   const name = { name: input.name, firstName: input.firstName, lastName: input.lastName };
   // What an earlier call with the same name created, so that a repeated call never adds another one.
   const has = (sent: string | undefined, stored: string | null) => !sent || sent === (stored ?? "");
   // Hundreds of people can have the address, so everybody there is looked at, and not only the newest. That includes contacts that
   // aren't people (platform actors), which the list leaves out.
   const listed = (found: ContactDTO[]) => (found.length > 0 ? listContacts({ ids: found.map(({ id }) => id), pageSize: found.length }).data : []);
+  const holders = holdersOfSharedId(email);
+  // Self first, then newest, as listContacts orders them.
+  const withEmail = listContacts({ email, pageSize: 100 }).data.filter((contact) => !isContactArchived(contact));
+  withEmail.push(...listed(holders.filter(({ id }) => !withEmail.some((one) => one.id === id))));
+  if (withEmail.length === 0) return {};
+
   const [same] = listed(
-    contactsWithChannel("email", [email]).filter(
+    [...contactsWithChannel("email", [email]), ...holders].filter(
       (contact) =>
         contact.name === input.name &&
         (namesFit(name, contact) || (has(input.firstName, contact.firstName) && has(input.lastName, contact.lastName))),
@@ -815,7 +861,7 @@ function findContactByEmailAndName(input: z.infer<typeof createContactSchema>, e
   );
   if (same) return { contact: same };
 
-  const matcher = createCardMatcher();
+  const matcher = createCardMatcher(undefined, holders);
   const found = matcher.find(personAt(name, email));
   if (found.kind === "known" && listed([found.contact]).length > 0) return { contact: found.contact };
   const fitting = found.kind === "unclear" ? listed(found.fitting) : [];
@@ -835,12 +881,13 @@ function findContactByEmailAndName(input: z.infer<typeof createContactSchema>, e
   };
 }
 
-function emailAlreadyKnownMessage({ reason, contacts }: EmailAlreadyKnown): string {
+function emailAlreadyKnownMessage({ reason, contacts }: EmailAlreadyKnown, isHandleKnown = false): string {
   const ids = contacts.map((contact) => contact.id).join(", ");
+  const what = isHandleKnown ? 'The "gmail" handle' : "The email address";
   return (
     (reason === "several_fit"
-      ? ` The email address and the name fit more than one existing contact (${ids}), so none was changed.`
-      : ` The email address already belongs to an existing contact with another name (${ids}), which was not changed.`) +
+      ? ` ${what} and the name fit more than one existing contact (${ids}), so none was changed.`
+      : ` ${what} already belongs to an existing contact with another name (${ids}), which was not changed.`) +
     " Check with get_contact and, if one is the same person, merge with merge_contacts."
   );
 }
@@ -1065,6 +1112,7 @@ function createContactWithResolvedEvidence(
       }
     : suppliedIds;
 
+  let refuseHeldAccount = () => {};
   if (rest.platform && (rest.platformUserId || rest.platformHandle)) {
     const platform = assertPlatform(rest.platform);
     const platformUserId = (rest.platformUserId ?? rest.platformHandle ?? "")
@@ -1093,13 +1141,17 @@ function createContactWithResolvedEvidence(
         error instanceof Error ? error.message : "Invalid avatarUrl",
       );
     }
-    const claim = resolvePlatformClaim(platform, platformUserId);
-    if (
-      claim.claimed &&
-      (claim.claimant.kind === "org" || claim.claimant.archived)
-    ) {
-      throw platformClaimConflict(platform, platformUserId, claim.claimant);
-    }
+    refuseHeldAccount = () => {
+      const claim = resolvePlatformClaim(platform, platformUserId);
+      if (
+        claim.claimed &&
+        (claim.claimant.kind === "org" || claim.claimant.archived)
+      ) {
+        throw platformClaimConflict(platform, platformUserId, claim.claimant);
+      }
+    };
+    // Several people can have a "gmail" address, so that waits until nobody in use was found.
+    if (!sharedGmailId(rest)) refuseHeldAccount();
   } else {
     // No account was named, so an unusable picture address is skipped, not refused.
     rest.avatarUrl = usableAvatarUrl(rest.avatarUrl) ?? undefined;
@@ -1112,18 +1164,29 @@ function createContactWithResolvedEvidence(
   // possible-duplicate list below.
   let sameNameAndCompany: ContactDTO[] | undefined;
   const getSameNameAndCompany = () => (sameNameAndCompany ??= listSameNameAndCompany(effectiveInput));
-  const { contact: existing, isByEmail = false, emailAlreadyKnown, wasReused } = findMatchingExistingContact(effectiveInput, getSameNameAndCompany);
+  const { contact: existing, isByEmail = false, emailAlreadyKnown, isHandleKnown, wasReused } = findMatchingExistingContact(effectiveInput, getSameNameAndCompany);
+  // Two contacts can't have an account with one id, so whoever comes second has the address as the handle and a longer id.
+  let sharedId = sharedGmailId(rest);
+  if (sharedId && !existing) refuseHeldAccount();
+  const accountOf = (contactId: string) => {
+    const platformUserId = sharedId ? sharedAccountId(sharedId, contactId) : rest.platformUserId ?? rest.platformHandle;
+    return { platformUserId, platformHandle: rest.platformHandle };
+  };
   if (existing) {
     // Without a name that says who it is, the contact would fit the next person with this address too. An account
     // says who the contact is, not what the user calls it, so then a short name stays.
     takeNameOf(existing, rest, createCardMatcher().otherNames, { source: "agent:create_contact", completes: isByEmail });
     let identityResult: ReturnType<typeof upsertContactIdentityWithEvidence> | undefined;
-    if (rest.platform && (rest.platformUserId || rest.platformHandle)) {
+    // An account with an ID of its own has the address as its handle: the call didn't name that ID, so the account stays as it is.
+    // Only an address is looked up among those handles. Any other handle gets an account, or the next call wouldn't find it.
+    const gmailAccounts = sharedId ? existing.identities.filter((one) => one.platform === "gmail") : [];
+    const isOnlyHandle = !!sharedId && isGmailAddress(sharedId) && gmailAccounts.some((one) => one.platformHandle === sharedId) &&
+      !gmailAccounts.some((one) => one.platformUserId === accountOf(existing.id).platformUserId);
+    if (rest.platform && (rest.platformUserId || rest.platformHandle) && !isOnlyHandle) {
       identityResult = upsertContactIdentityWithEvidence({
         contactId: existing.id,
         platform: rest.platform,
-        platformUserId: rest.platformUserId ?? rest.platformHandle,
-        platformHandle: rest.platformHandle,
+        ...accountOf(existing.id),
         platformUrl: rest.platformUrl,
         avatarUrl: rest.avatarUrl,
         workflowRunId: resolvedIds.workflowRunId ?? undefined,
@@ -1222,6 +1285,22 @@ function createContactWithResolvedEvidence(
   }
 
   const notSaved: string[] = [];
+  // A "gmail" handle that somebody else has becomes the account, so that the same call finds this contact again.
+  const isHeldHandle = (one: string | undefined) => {
+    const claim = one && !isGmailAddress(one) ? resolvePlatformClaim("gmail", one) : undefined;
+    return !!claim?.claimed && claim.claimant.kind === "contact" && !checkIdentityValue("gmail", "platformHandle", one!, { allowUnusualHandle: true });
+  };
+  const isAccountNamed = !!rest.platform && !!(rest.platformUserId || rest.platformHandle);
+  const handleInChannel = wasReused && !isAccountNamed ? rest.channels?.map(sharedGmailIn).find(isHeldHandle) : undefined;
+  if (handleInChannel) {
+    Object.assign(rest, { platform: "gmail", platformHandle: handleInChannel, platformUrl: undefined, allowUnusualHandle: true });
+    rest.channels = rest.channels?.filter((channel) => sharedGmailIn(channel) !== handleInChannel);
+    sharedId = handleInChannel;
+  }
+  rest.channels = rest.channels?.map((channel) => {
+    const address = sharedGmailIn(channel);
+    return address && isGmailAddress(address) ? { ...channel, channelType: "email", value: address } : channel;
+  });
   if (wasReused) {
     rest.channels = storable(rest.channels, (channel) => validateChannelSync("", [channel]), notSaved);
     rest.employments = storable(rest.employments, (employment) => validateEmploymentSync("", [employment]), notSaved);
@@ -1267,8 +1346,7 @@ function createContactWithResolvedEvidence(
     createdIdentity = upsertContactIdentityWithEvidence({
       contactId: contact.id,
       platform: rest.platform,
-      platformUserId: rest.platformUserId ?? rest.platformHandle,
-      platformHandle: rest.platformHandle,
+      ...accountOf(contact.id),
       platformUrl: rest.platformUrl,
       avatarUrl: rest.avatarUrl,
       workflowRunId: resolvedIds.workflowRunId ?? undefined,
@@ -1309,7 +1387,10 @@ function createContactWithResolvedEvidence(
     message:
       `Contact "${result.name}" created successfully.` +
       (possibleDuplicates.length > 0 ? possibleDuplicateMessage(possibleDuplicates) : "") +
-      (emailAlreadyKnown ? emailAlreadyKnownMessage(emailAlreadyKnown) : "") +
+      (emailAlreadyKnown ? emailAlreadyKnownMessage(emailAlreadyKnown, isHandleKnown) : "") +
+      (sharedId && createdIdentity && createdIdentity.platformUserId !== sharedId
+        ? ` Its "gmail" account is stored with the ID ${createdIdentity.platformUserId}, because another contact has the ID ${sharedId}.`
+        : "") +
       (notSaved.length > 0 ? ` Left out, because it can't be stored: ${notSaved.join("; ")}.` : "") +
       (skippedForNew?.message ?? ""),
     ...serializeContactBirthFields(result),
@@ -1570,7 +1651,9 @@ function upsertContactIdentityWithEvidence(
     : input.platformHandle ?? existingIdentity?.platformHandle;
   const suppliedPlatformUserId = snowballEvidence
     ? snowballEvidence.platformUserId
-    : input.platformUserId;
+    : identityPlatform === "gmail" && input.platformUserId && isGmailAddress(input.platformUserId)
+      ? sharedAccountId(input.platformUserId, input.contactId)
+      : input.platformUserId;
 
   let avatarUrl: string | undefined;
   try {
@@ -1593,10 +1676,13 @@ function upsertContactIdentityWithEvidence(
     }
     platformUrl = undefined;
   }
+  // The identity this write updates in place, if any: the addressed one, or this contact's
+  // own claim on the same account.
+  let inPlace = existingIdentity;
+  // The address itself, when the account gets the contact's id behind it.
+  const ending = `#${input.contactId}`;
+  const plainId = identityPlatform === "gmail" && suppliedPlatformUserId?.endsWith(ending) ? suppliedPlatformUserId.slice(0, -ending.length) : undefined;
   if (!snowballEvidence && identityPlatform) {
-    // The identity this write updates in place, if any: the addressed one, or this contact's
-    // own claim on the same account.
-    let inPlace = existingIdentity;
     if (!inPlace && suppliedPlatformUserId) {
       const claim = resolvePlatformClaim(identityPlatform, suppliedPlatformUserId);
       if (claim.claimed && claim.claimant.kind === "contact" && claim.claimant.contactId === input.contactId) {
@@ -1605,7 +1691,7 @@ function upsertContactIdentityWithEvidence(
     }
     assertIdentityValuesAllowed({
       platform: identityPlatform,
-      platformUserId: suppliedPlatformUserId,
+      platformUserId: inPlace ? suppliedPlatformUserId : plainId ?? suppliedPlatformUserId,
       platformHandle: input.platformHandle,
       platformUrl,
       inPlace,
@@ -1633,7 +1719,7 @@ function upsertContactIdentityWithEvidence(
   }
 
   const sharedFields = {
-    platformHandle: snowballEvidence?.platformHandle ?? input.platformHandle,
+    platformHandle: snowballEvidence?.platformHandle ?? (input.platformHandle?.trim() || inPlace?.platformHandle ? input.platformHandle : plainId ?? input.platformHandle),
     platformUrl,
     platformData: snowballEvidence
       ? JSON.stringify(snowballEvidencePlatformData(snowballEvidence, input.platformData))
@@ -1683,7 +1769,8 @@ function upsertContactIdentityWithEvidence(
     const platform = assertPlatform(identityPlatform!);
     const platformUserId = suppliedPlatformUserId!;
     // Same canonical resolution the read tool uses, so a caller that checked first
-    // cannot get a different answer than the guard that rejects it here.
+    // cannot get a different answer than the guard that rejects it here, except for a "gmail"
+    // address, which several contacts can have.
     const claim = resolvePlatformClaim(platform, platformUserId);
     const claimant = claim.claimed ? claim.claimant : undefined;
     if (claimant?.kind === "org") {
