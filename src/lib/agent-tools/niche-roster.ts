@@ -25,7 +25,7 @@ import { contactsByGmailHandle, createMergedNames, type ContactsByHandle, type M
 type Input = z.infer<typeof queryCohortReconciliationSchema>;
 type Row = Input["rows"][number];
 /** One ID: this is the one. Several: all of them fit. */
-type Found = { ids: string[]; foundBy?: string[]; possibleDuplicates?: string[]; problem?: string; isUnusable?: boolean };
+type Found = { ids: string[]; foundBy?: Map<string, string[]>; possibleDuplicates?: string[]; problem?: string; isUnusable?: boolean };
 type Named = { id: string; name: string; firstName: string | null; lastName: string | null; isSelf: number; createdAt: number };
 
 const READ_AT_ONCE = 1_000;
@@ -70,7 +70,7 @@ async function readCompaniesByName() {
   }
 }
 
-type Known = { people: Awaited<ReturnType<typeof readPeopleByName>>; companies: Map<string, string[]>; merged: MergedNames; byHandle: ContactsByHandle; includeLocalOnly?: boolean };
+type Known = { people: Awaited<ReturnType<typeof readPeopleByName>>; companies: Map<string, string[]>; companiesLeft: Map<string, string[]>; merged: MergedNames; byHandle: ContactsByHandle; includeLocalOnly?: boolean };
 
 /** People of this name with a current job at this company, as far as the caller may see the job. */
 function findAtCompany(name: string, company: string, { people, includeLocalOnly }: Known): Named[] {
@@ -117,12 +117,12 @@ function findPerson(row: Row, known: Known): Found {
   if (claim?.claimed && claim.claimant.kind === "contact") addTo(claim.claimant.archived ? archived : inUse, claim.claimant.contactId, "account");
   const there = name ? findPersonAt({ name }, addressesOf(row), !known.includeLocalOnly, known) : undefined;
   if (there?.found === "contact") addTo(inUse, there.contactIds[0]!, "address");
-  const one = (found: Map<string, string[]>): Found => ({ ids: [...found.keys()], foundBy: found.size === 1 ? [...found.values()][0] : undefined, problem });
+  const one = (found: Map<string, string[]>): Found => ({ ids: [...found.keys()], foundBy: found, problem });
   if (inUse.size > 0) return one(inUse);
 
   const sameName = name && company ? findAtCompany(name, company, known) : [];
   const atCompany = sameName.filter((person) => !hasMixedUpName({ name }, person)).sort(inListOrder).map(({ id }) => id);
-  if (atCompany.length > 0) return { ids: atCompany, foundBy: ["company"], problem };
+  if (atCompany.length > 0) return { ids: atCompany, foundBy: new Map(atCompany.map((id) => [id, ["company"]])), problem };
   if (there?.found === "several") return { ids: there.contactIds, problem };
   if (archived.size > 0) return one(archived);
   const alike = [...sameName.sort(inListOrder), ...[...(known.people.asWritten.get(exactPersonNameKey(name)) ?? [])].sort(inListOrder)];
@@ -137,7 +137,7 @@ const isArchived = (metadata: string | null) => {
   }
 };
 
-function findCompany(row: Row, { companies, includeLocalOnly }: Known): Found {
+function findCompany(row: Row, { companies, companiesLeft, includeLocalOnly }: Known): Found {
   const [orgId, domain, name] = [text(row.orgId), text(row.domain), text(row.name)];
   if (!orgId && !domain && !name) return { ids: [], isUnusable: true, problem: "A company needs an orgId, a domain or a name." };
   const read = (id: string, condition: SQL | undefined) => db.select({ id: orgs.id }).from(orgs).where(and(eq(orgs.id, id), condition)).get()?.id;
@@ -154,13 +154,15 @@ function findCompany(row: Row, { companies, includeLocalOnly }: Known): Found {
     if (!(error instanceof OrgValidationError)) throw error;
     problem = `domain: ${error.message}`;
   }
-  for (const id of name ? companies.get(orgDedupeKey(name)) ?? [] : []) {
-    const left = shown(id);
-    if (!left) continue;
-    add(left, "name");
-    break;
+  if (name) {
+    const key = orgDedupeKey(name);
+    const named = companiesLeft.get(key) ?? [...new Set((companies.get(key) ?? []).flatMap((id) => shown(id) || []))];
+    companiesLeft.set(key, named);
+    // A name can belong to several companies: the ID or the domain says which one is meant.
+    const meant = named.filter((id) => found.has(id));
+    for (const id of meant.length > 0 ? meant : named) add(id, "name");
   }
-  return { ids: [...found.keys()], foundBy: found.size === 1 ? [...found.values()][0] : undefined, problem };
+  return { ids: [...found.keys()], foundBy: found, problem };
 }
 
 /** What the answer says about the people and companies that were found, read at the end and by the conditions of the report. */
@@ -184,7 +186,7 @@ function readFound(kind: "contact" | "org", ids: string[], { nicheId, includeLoc
 
 export async function reconcileRoster({ rows, ...scope }: Input) {
   const known: Known = {
-    people: await readPeopleByName(), companies: await readCompaniesByName(), merged: createMergedNames(), includeLocalOnly: scope.includeLocalOnly,
+    people: await readPeopleByName(), companies: await readCompaniesByName(), companiesLeft: new Map(), merged: createMergedNames(), includeLocalOnly: scope.includeLocalOnly,
     byHandle: contactsByGmailHandle(rows.flatMap((row) => (row.kind === "contact" && text(row.name) ? [...addressesOf(row)] : []))),
   };
   const found: Found[] = [];
@@ -213,7 +215,7 @@ export async function reconcileRoster({ rows, ...scope }: Input) {
     const id = kind === "org" ? "orgId" : "contactId";
     return {
       row: index, ...(key ? { key } : {}), outcome, ...(problem ? { problem } : {}),
-      ...(ids.length > 1 ? { [`${id}s`]: ids } : ids.length === 1 ? { [id]: ids[0], foundBy, ...values } : {}),
+      ...(ids.length > 1 ? { [`${id}s`]: ids } : ids.length === 1 ? { [id]: ids[0], foundBy: foundBy?.get(ids[0]!), ...values } : {}),
       ...(possibleDuplicates.length > 0 ? { possibleDuplicates } : {}),
     };
   });
