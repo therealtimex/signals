@@ -192,7 +192,8 @@ let logs = "";
 
 try {
   mkdirSync(extractDir, { recursive: true });
-  execFileSync("tar", ["-xzf", archivePath, "-C", extractDir]);
+  // Thousands of small files: on Windows this takes far longer than elsewhere.
+  execFileSync("tar", ["-xzf", archivePath, "-C", extractDir], { timeout: 5 * 60_000 });
   const blocked = new Set([".so", ".dylib", ".app", ".deb", ".rpm"]);
   if (process.platform !== "win32") {
     blocked.add(".exe");
