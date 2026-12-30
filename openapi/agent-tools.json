@@ -1812,7 +1812,7 @@
                           },
                           "includeLocalOnly": {
                             "type": "boolean",
-                            "description": "Count private interactions, addresses and jobs as evidence too. Default false."
+                            "description": "Count private interactions, addresses and jobs as evidence, and private entries in `enrichmentScore`, too. Default false."
                           }
                         },
                         "additionalProperties": false
@@ -1952,7 +1952,7 @@
                           },
                           "includeLocalOnly": {
                             "type": "boolean",
-                            "description": "Count private rows in `moved` and `dropped`, too. Default false: shared rows only."
+                            "description": "Count private rows in `moved`, `dropped` and `enrichmentScore`, too. Default false: shared rows only."
                           }
                         },
                         "required": [
