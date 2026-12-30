@@ -130,6 +130,18 @@ export function canImportTitle(job: Row & { title: string | null }, from: Import
 }
 
 /**
+ * Whether a title that is the department on a card was read from there by a version up to 0.2.47. That one left no note, wrote the
+ * title of the current job at each import, and kept the source of the job. So a job that a person or an agent stored counts as theirs, and one
+ * of LinkedIn or a mail scan only if it was changed since.
+ */
+export function isTitleFromDepartment(job: Row & { title: string | null }, from: ImportedFrom | undefined): boolean {
+  const { title } = readNote(job.metadata);
+  if (title === null) return false;
+  if (title && (title.value ?? "") === (job.title ?? "")) return title.from === from;
+  return importedFrom(job.source) === from || (Boolean(writerOf(job.source)) && !isUntouched(job));
+}
+
+/**
  * The metadata when an import brings what a row from an earlier version has already: from now on the value follows this
  * source. What is known of the row stays.
  */

@@ -11,7 +11,7 @@ import { isEvidenceAddress, samePageKey } from "@/lib/contacts/web-research-page
 import { orgDedupeKey } from "@/lib/db/backfills/org-names";
 import { db } from "@/lib/db/client";
 import { listNamesOnCards } from "@/lib/db/import-notes";
-import { findCompanyOfJobs, findUnstorableEmployments, type EmploymentInput } from "@/lib/db/queries/contact-employment-writes";
+import { findCompanyOfCard, findUnstorableEmployments, type CardJob, type EmploymentInput } from "@/lib/db/queries/contact-employment-writes";
 import { getContactEmploymentById, listContactEmployments } from "@/lib/db/queries/contact-employments";
 import { readEmploymentsAsStored } from "@/lib/db/queries/current-employment";
 import { logOrgActivity, NAMES_PERSON } from "@/lib/db/queries/org-activities";
@@ -313,18 +313,20 @@ export function isRejectedGuess(contactId: string, guess: { orgId: string | unde
 export function prepareCardCheck() {
   const findOrgId = prepareOrgLookup();
   let byContact: Map<string, Entry[]> | undefined;
-  return <T extends { company: string }>(contactId: string, cards: T[]): { cards: T[]; left: number } => {
+  return <T extends CardJob>(contactId: string, cards: T[]): { cards: T[]; left: number } => {
     byContact ??= Map.groupBy(listEntries({}), (entry) => entry.contactId);
     const held = listHeld(byContact.get(contactId) ?? []);
     if (held.length === 0) return { cards, left: 0 };
     const jobs = readEmploymentsAsStored([contactId]);
     const left = new Set<string>();
-    const kept = cards.filter(({ company }) => {
+    const kept = cards.filter((card) => {
+      const { company, earlier } = card;
       // The one for which the card would be stored.
-      const orgId = findCompanyOfJobs(company, jobs, findOrgId) ?? findOrgId(company);
+      const orgId = findCompanyOfCard(card, jobs, findOrgId) ?? findOrgId(company);
       // A card has only the name, so a rejected company that has it, or whose rejection keeps it, counts, too. A job at the one that is found shows which is meant.
       const isThere = jobs.some((job) => job.orgId === orgId);
-      const meant = held.filter((one) => one.orgId === orgId || (!isThere && one.nameKeys.includes(orgDedupeKey(company))));
+      const keys = [company, earlier?.company ?? company].map(orgDedupeKey);
+      const meant = held.filter((one) => one.orgId === orgId || (!isThere && keys.some((key) => one.nameKeys.includes(key))));
       const counted = meant.find(({ isShared }) => isShared);
       if (counted) left.add(counted.orgId);
       return meant.length === 0;

@@ -4,7 +4,7 @@ import type { CreationTag } from "@/lib/db/creation-sources";
 import { prepareCardCheck } from "@/lib/orgs/rejected-links";
 import type { SyncResult } from "@/lib/platforms/adapter";
 
-type Card = { company?: string | null; title?: string | null; email?: string | null; phone?: string | null };
+type Card = { company?: string | null; title?: string | null; earlier?: CardJob["earlier"]; email?: string | null; phone?: string | null };
 type Collected = { label: string; jobs: CardJob[]; titles: string[]; emails: string[]; phones: string[] };
 
 /**
@@ -40,11 +40,11 @@ export function createCardJobs(tag: CreationTag, workflowRunId?: string) {
     },
 
     /** `label` is how an error names the card. */
-    add(contactId: string, label: string, { company, title, email, phone }: Card): void {
+    add(contactId: string, label: string, { company, title, earlier, email, phone }: Card): void {
       placed = undefined;
       const all = byContact.get(contactId) ?? { label, jobs: [], titles: [], emails: [], phones: [] };
       if (company?.trim() || title) all.label = label;
-      if (company?.trim()) all.jobs.push({ company, title });
+      if (company?.trim()) all.jobs.push({ company, title, earlier });
       // A title without a company is the one of the current job, when no other card has a title.
       else if (title) all.titles.push(title);
       if (email?.trim()) all.emails.push(email);
