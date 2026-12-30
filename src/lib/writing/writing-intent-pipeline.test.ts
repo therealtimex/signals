@@ -1636,6 +1636,14 @@ describe("a LinkedIn connection request with no note (#644)", () => {
       for (const text of [">DM<", "No note", SEND]) expect(html).not.toContain(text);
     });
 
+    it("shows a text that was written into the item itself", async () => {
+      const { contentItemId } = await approvedItem("connect", "");
+      db.update(contentItems).set({ status: "draft", body: PROOF }).where(eq(contentItems.id, contentItemId)).run();
+      const html = await page(contentItemId);
+      expect(html).toContain(PROOF);
+      for (const text of ["No note", SEND]) expect(html).not.toContain(text);
+    });
+
     it("shows a note that the draft got later once a person has approved it again", async () => {
       const item = await approvedItem("connect", "");
       await item.saveAgain(PROOF);
