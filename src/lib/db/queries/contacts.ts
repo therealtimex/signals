@@ -56,7 +56,7 @@ import {
   type CreatedSource,
 } from "@/lib/db/creation-sources";
 import { defaultContactListVisibilityConditions } from "@/lib/db/contact-list-visibility";
-import { contactLacks, contactTagsSql, lacksPlatform, type ContactGap } from "@/lib/db/missing-values";
+import { carriesNoTagOf, carriesTag, contactLacks, contactTagsSql, lacksPlatform, readableContactTagsSql, type ContactGap } from "@/lib/db/missing-values";
 
 export type { CreationProvenance, CreatedSourceDetailFilterError };
 
@@ -312,6 +312,8 @@ export function listContacts(opts?: {
   hasRelationshipGoal?: boolean;
   /** Contact must carry every listed tag (exact match on the JSON `tags` array). */
   tags?: string[];
+  /** Contact must carry none of these tags; outer spaces of a stored tag don't count (#864). */
+  excludeTags?: string[];
   /** Contact must belong to this niche through a `belongs_to_niche` edge (any scope, unless `sharedOnly`). */
   nicheId?: string;
   /**
@@ -510,13 +512,9 @@ export function listContacts(opts?: {
   for (const tag of new Set(opts?.tags ?? [])) {
     // `tags` is free text written by update_contact, so guard json_each against
     // malformed JSON rather than letting one bad row fail the whole query.
-    conditions.push(sql`EXISTS (
-      SELECT 1 FROM json_each(
-        ${contactTagsSql}
-      )
-      WHERE json_each.value = ${tag}
-    )`);
+    conditions.push(carriesTag(contactTagsSql, tag));
   }
+  if (opts?.excludeTags?.length) conditions.push(carriesNoTagOf(readableContactTagsSql, opts.excludeTags));
   if (opts?.nicheId) {
     conditions.push(
       exists(
@@ -585,7 +583,7 @@ export function listContacts(opts?: {
     const orderByClause = orderDirection === "asc" ? asc(sortField) : desc(sortField);
     orderBy = [desc(contacts.isSelf), orderByClause];
     // Rows of one import share their time. The ID makes these lists come in one order on every page.
-    if (opts?.missing || opts?.missingPlatform) orderBy.push(asc(contacts.id));
+    if (opts?.missing || opts?.missingPlatform || opts?.excludeTags) orderBy.push(asc(contacts.id));
   }
 
   const rows = db

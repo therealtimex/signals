@@ -153,6 +153,8 @@ export async function handleQueryOrgs(input: z.infer<typeof queryOrgsSchema>) {
     owner: input.owner,
     followed: input.followed,
     tag: input.tag,
+    tags: input.tags,
+    excludeTags: input.excludeTags,
   });
 
   return {

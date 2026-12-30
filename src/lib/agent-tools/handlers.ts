@@ -490,6 +490,7 @@ export async function handleQueryContacts(input: z.infer<typeof queryContactsSch
       minEnrichmentScore: input.minEnrichmentScore,
       maxEnrichmentScore: input.maxEnrichmentScore,
       tags: input.tags,
+      excludeTags: input.excludeTags,
       nicheId: input.nicheId,
       sharedOnly: !input.includeLocalOnly,
       fitTier: input.fitTier,
