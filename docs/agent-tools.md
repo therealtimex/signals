@@ -1384,8 +1384,8 @@ changed, 409 for the conflict. The person's `emailStatus` comes from shared addr
   the pages only with `includeLocalOnly: true`. The rejection of a private company is always `local_only`; send
   `includeLocalOnly: true` so that it is followed. `link_contact_to_org` and `create_contact` have no such flag and don't
   follow it, nor do the two routes above for a script.
-- **Imports.** This version applies the rule to agents and scripts. A contact import, a sync, a mail scan and a merge of
-  contacts or companies can still add it. While the person has a job there, the rejection doesn't count; with
+- **Imports.** This version applies the rule to agents and scripts. A contact import, a sync, a mail scan and a merge with a
+  contact that has a job at the company can still add it. While the person has a job there, the rejection doesn't count; with
   `includeLocalOnly`, a private job counts, too.
 - The company is known by its id: a rejection follows a renamed or merged company, also when a call has the id
   of the one that was merged away, and a merged contact. A new company with
