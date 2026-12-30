@@ -15,7 +15,7 @@ import { logOrgActivity } from "@/lib/db/queries/org-activities";
 import { createMediaAttachment } from "@/lib/db/queries/media-attachments";
 import { createMediaAsset } from "@/lib/db/queries/media";
 import { createOrg } from "@/lib/db/queries/orgs";
-import { contactEmailCandidates, contactEmployments, contactPersonas, contactRunbooks, embeddings, orgs } from "@/lib/db/schema";
+import { contactEmailCandidates, contactEmployments, contactPersonas, contactRunbooks, contacts, embeddings, mediaAttachments, orgs } from "@/lib/db/schema";
 import { resetCoreTables } from "@/test/db";
 
 type Scope = "shared" | "local_only";
@@ -139,6 +139,21 @@ describe("merge_contacts", () => {
     for (const [index, scope] of (["local_only", "shared"] as const).entries()) file("contact", ids[index]!, scope, "avatar");
     const merge = await invoke("merge_contacts", { primaryContactId: ids[0], secondaryContactIds: [ids[1]] });
     expect(merge.dropped).toEqual({ mediaAttachments: 1 });
+  });
+
+  it.each([
+    ["none", false, { moved: 1, dropped: 1 }],
+    ["local_only", false, { moved: 1, dropped: 1 }],
+    ["shared", false, { dropped: 2 }],
+    ["local_only", true, { dropped: 2 }],
+  ] as const)("counts profile pictures by the rows that the caller asks for (own address: %s, private entries: %s)", async (scope, includeLocalOnly, counts) => {
+    const ids = [person("Ida"), person("Ida B"), person("Ida C")];
+    db.update(contacts).set({ metadata: JSON.stringify({ avatarEnrich: { gravatarVerifiedAt: 1_700_000_000 } }) }).where(eq(contacts.id, ids[0]!)).run();
+    if (scope !== "none") createContactChannel({ contactId: ids[0]!, channelType: "email", value: "ida@example.com", scope, source: "test" });
+    for (const id of ids.slice(1)) file("contact", id, "shared", "avatar");
+    const merge = await invoke("merge_contacts", { primaryContactId: ids[0], secondaryContactIds: ids.slice(1), includeLocalOnly });
+    expect({ moved: merge.moved.mediaAttachments, dropped: merge.dropped.mediaAttachments }).toEqual({ moved: undefined, ...counts });
+    expect(db.select().from(mediaAttachments).where(eq(mediaAttachments.parentId, ids[0]!)).all()).toHaveLength(scope === "none" ? 1 : 0);
   });
 
   it.each(["shared", "local_only"] as const)("counts predicted addresses only for a caller who asks for private entries (company: %s)", async (scope) => {

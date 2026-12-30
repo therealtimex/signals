@@ -91,17 +91,17 @@ export function mergeNodeEmbeddings(
  * Attachments are unique on (mediaAssetId, parentType, parentId, role), and a record has at most
  * one avatar (`replaceAvatarAttachment`). So the secondary's attachment is dropped when the
  * survivor already holds that asset in that role. Its avatar is dropped when the survivor already
- * has an avatar attachment or, per `showsOtherAvatar`, shows a picture from another source: an
+ * has an avatar attachment or, per `otherAvatarId`, shows a picture from another source: an
  * avatar attachment outranks every other source (`resolveContactAvatar`), so moving it would
  * replace the picture the survivor showed. Everything else moves. A dropped attachment's media
- * asset stays; only the link goes.
+ * asset stays; only the link goes. `otherAvatarId` is in `uncounted` when that picture doesn't count.
  */
 export function mergeNodeAttachments(
   parentType: MergeNodeType,
   primaryId: string,
   secondaryId: string,
   counters: MergeCounters,
-  showsOtherAvatar = false,
+  otherAvatarId?: string,
 ): void {
   const primaryRows = db
     .select({ id: mediaAttachments.id, mediaAssetId: mediaAttachments.mediaAssetId, role: mediaAttachments.role })
@@ -109,7 +109,9 @@ export function mergeNodeAttachments(
     .where(and(eq(mediaAttachments.parentType, parentType), eq(mediaAttachments.parentId, primaryId)))
     .all();
   const primaryKeys = new Set(primaryRows.map((row) => `${row.mediaAssetId}:${row.role}`));
-  let avatarId = primaryRows.find((row) => row.role === "avatar")?.id;
+  const ownAvatarId = primaryRows.find((row) => row.role === "avatar")?.id;
+  const isOtherCounted = otherAvatarId !== undefined && !counters.uncounted.has(otherAvatarId);
+  let avatarId = isOtherCounted ? otherAvatarId : (ownAvatarId ?? otherAvatarId);
 
   const rows = db
     .select({ id: mediaAttachments.id, mediaAssetId: mediaAttachments.mediaAssetId, role: mediaAttachments.role })
@@ -123,9 +125,9 @@ export function mergeNodeAttachments(
   for (const row of rows) {
     const key = `${row.mediaAssetId}:${row.role}`;
     const isDuplicate = primaryKeys.has(key);
-    if (isDuplicate || (row.role === "avatar" && (showsOtherAvatar || avatarId))) {
+    if (isDuplicate || (row.role === "avatar" && avatarId)) {
       drops.push(row.id);
-      if (avatarId && !isDuplicate && !showsOtherAvatar) bumpDuplicate(counters, "mediaAttachments", row.id, avatarId);
+      if (avatarId && !isDuplicate) bumpDuplicate(counters, "mediaAttachments", row.id, avatarId);
       else bumpRows(counters, "dropped", "mediaAttachments", [row.id]);
       continue;
     }

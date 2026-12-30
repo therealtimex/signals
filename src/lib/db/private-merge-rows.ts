@@ -18,7 +18,7 @@ const SCOPED = {
 /**
  * The ids of the rows of these contacts or companies that a merge moves or drops without counting them: rows with that
  * scope, jobs and activities of a private company, attachments of a private file, links that are private with one of their
- * ends, and every address candidate, because which of two stays can depend on a private one.
+ * ends, and every address candidate.
  */
 export function listPrivateRows(type: MergeNodeType, ids: string[]): Set<string> {
   const isOneOf = (column: unknown) => sql`${column} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`;
