@@ -186,7 +186,7 @@ describe("the brief of Contact Web Research", () => {
     expect(text).toContain("platform: x; URL: https://x.com/RobinSample.");
     expect(text).toContain('A visible display name that differs from "Robin Sample"');
     expect(text).toContain("No aliases are stored yet.");
-    expect(text).toContain("handle: not recorded; URL (stored): https://www.facebook.com/robin.sample");
+    expect(text).toContain("handle: not shown; URL (stored): https://www.facebook.com/robin.sample");
   });
 
   it("names the page that declared a public account only when research may open it", () => {
@@ -204,12 +204,18 @@ describe("the brief of Contact Web Research", () => {
     expect(resolveContactWebResearchKnownProfileCandidates(person).map(({ url }) => url)).toEqual(["https://x.com/RobinSample"]);
   });
 
-  it("shows a platform user ID only when it can't be taken for a phone number", () => {
+  it("shows a platform user ID only when it can't be taken for a phone number, and says when it leaves one out", () => {
     const line = (overrides: Partial<Identity>) => brief(contact({ identities: [identity({ platform: "facebook", platformUrl: "https://www.facebook.com/robin.sample", ...overrides })] }));
+    const NOT_SHOWN = '"not shown" means that Signals has a value and leaves it out here.';
     for (const platformUserId of [DIGITS, "+1555****222"]) {
-      expect(line({ platformUserId, platformHandle: platformUserId })).toContain("platform user ID: not recorded; handle: not recorded; URL (stored): https://www.facebook.com/robin.sample");
+      expect(line({ platformUserId, platformHandle: platformUserId })).toContain("platform user ID: not shown; handle: not shown; URL (stored): https://www.facebook.com/robin.sample");
     }
-    expect(line({ platformUserId: "robin.sample" })).toContain("platform user ID: robin.sample;");
+    const older = line({ platform: "x", platformUserId: "568879807", platformHandle: "RobinSample", platformUrl: "https://x.com/RobinSample" });
+    expect(older).toContain("platform user ID: not shown; handle: RobinSample;");
+    expect(older).toContain(NOT_SHOWN);
+    const shown = line({ platformUserId: "robin.sample" });
+    expect(shown).toContain("platform user ID: robin.sample; handle: not recorded;");
+    expect(shown).not.toContain(NOT_SHOWN);
     expect(line({ platformUserId: "568879807", platform: "x", platformUrl: "https://x.com/i/user/568879807" })).toContain("platform user ID: 568879807;");
   });
 

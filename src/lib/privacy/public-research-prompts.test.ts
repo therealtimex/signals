@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { createContact, getContactById } from "@/lib/db/queries/contacts";
 import { SEED_TEMPLATES } from "@/lib/db/seed-templates";
-import { CONTACT_DATA_TAG, generateGoalTactic } from "@/lib/personas/goal-tactics";
+import { CONTACT_DATA_TAG, generateGoalTactic, type ContactGoalContext } from "@/lib/personas/goal-tactics";
+import { RELATIONSHIP_GOAL_LABELS, type RelationshipGoal } from "@/lib/relationship-goals";
 import { buildRunbookResearchBrief, cappedContactFacts } from "@/lib/runbook/research-brief";
 import { buildAgentWorkflowBrief } from "@/lib/workflows/template-brief";
 
@@ -68,13 +70,30 @@ describe("other prompts that lead to a search", () => {
     },
   );
 
-  it.each([[`Robin ${PHONE}`, "Hi Robin, "], [PHONE, "Hi, "], [EMAIL, "Hi, "], ["X user 568879807", "Hi, "]])(
-    "the proposed note of a connect goal greets %s with %j", (name, greeting) => {
-      const tactic = generateGoalTactic({ id: "c", name, platform: "linkedin", platformHandle: "in/robin-sample" }, { interests: ["Baking"] }, "connect")!;
-      expect(tactic.suggestedDraft).toBe(`${greeting}I'd like to connect about Baking.`);
-      expect(tactic.agentPrompt).not.toMatch(/555|robin@example|X user/);
-    },
-  );
+  it.each([
+    ["Robin Sample", "Hi Robin, "], [`Robin Sample ${PHONE}`, "Hi Robin Sample, "], ["Robin 15550100222", "Hi Robin, "], [EMAIL, "Hi, "], ["X user 568879807", "Hi, "],
+    ...[PHONE, "+49 711/123456", "0901 234 567", "(555) 010-0222", "+1 555 ••• ••22"].map((name) => [name, "Hi, "]),
+  ])("a connect goal greets a stored contact named %s with %j", (name, greeting) => {
+    const contact = getContactById(createContact({ name: name! }).id)!;
+    const tactic = generateGoalTactic({ ...contact, platform: "linkedin", platformHandle: "in/robin-sample" }, { interests: ["Baking"] }, "connect")!;
+    expect(tactic.suggestedDraft).toBe(`${greeting}I'd like to connect about Baking.`);
+    const withPost = generateGoalTactic(
+      { ...contact, platform: "linkedin", seenPosts: [{ excerpt: "Sourdough needs patience and a warm kitchen", seenAt: 1 }] as ContactGoalContext["seenPosts"] }, null, "connect",
+    )!;
+    expect(withPost.suggestedDraft).toMatch(new RegExp(`^${greeting}I saw your post “Sourdough`));
+    const { name: shown } = JSON.parse(tactic.agentPrompt.split(`<${CONTACT_DATA_TAG}>`)[1]!.split(`</${CONTACT_DATA_TAG}>`)[0]!) as { name?: string };
+    expect(shown).toBe(greeting === "Hi, " ? undefined : greeting.slice(3, -2));
+  });
+
+  it.each(Object.keys(RELATIONSHIP_GOAL_LABELS) as RelationshipGoal[])("no text of the tactic for %s has a number, an address or a private handle", (goal) => {
+    for (const [platform, platformHandle] of [["linkedin", DIGITS], ["linkedin", EMAIL], ...(goal === "connect" ? [] : [["x", PHONE], ["whatsapp", PHONE], ["telegram", "robin_private"]])]) {
+      for (const name of [`Robin Sample ${PHONE}`, PHONE, EMAIL]) {
+        const contact = getContactById(createContact({ name, title: `Baker, ${PHONE}`, company: `Acme ${EMAIL}` }).id)!;
+        const tactic = generateGoalTactic({ ...contact, platform, platformHandle }, { interests: ["Baking"], conversionTriggers: ["Early access"] }, goal)!;
+        expect(JSON.stringify(tactic), `${platform} ${name}`).not.toMatch(/555|0222|robin@example|robin_private/);
+      }
+    }
+  });
 
   it("the brief of a contact runbook has the rule", () => {
     const job = { id: "job-743", contactId: "contact-robin", goal: "connect", promptVersion: 2, evidence: {} };

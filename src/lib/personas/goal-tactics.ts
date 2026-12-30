@@ -410,6 +410,16 @@ function suggestedDraftForGoal(input: {
   }
 }
 
+/**
+ * What the texts of a tactic call the contact: as they are greeted, without a phone number or email address (#743).
+ * Where something had to be cut, the first word can be a piece of it, so the whole rest is used.
+ */
+function shownName(contact: ContactGoalContext): string | null {
+  const stored = [contact.firstName, contact.lastName].filter(Boolean).join(" ");
+  const cut = publicName(stored);
+  return cut === stored || !stored ? publicName(greetingName(contact)) : cut ?? publicName(contact.name);
+}
+
 export function generateGoalTactic(
   contact: ContactGoalContext,
   persona?: PersonaGoalContext | null,
@@ -422,12 +432,13 @@ export function generateGoalTactic(
   }
 
   const readiness = computeGoalTacticReadiness(contact, persona, goal);
-  const name = greetingName(contact) ?? "this contact";
-  const handle = contact.platformHandle ? `@${contact.platformHandle.replace(/^@/, "")}` : name;
+  const publicContactName = shownName(contact);
+  const name = publicContactName ?? "this contact";
   // The agent looks for the person's posts with these, so it gets public handles only (#743).
   const hasPublicHandle = isResearchHandle((contact.platform || "x").toLowerCase(), contact.platformHandle);
-  const company = known(contact.company);
-  const role = known(contact.title) || known(persona?.archetype);
+  const handle = hasPublicHandle ? `@${contact.platformHandle!.replace(/^@/, "")}` : name;
+  const company = known(withoutPrivateIdentifiers(contact.company));
+  const role = known(withoutPrivateIdentifiers(contact.title)) || known(persona?.archetype);
   const tone = known(persona?.tone) || "thoughtful and authentic";
 
   const interests = knownList(persona?.interests);
@@ -477,9 +488,9 @@ export function generateGoalTactic(
     ({ interactionType, direction: "outbound", platform: platformTarget, ...extra });
 
   const contactData = (extra: Record<string, unknown> = {}) => contactDataBlock({
-    name: publicName(name) ?? undefined,
+    name: publicContactName ?? undefined,
     handle: hasPublicHandle ? handle : undefined,
-    company: withoutPrivateIdentifiers(company) ?? undefined,
+    company: company ?? undefined,
     tone,
     topics: interests.length > 0 ? interests.slice(0, 3) : undefined,
     conversionTrigger: trigger ?? undefined,
@@ -500,9 +511,9 @@ export function generateGoalTactic(
           ? interests.slice(0, 2).join(" and ")
           : null;
       const note = seenPostQuote
-        ? connectionNote(publicName(name), seenPostQuote, (quote) => `I saw your post “${quote}” and would like to connect.`)
+        ? connectionNote(publicContactName, seenPostQuote, (quote) => `I saw your post “${quote}” and would like to connect.`)
         : noteTopic
-          ? connectionNote(publicName(name), noteTopic, (topic) => `I'd like to connect about ${topic}.`)
+          ? connectionNote(publicContactName, noteTopic, (topic) => `I'd like to connect about ${topic}.`)
           : "";
       const request = note
         ? seenPostQuote

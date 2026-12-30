@@ -434,10 +434,12 @@ export function buildContactWebResearchBriefSection(input: {
   });
   const primaryConfirmed =
     primaryIdentity.identity !== null && isConfirmedProvenance(primaryIdentity.provenanceUsed);
-  const knownProfileCandidateLines = knownProfileCandidates.map(
-    (candidate, index) =>
-      `${index + 1}. Existing identity ID: ${candidate.identityId ?? "not recorded"}; platform: ${candidate.platform}; platform user ID: ${candidate.platformUserId ?? "not recorded"}; handle: ${candidate.platformHandle ?? "not recorded"}; URL (${candidate.source}): ${candidate.url}`,
-  );
+  const knownProfileCandidateLines = knownProfileCandidates.map((candidate, index) => {
+    const stored = contact.identities.find(({ id }) => id === candidate.identityId);
+    const userId = candidate.platformUserId ?? (stored ? "not shown" : "not recorded");
+    const handle = candidate.platformHandle ?? (stored?.platformHandle?.trim() ? "not shown" : "not recorded");
+    return `${index + 1}. Existing identity ID: ${candidate.identityId ?? "not recorded"}; platform: ${candidate.platform}; platform user ID: ${userId}; handle: ${handle}; URL (${candidate.source}): ${candidate.url}`;
+  });
 
   return [
     "## Contact web research execution contract",
@@ -477,6 +479,9 @@ export function buildContactWebResearchBriefSection(input: {
       ? `Open and verify every candidate below, in order, in the attached ${researchTarget.sessionName} session before Google. A stored or derived URL is a high-confidence seed, not proof that its visible person matches the contact${primaryConfirmed ? ", except the primary identity whose provenance is stated above" : ""}.`
       : "No safe direct profile URL can be derived from the active identities; begin with hop 0a.",
     ...knownProfileCandidateLines,
+    ...(knownProfileCandidateLines.some((line) => /(?:user ID|handle): not shown;/.test(line))
+      ? ['"not shown" means that Signals has a value and leaves it out here. Don\'t send platformUserId or platformHandle for it.']
+      : []),
     "For an existing identity, write verified fields back with upsert_contact_identity using its exact identity ID and contactId. Do not create a second row for the same platform account.",
     "From every matching profile, collect the visible full display name, company, role, website, known handles, and exact outbound social-profile links. Open an exact outbound LinkedIn /in/ link before searching; verify it against the accumulated evidence before upserting it.",
     "For a newly discovered LinkedIn profile, use its exact verified /in/<slug> value as platformUserId and platformHandle and preserve the visited profile URL as platformUrl. Never synthesize a LinkedIn slug from a person's name.",

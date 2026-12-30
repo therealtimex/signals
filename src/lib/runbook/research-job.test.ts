@@ -103,6 +103,13 @@ describe("runbook research job", () => {
       }
     });
 
+    it.each([["Robin Sample +1 555 010 0222", "Robin Sample"], ["X user 568879807", "contact"], ["Ada Reader", "Ada Reader"]])(
+      "names the thread of %s without a number (#743)", async (name, shown) => {
+        const { host } = await startedJob({}, { name });
+        expect(host.state.threads[0].name).toBe(`Runbook research: ${shown}`);
+      },
+    );
+
     it("returns the same job for the same contact and goal, and says busy for another contact", async () => {
       const { host, contact, job } = await startedJob();
 

@@ -3,7 +3,7 @@ import { NextRequest } from "next/server";
 import { POST } from "@/app/api/agent-tools/invoke/route";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { AgentToolError } from "@/lib/agent-tools/types";
-import { createContact, listContacts } from "@/lib/db/queries/contacts";
+import { createContact, getContactById, listContacts } from "@/lib/db/queries/contacts";
 import { createIdentity } from "@/lib/db/queries/identities";
 import {
   identityProvenanceRank,
@@ -118,6 +118,17 @@ describe("upsert_contact_identity provenance", () => {
     expect(
       listed.contacts.find((row) => row.id === contact.id)?.identities[0].provenance,
     ).toEqual(result.provenance);
+  });
+
+  it("keeps a stored user ID and handle that a write-back with the identity's ID leaves out (#743)", async () => {
+    const contact = createContact({ name: "Robin Sample" });
+    const stored = { platform: "facebook" as const, platformUserId: "15550100222", platformHandle: "15550100222" };
+    const { id } = createIdentity({ contactId: contact.id, ...stored, platformUrl: "https://www.facebook.com/robin.sample" });
+    const write = { id, contactId: contact.id, headline: "Baker", platformUrl: "https://www.facebook.com/robin.sample" };
+    for (const input of [write, { ...write, platform: "facebook" }]) {
+      expect(await invokeAgentTool("upsert_contact_identity", input)).toMatchObject({ id, headline: "Baker" });
+      expect(getContactById(contact.id)!.identities).toMatchObject([{ id, ...stored, headline: "Baker" }]);
+    }
   });
 
   it("keeps an explicit observedAt", async () => {

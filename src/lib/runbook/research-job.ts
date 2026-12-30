@@ -14,6 +14,7 @@ import {
   timeOutRunbookJob,
   type RunbookJobView,
 } from "@/lib/db/queries/runbook-jobs";
+import { publicName } from "@/lib/privacy/public-research";
 import type { RelationshipGoal } from "@/lib/relationship-goals";
 import { createRtxPublishThread, ensureRtxWorkspace, getSignalsRtxWorkspaceSlug } from "@/lib/rtx/cli-provisioning";
 import { isRtxEmbedded, type EnvLike } from "@/lib/rtx/env";
@@ -129,7 +130,7 @@ async function handOffRunbookJob(job: RunbookJobView, input: RunbookResearchInpu
   let message: string;
   try {
     workspaceSlug = await ensureRtxWorkspace(getSignalsRtxWorkspaceSlug(env), "Signals", env, fetchImpl);
-    const name = String(job.evidence.name ?? "contact").replace(/\s+/g, " ").slice(0, 60);
+    const name = (publicName(String(job.evidence.name ?? "")) ?? "contact").replace(/\s+/g, " ").slice(0, 60);
     threadSlug = await createRtxPublishThread(workspaceSlug, `Runbook research: ${name}`, env, fetchImpl);
     const brief = await writeRtxWorkspaceBriefFile(
       workspaceSlug,

@@ -68,10 +68,11 @@ const LARGE_NUMBER = /^[1-9]\d{0,2}(?:[,'’]\d{3}){1,2}$/;
 // The limits keep a long row of masks or letters fast.
 const PRIVATE_ADDRESS = new RegExp(
   [
-    `[^\\s<>()@]{0,64}[${MASK}…][^\\s<>()@]{0,64}@[^\\s<>()@]+`,
+    // Behind the @ stands a dot or a mask: "Founder •@acme" is a mention.
+    `[^\\s<>()@]{0,64}[${MASK}…][^\\s<>()@]{0,64}@[^\\s<>()@]{0,64}[.${MASK}…][^\\s<>()@]+`,
     `[^\\s<>()@]{1,64}@[^\\s<>()@]{0,64}[${MASK}…][^\\s<>()@]*`,
-    // robin(at)example.com, robin[at]example[dot]com, robin%40example.com
-    String.raw`[^\s<>()@[\]]{1,64}(?:[([]at[)\]]|%40)[\p{L}\p{N}-]{1,64}(?:(?:\.|[([]dot[)\]])[\p{L}\p{N}-]{1,64}){1,5}`,
+    // robin(at)example.com, robin [at] example [dot] com, robin%40example.com
+    String.raw`[^\s<>()@[\]]{1,64}(?:\s?[([]at[)\]]\s?|%40)[\p{L}\p{N}-]{1,64}(?:(?:\.|\s?[([]dot[)\]]\s?)[\p{L}\p{N}-]{1,64}){1,5}`,
   ].join("|"),
   "giu",
 );
@@ -93,7 +94,7 @@ function findNumbers(text: string): Found[] {
     const hasPlus = /^[+＋]/.test(run) && !/[\p{Nd}+＋]/u.test(before);
     const bare = run.replace(new RegExp(`^[${MASK}\\s+＋(（[]+|[${MASK}\\s]+$`, "gu"), "");
     // No list of years is longer than this, and the shapes get slow on long rows.
-    if (!hasPlus && bare.length <= 64 && NO_PHONE_NUMBER.some((shape) => shape.test(bare))) return [];
+    if (!hasPlus && !/^tel/i.test(label) && bare.length <= 64 && NO_PHONE_NUMBER.some((shape) => shape.test(bare))) return [];
     if (LARGE_NUMBER.test(bare)) return [];
     const isMasked = masks > 1 && digits > 1 && digits + masks >= 7;
     const isOneLongId = digits > 15 && /^\p{Nd}+$/u.test(bare);
@@ -217,5 +218,8 @@ export function isResearchPage(address: string): boolean {
     .flatMap(([platform, hosts]) => (isResearchPlatform(platform) ? [] : [...hosts]))
     .concat(PRIVATE_HOSTS);
   if (leftOut.some((host) => hostOf(url) === host || hostOf(url).endsWith(`.${host}`))) return false;
+  // The names that TikTok and YouTube give new accounts, as in isResearchHandle.
+  const newAccount = /^(?:(?:www|m)\.)?(tiktok|youtube)\.com$/.exec(hostOf(url))?.[1];
+  if (newAccount && !url.search && !url.hash && isResearchHandle(newAccount, /^\/(@user\d{13,})\/?$/i.exec(url.pathname)?.[1])) return true;
   return !hasPrivatePart(address.replace(/^https?:\/\//i, "").replace(pageAccountId(address) ?? "", ""));
 }
