@@ -194,6 +194,26 @@ describe("a call that can't be carried out writes nothing", () => {
     await expect(save({ members: [old] })).rejects.toMatchObject({ code: "NOT_FOUND", details: { mergedIntoOrgId: kept.id } });
     await expect(save({ members: [gone] })).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
+
+  it("refuses an archived company until it is restored, and can take it off the goal (#747)", async () => {
+    const alder = org("Alder");
+    const archive = (archived: boolean) => invokeAgentTool("update_org", { orgId: alder.id, archived });
+    const refusal = (id: string, extra: object = {}) => save({ members: [{ type: "org", id }], ...extra }).then(
+      () => "none", ({ code, message, details }) => ({ code, message: message.replace(id, "<id>"), details }),
+    );
+    const said = { code: "NOT_FOUND", message: "Company <id> is archived; restore it before linking it to a goal.", details: { orgId: alder.id, archived: true } };
+    await archive(true);
+    expect(await refusal(alder.id)).toEqual(said);
+    expect(edgesTo(alder)).toEqual([]);
+    await archive(false);
+    expect((await save({ members: [alder] })).members).toEqual([{ ...alder, created: true }]);
+    await archive(true);
+    expect((await save({ removeMembers: [alder] })).removedMembers).toMatchObject([alder]);
+    expect(edgesTo(alder)).toEqual([]);
+    makePrivate(alder);
+    expect(await refusal(alder.id)).toEqual(await refusal("no-such"));
+    expect(await refusal(alder.id, { includeLocalOnly: true })).toEqual(said);
+  });
 });
 
 describe("one that was merged twice", () => {

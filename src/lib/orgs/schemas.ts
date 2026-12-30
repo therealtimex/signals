@@ -45,7 +45,7 @@ export const orgUpdateFieldsSchema = z.object({
   ownerContactId: z.string().min(1).nullable().optional(),
   accountStage: accountStageSchema.nullable().optional(),
   archived: namedWhenDropped(z.boolean().optional().catch(undefined)
-    .describe("true archives a company that was created by mistake: it leaves the lists and keeps its history. false restores it. While people are linked it isn't archived: archived is false in the answer, and linkedPeople names them. A new shared job or link there restores it.")),
+    .describe("true archives a company that was created by mistake: it leaves the lists and keeps its history. false restores it. While people are linked it normally isn't archived: archived is then false in the answer, and linkedPeople names them. A new shared job or link there normally restores it.")),
   archiveReason: namedWhenDropped(z.string().trim().optional().catch(undefined).describe("Why, with archived: true. Kept in the company's activities.")),
 });
 

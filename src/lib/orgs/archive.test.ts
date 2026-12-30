@@ -229,7 +229,10 @@ describe("a company that is archived by hand (#747)", () => {
     expect(await update(orgId, { archived: false })).toMatchObject({
       archived: true, fieldsUpdated: [], warnings: [`archived not stored: the company was merged into ${kept}`],
     });
-    expect(await update(orgId, { archived: true, archiveReason: "Wrong" })).toMatchObject({ archived: true, fieldsUpdated: [] });
+    expect(await update(orgId, { archived: true, archiveReason: "Wrong" })).toMatchObject({
+      archived: true, fieldsUpdated: [], warnings: [`archiveReason not stored: the company was merged into ${kept}`],
+    });
+    expect(await update(orgId, { archived: true })).not.toHaveProperty("warnings");
     job(orgId, "Ann");
     await patch(orgId, { archived: false });
     expect(getOrgById(orgId)!.metadata).toBe(before);

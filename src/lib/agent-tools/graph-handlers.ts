@@ -585,6 +585,7 @@ export async function handleUpdateOrg(input: z.infer<typeof updateOrgSchema>) {
       ...(linked.length > 0 ? [`archived not stored: ${linked.length} linked ${linked.length === 1 ? "person" : "people"}. Remove each with unlink_contact_from_org and a reason first.`] : []),
       ...(archive?.mergedInto && !archived ? [`archived not stored: the company was merged into ${archive.mergedInto}`] : []),
       ...(archiveReason && !archived ? ["archiveReason not stored: it needs archived: true"] : []),
+      ...(archiveReason && archived && archive?.mergedInto ? [`archiveReason not stored: the company was merged into ${archive.mergedInto}`] : []),
     ];
     return {
       org: updated.scope === "local_only" ? redactPrivateOrg(orgId) : getOrgDTO(orgId)!,

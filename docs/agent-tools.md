@@ -1440,10 +1440,10 @@ changed, 409 for the conflict. The person's `emailStatus` comes from shared addr
   `get_org` still returns it. The reason is in its activities.
 - While `list_org_contacts` lists people there with `employment: "all"`, so past jobs too, it isn't archived: the answer has `archived: false`, `linkedPeople[]` with `contactId` and
   `name`, and a warning. The other fields of the call are stored. Remove each person with `unlink_contact_from_org` and a
-  `reason`, so that later research doesn't link them again without new evidence. Private jobs and links count only with `includeLocalOnly: true`.
-- `archived: false` restores it. A new shared job there restores it, too, from any tool, form, import or scan, and so do a new or
-  changed shared `works_at` link by `upsert_edge`, `create_org`
-  with its name and a merge of a listed company into it. Its activities then have "Company restored".
+  `reason`, so that later research doesn't link them again without new evidence. Private jobs count only with `includeLocalOnly: true`, and a private link without a job never counts.
+- `archived: false` restores it. A shared company is also restored by a new shared job there, from any tool, form, import or scan,
+  by a new or changed shared `works_at` link by `upsert_edge`, by `create_org` with its name and by a merge of a listed company
+  into it. Its activities then have "Company restored".
 - A merged company is archived by its merge, and `archived: false` doesn't restore it. `archived` in the answer says how the company is now.
 - An archived company keeps its web domains, so another company can't take them. If the right company needs one, merge the
   archived company into it with `merge_orgs` instead.

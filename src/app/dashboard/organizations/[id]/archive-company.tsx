@@ -65,7 +65,7 @@ export function ArchiveCompanyButton(props: Props) {
         <DialogHeader>
           <DialogTitle>Archive {props.org.name}?</DialogTitle>
           <DialogDescription>
-            It leaves the lists and keeps its history. You can restore it on this page. It also comes back when somebody is linked to it.
+            It leaves the lists and keeps its history. You can restore it on this page. It normally also comes back when somebody is linked to it.
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-2">
