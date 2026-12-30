@@ -5,16 +5,17 @@ import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { mergeContacts } from "@/lib/contacts/dedupe/merge";
 import { db } from "@/lib/db/client";
 import { createContactChannel } from "@/lib/db/queries/contact-channels";
-import { createContactEmployment } from "@/lib/db/queries/contact-employments";
-import { createContact } from "@/lib/db/queries/contacts";
+import { createContactEmployment, listContactEmployments } from "@/lib/db/queries/contact-employments";
+import { createContact, getContactById } from "@/lib/db/queries/contacts";
 import { upsertGraphEdge } from "@/lib/db/queries/graph";
+import { createIdentity } from "@/lib/db/queries/identities";
 import { logInteraction } from "@/lib/db/queries/interactions";
 import { upsertNiche } from "@/lib/db/queries/niches";
 import { logOrgActivity } from "@/lib/db/queries/org-activities";
 import { createMediaAttachment } from "@/lib/db/queries/media-attachments";
 import { createMediaAsset } from "@/lib/db/queries/media";
 import { createOrg } from "@/lib/db/queries/orgs";
-import { contactEmailCandidates, contactPersonas, contactRunbooks, embeddings, orgs } from "@/lib/db/schema";
+import { contactEmailCandidates, contactEmployments, contactPersonas, contactRunbooks, embeddings, orgs } from "@/lib/db/schema";
 import { resetCoreTables } from "@/test/db";
 
 type Scope = "shared" | "local_only";
@@ -32,12 +33,12 @@ const job = (contactId: string, orgId: string, title: string, scope: Scope = "sh
   createContactEmployment({ contactId, orgId, title, scope, source: "test" }).id;
 const email = (contactId: string, value: string, scope: Scope) =>
   createContactChannel({ contactId, channelType: "email", value, scope, source: "test" });
-function candidate(contactId: string, orgId: string, address: string) {
-  db.insert(contactEmailCandidates).values({ id: nanoid(), contactId, orgId, address, addressNormalized: address, confidence: "low", source: "test" }).run();
+function candidate(contactId: string, orgId: string, address: string, status: "predicted" | "verified" = "predicted") {
+  db.insert(contactEmailCandidates).values({ id: nanoid(), contactId, orgId, address, addressNormalized: address, confidence: "low", status, source: "test" }).run();
 }
-function file(parentType: "contact" | "org", parentId: string, scope: Scope) {
+function file(parentType: "contact" | "org", parentId: string, scope: Scope, role: "attachment" | "avatar" = "attachment") {
   const { id } = createMediaAsset({ filename: `${scope}.pdf`, storagePath: nanoid(), mimeType: "application/pdf", fileSize: 1, scope });
-  createMediaAttachment({ mediaAssetId: id, parentType, parentId });
+  createMediaAttachment({ mediaAssetId: id, parentType, parentId, role });
 }
 const vector = (nodeType: "contact" | "org", nodeId: string, scope: Scope, model: string = scope) =>
   db.insert(embeddings).values({ id: nanoid(), nodeType, nodeId, model, dims: 1, vector: Buffer.alloc(4), contentHash: "h", scope }).run();
@@ -74,7 +75,7 @@ describe("merge_contacts", () => {
     return { primaryContactId: kept, secondaryContactIds: [other] };
   }
   const SHARED = {
-    contactChannels: 1, contactEmailCandidates: 1, contactEmployments: 1, contactPersonas: 1, contactRunbooks: 1,
+    contactChannels: 1, contactEmployments: 1, contactPersonas: 1, contactRunbooks: 1,
     interactions: 1, orgActivities: 1, orgs: 1, embeddings: 1, mediaAttachments: 1,
   };
   const ALL = { ...SHARED, contactChannels: 2, contactEmailCandidates: 2, contactEmployments: 3, contactPersonas: 2, contactRunbooks: 2, interactions: 2, orgActivities: 3, orgs: 2, embeddings: 2, mediaAttachments: 2 };
@@ -121,6 +122,48 @@ describe("merge_contacts", () => {
     expect([moved, dropped]).toEqual([{}, scope === "shared" ? { mediaAttachments: 1 } : {}]);
   });
 
+  it.each([
+    ["shared", "shared", {}, { mediaAttachments: 1 }],
+    ["local_only", "shared", { mediaAttachments: 1 }, {}],
+    ["shared", "local_only", {}, {}],
+  ] as const)("counts a profile picture beside the one that stays by the files of the two (kept: %s, other: %s)", async (kept, other, moved, dropped) => {
+    const ids = [person("Ida"), person("Ida B")];
+    for (const [index, scope] of [kept, other].entries()) file("contact", ids[index]!, scope, "avatar");
+    const merge = await invoke("merge_contacts", { primaryContactId: ids[0], secondaryContactIds: [ids[1]] });
+    expect([merge.moved, merge.dropped]).toEqual([moved, dropped]);
+  });
+
+  it("counts a profile picture as dropped when the contact that stays shows another one, too", async () => {
+    const ids = [person("Ida"), person("Ida B")];
+    createIdentity({ contactId: ids[0]!, platform: "x", platformUserId: "ida", platformHandle: "ida", avatarUrl: "https://example.com/ida.png" });
+    for (const [index, scope] of (["local_only", "shared"] as const).entries()) file("contact", ids[index]!, scope, "avatar");
+    const merge = await invoke("merge_contacts", { primaryContactId: ids[0], secondaryContactIds: [ids[1]] });
+    expect(merge.dropped).toEqual({ mediaAttachments: 1 });
+  });
+
+  it.each(["shared", "local_only"] as const)("counts predicted addresses only for a caller who asks for private entries (company: %s)", async (scope) => {
+    for (const includeLocalOnly of [false, true]) {
+      resetCoreTables();
+      const ids = [person("Ida"), person("Ida B"), person("Ida C")];
+      candidate(ids[0]!, company("Birch", scope), "ida@example.com", "verified");
+      candidate(ids[1]!, company("Acme"), "ida@example.com");
+      candidate(ids[2]!, company("Cedar"), "ida@example.com", "verified");
+      candidate(ids[2]!, company("Cedar"), "ida.c@example.com");
+      const merge = await invoke("merge_contacts", { primaryContactId: ids[1], secondaryContactIds: [ids[0], ids[2]], includeLocalOnly });
+      expect([merge.moved, merge.dropped]).toEqual(includeLocalOnly ? [{ contactEmailCandidates: 2 }, { contactEmailCandidates: 2 }] : [{}, {}]);
+    }
+  });
+
+  it.each([["shared", "local_only"], ["local_only", "shared"]] as const)("ends no current job of the other kind; an agent gets the shared one, the page the one stored last (kept: %s)", async (kept, other) => {
+    const ids = [person("Ida"), person("Ida B")];
+    job(ids[0]!, company("Acme"), "Cook", kept);
+    const later = job(ids[1]!, company("Birch"), "Baker", other);
+    db.update(contactEmployments).set({ createdAt: 9_999_999_999 }).where(eq(contactEmployments.id, later)).run();
+    await invoke("merge_contacts", { primaryContactId: ids[0], secondaryContactIds: [ids[1]] });
+    expect(await invoke("get_contact", { contactId: ids[0] })).toMatchObject(kept === "shared" ? { company: "Acme", title: "Cook" } : { company: "Birch", title: "Baker" });
+    expect(getContactById(ids[0]!)).toMatchObject({ company: "Birch", title: "Baker" });
+  });
+
   it("doesn't count a private address that goes because of an equal one", async () => {
     const ids = [person("Ida"), person("Ida B")];
     for (const [index, id] of ids.entries()) email(id, "ida@example.com", SCOPES[index]!);
@@ -159,7 +202,8 @@ describe("merge_orgs", () => {
   it.each([true, false])("counts and plans shared rows only (dry run: %s)", async (dryRun) => {
     const { input, jobs } = pair();
     const answer = await invoke("merge_orgs", { ...input, dryRun });
-    expect(answer.moved).toMatchObject({ contactEmployments: 1, interactions: 1, orgActivities: 1, contactEmailCandidates: 1, embeddings: 1, mediaAttachments: 1 });
+    expect(answer.moved).toMatchObject({ contactEmployments: 1, interactions: 1, orgActivities: 1, embeddings: 1, mediaAttachments: 1 });
+    expect(answer.moved.contactEmailCandidates).toBeUndefined();
     expect(answer.dropped).toMatchObject({ contactEmployments: 1 });
     expect(plan(answer)).toEqual(Object.values(jobs.shared!).sort());
     expect(answer.redacted).toBeUndefined();
@@ -180,5 +224,25 @@ describe("merge_orgs", () => {
     }
     const { moved, dropped } = await invoke("merge_orgs", { primaryOrgId: kept, secondaryOrgIds: [other], force: true });
     expect([moved, dropped]).toEqual(scope === "shared" ? [{}, { graphEdges: 1 }] : [{ graphEdges: 1 }, {}]);
+  });
+});
+
+describe("the same job at a private company", () => {
+  const jobsOf = (contactId: string) => listContactEmployments(contactId).map(({ title, scope, isCurrent }) => [title, scope, isCurrent]);
+
+  it.each([["shared", "local_only"], ["local_only", "shared"], ["shared", "shared"]] as const)("becomes one job (%s and %s)", async (kept, other) => {
+    const expected = [["Cook", kept === other ? "shared" : "local_only", true]];
+    const [ids, hidden] = [[person("Ida"), person("Ida B")], company("Hidden", "local_only")];
+    for (const [index, scope] of [kept, other].entries()) job(ids[index]!, hidden, "Cook", scope);
+    await invoke("merge_contacts", { primaryContactId: ids[0], secondaryContactIds: [ids[1]] });
+    expect(jobsOf(ids[0]!)).toEqual(expected);
+
+    for (const [name, scope] of [["Private", "local_only"], ["Shared", "shared"]] as const) {
+      const [bo, stays, goes] = [person(`Bo ${name}`), company(`${name} One`, "local_only"), company(`${name} Two`, scope)];
+      job(bo, stays, "Cook", kept);
+      job(bo, goes, "Cook", other);
+      await invoke("merge_orgs", { primaryOrgId: stays, secondaryOrgIds: [goes], force: true });
+      expect(jobsOf(bo)).toEqual(expected);
+    }
   });
 });
