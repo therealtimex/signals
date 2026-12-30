@@ -198,6 +198,16 @@ describe.each<[string, () => void]>([
     }
   });
 
+  it("becomes the title on the card with that department when there are two", () => {
+    const north = ["ORG:Alder;North", "TITLE:Buyer"];
+    for (const card of [ALDER, BIRCH, north]) bringBefore(card);
+    leave();
+    for (let round = 1; round <= 2; round++) {
+      bring(ALDER, north);
+      expect(jobs()).toEqual(["Alder, Baker", "Alder, Buyer *", "Birch, IT"]);
+    }
+  });
+
   it("becomes the title on another card at the company when its own card has none", () => {
     const cards = [ALDER_ONLY, ["ORG:Alder;Sales"], BIRCH];
     bringBefore(...cards);
@@ -369,8 +379,8 @@ describe("a job without a title at the company of the card", () => {
   it("stays without one when it was changed in 0.2.47, because it can have been cleared there, and no second one is added", () => {
     bringBefore(ALDER_ONLY, BIRCH_ONLY);
     withoutNotesAndChanged();
-    for (let round = 1; round <= 2; round++) {
-      bring(ALDER_ONLY, BIRCH_ONLY);
+    for (const file of [[ALDER_ONLY, BIRCH_ONLY], [ALDER_ONLY, BIRCH_ONLY], [ALDER, BIRCH], [ALDER, BIRCH]]) {
+      bring(...file);
       expect(jobs()).toEqual(["Alder, null", "Birch, null *"]);
     }
   });
@@ -390,6 +400,14 @@ describe("a job without a title at the company of the card", () => {
     withoutNotes();
     bring(ALDER_ONLY, BIRCH_ONLY);
     expect(jobs()).toEqual(["Alder, null", "Alder, null", "Birch, Driver *"]);
+  });
+
+  it("stays without one while a job with a title that was set here is the current one", () => {
+    bringBefore(ALDER_ONLY, BIRCH_ONLY);
+    withoutNotes();
+    createContactEmployment({ contactId: ida(), orgId: jobAt("Alder").orgId, title: "Chair", source: "manual:link_contact_to_org" });
+    bring(ALDER_ONLY, BIRCH_ONLY);
+    expect(jobs()).toEqual(["Alder, Chair *", "Alder, null", "Birch, Driver *"]);
   });
 
   it("stays without one while another job there is the current one", () => {
@@ -412,6 +430,25 @@ it("a former job of 0.2.47 with another title stays, without a second one, when 
   const { id } = jobAt("Alder");
   bring(ALDER_ONLY);
   expect(rows().filter((job) => job.isCurrent).map((job) => job.id)).toEqual([id]);
+});
+
+describe("a former job with another title stays, and the one on the card is added", () => {
+  it("when 0.2.47 stored it and the card has a department", () => {
+    bringBefore(["ORG:Alder;Chair"], BIRCH);
+    withoutNotes();
+    for (let round = 1; round <= 2; round++) {
+      bring(ALDER, BIRCH);
+      expect(jobs()).toEqual(["Alder, Baker", "Alder, Chair", "Birch, Driver *"]);
+    }
+  });
+
+  it("when this version stored it", () => {
+    bring(["ORG:Alder", "TITLE:Chair"], BIRCH_ONLY);
+    for (let round = 1; round <= 2; round++) {
+      bring(ALDER_ONLY, BIRCH_ONLY);
+      expect(jobs()).toEqual(["Alder, Baker", "Alder, Chair", "Birch, Driver *"]);
+    }
+  });
 });
 
 it("a rejected company with a comma in its name stays away, also when 0.2.47 stored it", async () => {
