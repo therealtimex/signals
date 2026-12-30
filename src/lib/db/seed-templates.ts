@@ -41,7 +41,7 @@ import {
  * Bump this when seed template prompts change to trigger updates on existing installs, and add the
  * new version to seed-templates.version.test.ts, which fails when only one of the two changes.
  */
-export const SEED_VERSION = 48;
+export const SEED_VERSION = 49;
 
 /** The seed version that switched nurture's approval on for installs that had it off (#414). */
 const NURTURE_APPROVAL_SEED_VERSION = 30;
@@ -367,8 +367,7 @@ identities. Find those duplicates and merge them into a single surviving record.
    - \`tier\` 1 — exact match: same normalized email, or the same handle on one platform
    - \`tier\` 2 — fuzzy match: same or near-identical name at the same organization
    - \`tier\` 3 — graph overlap: shared employment node plus overlapping interaction threads
-   - \`primaryContactId\` — the suggested survivor (highest enrichment score, then most linked
-     identities, then oldest record)
+   - \`primaryContactId\` — the suggested survivor
 2. Review each group. Use \`get_contact\` when the summary is not enough to decide.
 3. Call \`merge_contacts\` with the primary and the secondaries you confirmed. Pass
    \`options.dryRun: true\` first for any group you are unsure about — it reports the plan

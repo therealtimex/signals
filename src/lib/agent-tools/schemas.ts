@@ -512,7 +512,7 @@ export const findDuplicateContactsSchema = z.object({
   limit: z.number().int().positive().max(200).optional(),
   contactIds: z.array(z.string().min(1)).optional(),
   includeLocalOnly: privateFlag(
-    "Count private interactions, addresses and jobs as evidence, and private entries in `enrichmentScore`, too. Default false.",
+    "Count private interactions, addresses and jobs as evidence, and private channels and jobs in `enrichmentScore`, too. Default false.",
   ),
 });
 
@@ -557,7 +557,7 @@ export const mergeContactsSchema = z.object({
       workflowRunId: z.string().optional(),
     })
     .optional(),
-  includeLocalOnly: privateFlag("Count private rows in `moved`, `dropped` and `enrichmentScore`, too. Default false: shared rows only."),
+  includeLocalOnly: privateFlag("Count private rows in `moved` and `dropped`, and private channels and jobs in `enrichmentScore`, too. Default false."),
 });
 
 export const upsertContactIdentitySchema = z
