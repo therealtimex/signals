@@ -18,6 +18,7 @@ import {
   scoreContactFitDocumentedSchema,
   scoreContactFitSchema,
   queryContentSchema,
+  queryGoalMembersSchema,
   queryGoalsSchema,
   upsertGoalSchema,
   queryWorkflowsSchema,
@@ -202,6 +203,7 @@ import {
   handleQueryContacts,
   handleResolvePlatformClaim,
   handleQueryContent,
+  handleQueryGoalMembers,
   handleQueryGoals,
   handleUpsertGoal,
   handleQueryWorkflows,
@@ -718,6 +720,15 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
     schema: upsertGoalSchema,
     parameters: upsertGoalParameters(),
     execute: handleUpsertGoal,
+  },
+  query_goal_members: {
+    name: "query_goal_members",
+    description:
+      "List the companies and people that belong to a goal, for example the shortlist of firms for a tender, one row each with role, status and the links behind it, by name, and count them by role and status (#628). A member is a goal → org or goal → contact edge of any type except targets; write them with upsert_edge. Being one of the people the goal is about (contactIds) makes nobody a member. role is the link's property role, else proposedRole. With several links to the same one, role and status each come from the first link that has one: has_member before other types, then the oldest. counts are for the whole goal, total follows the filters. Private links and private companies are left out unless includeLocalOnly is true.",
+    category: "goals",
+    schema: queryGoalMembersSchema,
+    parameters: zodToParameters(queryGoalMembersSchema),
+    execute: handleQueryGoalMembers,
   },
   create_task: {
     name: "create_task",

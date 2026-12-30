@@ -495,7 +495,7 @@ describe("judgement of the text, next to the audit (#552)", () => {
       });
     });
 
-    const SILENT = ["get_voice_profile", "get_persona", "get_persona_evidence", "query_niche_report", "check_published_post"];
+    const SILENT = ["get_voice_profile", "query_goal_members", "get_persona", "get_persona_evidence", "query_niche_report", "check_published_post"];
     it("gives the reasons out in no answer of the agent tools", async () => {
       const id = await launch({ sources: [NEWS_SOURCE, HIDDEN] });
       const spine = storedSpine(id);

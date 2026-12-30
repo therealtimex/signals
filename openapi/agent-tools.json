@@ -3534,6 +3534,62 @@
                     "type": "object",
                     "properties": {
                       "tool": {
+                        "const": "query_goal_members"
+                      },
+                      "input": {
+                        "type": "object",
+                        "properties": {
+                          "goalId": {
+                            "type": "string"
+                          },
+                          "memberType": {
+                            "type": "string",
+                            "enum": [
+                              "org",
+                              "contact"
+                            ],
+                            "description": "Only companies or only people. Default: both."
+                          },
+                          "role": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "Only members with exactly this role; null: those without one."
+                          },
+                          "status": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "Only members with exactly this status; null: those without one."
+                          },
+                          "page": {
+                            "type": "number"
+                          },
+                          "pageSize": {
+                            "type": "number"
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "List and count private links and private companies, too, and show the private properties of the links. Default false."
+                          }
+                        },
+                        "required": [
+                          "goalId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "tool"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
                         "const": "create_task"
                       },
                       "input": {
@@ -7298,6 +7354,7 @@
                       "unbind_personality_projection",
                       "query_goals",
                       "upsert_goal",
+                      "query_goal_members",
                       "create_task",
                       "update_task",
                       "get_persona",
@@ -7514,6 +7571,6 @@
   ],
   "x-signals-agent-tools": {
     "manifestVersion": "1",
-    "toolCount": 118
+    "toolCount": 119
   }
 }

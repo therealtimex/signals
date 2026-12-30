@@ -687,6 +687,16 @@ export const queryGoalsSchema = z.object({
   ),
 });
 
+export const queryGoalMembersSchema = z.object({
+  goalId: z.string().min(1),
+  memberType: z.enum(["org", "contact"]).optional().describe("Only companies or only people. Default: both."),
+  role: z.string().trim().nullable().optional().describe("Only members with exactly this role; null: those without one."),
+  status: z.string().trim().nullable().optional().describe("Only members with exactly this status; null: those without one."),
+  page: z.number().int().positive().optional(),
+  pageSize: z.number().int().positive().max(100).optional(),
+  includeLocalOnly: privateFlag("List and count private links and private companies, too, and show the private properties of the links. Default false."),
+}).strict();
+
 export const queryAnalyticsSchema = z.object({});
 
 // Strict (#583): an unknown filter is rejected rather than ignored, which used to return every run.

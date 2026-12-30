@@ -57,6 +57,7 @@ import {
 } from "@/lib/db/queries/simulations";
 import { getNeighbors, upsertGraphEdge } from "@/lib/db/queries/graph";
 import { upsertContactConnection } from "@/lib/graph/relationship-edges";
+import { isGoalMemberEdge } from "@/lib/db/queries/goal-members";
 import { findOtherGoalEvent, findOtherGoalNiche, GOAL_NICHE_EDGE_TYPE } from "@/lib/db/queries/goals";
 import {
   EventNotFoundError,
@@ -551,6 +552,11 @@ const EDGES_PRIVATE_WITH_AN_END = new Set([
   "belongs_to_niche", "works_at", "targets", "contributes_to", "organized", "sponsored",
 ]);
 
+/** These, and what links a goal to a member, which can have any type (#628). */
+function followsItsEnds(edge: { edgeType: string; srcType: string; dstType: string }): boolean {
+  return EDGES_PRIVATE_WITH_AN_END.has(edge.edgeType) || isGoalMemberEdge(edge);
+}
+
 /** Leaves such edges out, whatever scope the edge itself has. */
 function withoutPrivateEnds<
   T extends { edgeType: string; srcType: string; srcId: string; dstType: string; dstId: string },
@@ -558,7 +564,7 @@ function withoutPrivateEnds<
   const ids = { niche: [] as string[], org: [] as string[], launch: [] as string[] };
   const hasList = (type: string): type is keyof typeof ids => type in ids;
   for (const edge of edges) {
-    if (!EDGES_PRIVATE_WITH_AN_END.has(edge.edgeType)) continue;
+    if (!followsItsEnds(edge)) continue;
     if (hasList(edge.srcType)) ids[edge.srcType].push(edge.srcId);
     if (hasList(edge.dstType)) ids[edge.dstType].push(edge.dstId);
   }
@@ -569,7 +575,7 @@ function withoutPrivateEnds<
   };
   const isPrivate = (type: string, id: string) => hasList(type) && hidden[type].has(id);
   return edges.filter(
-    (edge) => !EDGES_PRIVATE_WITH_AN_END.has(edge.edgeType)
+    (edge) => !followsItsEnds(edge)
       || !(isPrivate(edge.srcType, edge.srcId) || isPrivate(edge.dstType, edge.dstId)),
   );
 }

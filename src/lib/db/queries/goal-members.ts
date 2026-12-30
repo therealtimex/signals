@@ -1,0 +1,152 @@
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
+import { db } from "@/lib/db/client";
+import { isContactArchived } from "@/lib/db/contact-archive";
+import { GOAL_NICHE_EDGE_TYPE } from "@/lib/db/queries/goals";
+import { listPrivateIds } from "@/lib/db/queries/private-entries";
+import { contacts, graphEdges, orgs } from "@/lib/db/schema";
+import type { GraphEdge } from "@/lib/db/types";
+
+/**
+ * The members of a goal (#628): the companies and people it works with, such as the shortlist of
+ * partner firms for a tender. A member is a goal → org or goal → contact edge of any type except
+ * `targets`, so edges that an agent wrote with `upsert_edge` count, too. `has_member` is the type of Signals' own.
+ *
+ * `targets` stays apart on purpose: those are the people that the goal is about, and a goal with
+ * exactly one of them is achieved when that person connects (`achieveSinglePersonGoals`). A member
+ * never moves a goal.
+ */
+export const GOAL_MEMBER_EDGE_TYPE = "has_member";
+
+export type GoalMemberType = "contact" | "org";
+export type GoalMemberKey = { type: GoalMemberType; id: string };
+export type GoalMemberLink = Pick<GraphEdge, "edgeType" | "scope" | "properties" | "propertiesPrivate">;
+export type GoalMember = GoalMemberKey & {
+  name: string;
+  /** As stored on a link: `role`, or else `proposedRole`. */
+  role: string | null;
+  status: string | null;
+  /** `local_only` when one of the links or the company is private. */
+  scope: GraphEdge["scope"];
+  links: GoalMemberLink[];
+};
+
+/** An edge that makes a company or a person a member of a goal. */
+export function isGoalMemberEdge(edge: { edgeType: string; srcType: string; dstType: string }): boolean {
+  return edge.srcType === "goal" && (edge.dstType === "org" || edge.dstType === "contact") && edge.edgeType !== GOAL_NICHE_EDGE_TYPE;
+}
+
+type ReadOptions = { includeLocalOnly?: boolean };
+
+function parseProperties(raw: string | null): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(raw ?? "{}");
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function readText(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+function readRole(edge: Pick<GraphEdge, "properties">): string | null {
+  const properties = parseProperties(edge.properties);
+  return readText(properties.role) ?? readText(properties.proposedRole);
+}
+
+function readStatus(edge: Pick<GraphEdge, "properties">): string | null {
+  return readText(parseProperties(edge.properties).status);
+}
+
+function firstOf<T, V>(items: T[], read: (item: T) => V | null): V | null {
+  for (const item of items) {
+    const value = read(item);
+    if (value !== null) return value;
+  }
+  return null;
+}
+
+/** All member edges of a goal, those of type `has_member` first. */
+function readMemberEdges(goalId: string): GraphEdge[] {
+  return db
+    .select()
+    .from(graphEdges)
+    .where(
+      and(
+        eq(graphEdges.srcType, "goal"),
+        eq(graphEdges.srcId, goalId),
+        ne(graphEdges.edgeType, GOAL_NICHE_EDGE_TYPE),
+        inArray(graphEdges.dstType, ["contact", "org"]),
+      ),
+    )
+    .orderBy(sql`${graphEdges.edgeType} <> ${GOAL_MEMBER_EDGE_TYPE}`, graphEdges.createdAt, sql`rowid`)
+    .all();
+}
+
+function readNodes(table: typeof contacts | typeof orgs, ids: string[]) {
+  // One parameter however many members there are.
+  return db
+    .select({ id: table.id, name: table.name, metadata: table.metadata })
+    .from(table)
+    .where(sql`${table.id} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`)
+    .all()
+    // Archived contacts and merged companies: what an edge written by hand still points at.
+    .filter((row) => !isContactArchived(row.metadata));
+}
+
+/**
+ * Every member once, whatever number of edges it has, by name. Without `includeLocalOnly`, private
+ * edges and private companies are left out, and so they are in `countGoalMembers` of this list.
+ */
+export function listGoalMembers(goalId: string, { includeLocalOnly }: ReadOptions = {}): GoalMember[] {
+  const edgesOf = { org: new Map<string, GraphEdge[]>(), contact: new Map<string, GraphEdge[]>() };
+  for (const edge of readMemberEdges(goalId)) {
+    if (!includeLocalOnly && edge.scope === "local_only") continue;
+    const byId = edgesOf[edge.dstType as GoalMemberType];
+    byId.set(edge.dstId, [...(byId.get(edge.dstId) ?? []), edge]);
+  }
+  const privateOrgs = listPrivateIds("org", [...edgesOf.org.keys()]);
+  const members: GoalMember[] = [];
+  for (const [type, table] of [["org", orgs], ["contact", contacts]] as const) {
+    for (const { id, name } of readNodes(table, [...edgesOf[type].keys()])) {
+      const isPrivateCompany = type === "org" && privateOrgs.has(id);
+      if (isPrivateCompany && !includeLocalOnly) continue;
+      const edges = edgesOf[type].get(id)!;
+      members.push({
+        type,
+        id,
+        name,
+        role: firstOf(edges, readRole),
+        status: firstOf(edges, readStatus),
+        scope: isPrivateCompany || edges.some((edge) => edge.scope === "local_only") ? "local_only" : "shared",
+        links: edges.map(({ edgeType, scope, properties, propertiesPrivate }) => ({ edgeType, scope, properties, propertiesPrivate })),
+      });
+    }
+  }
+  return members.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+}
+
+export type GoalMemberCounts = {
+  members: number;
+  orgs: number;
+  contacts: number;
+  /** Largest group first; null counts the members without one. */
+  byRole: { role: string | null; count: number }[];
+  byStatus: { status: string | null; count: number }[];
+};
+
+export function countGoalMembers(members: GoalMember[]): GoalMemberCounts {
+  const group = (values: (string | null)[]) => {
+    const counts = new Map<string | null, number>();
+    for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
+    return [...counts].sort(([a, x], [b, y]) => y - x || Number(a === null) - Number(b === null) || (a ?? "").localeCompare(b ?? ""));
+  };
+  return {
+    members: members.length,
+    orgs: members.filter((member) => member.type === "org").length,
+    contacts: members.filter((member) => member.type === "contact").length,
+    byRole: group(members.map((member) => member.role)).map(([role, count]) => ({ role, count })),
+    byStatus: group(members.map((member) => member.status)).map(([status, count]) => ({ status, count })),
+  };
+}

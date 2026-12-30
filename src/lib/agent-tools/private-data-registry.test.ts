@@ -192,6 +192,11 @@ async function seed() {
   const goal = createGoal({ name: "Grow", goalType: "audience_growth", targetValue: 5, currentValue: 0, unit: "people" });
   setGoalNiche(goal.id, privateNiche.id);
   linkLaunchToGoal(goal.id, privateLaunch.id);
+  // Members: a private company, a private link, and a shared link with private properties.
+  const member = { srcType: "goal", srcId: goal.id, edgeType: "partner_candidate" } as const;
+  upsertGraphEdge({ ...member, dstType: "org", dstId: privateOrg.id, properties: JSON.stringify({ role: word("member-role") }) });
+  upsertGraphEdge({ ...member, dstType: "contact", dstId: insider.id, properties: JSON.stringify({ status: word("member-status") }), scope: "local_only" });
+  upsertGraphEdge({ ...member, dstType: "org", dstId: org.id, propertiesPrivate: JSON.stringify({ fee: word("member-fee") }) });
 
   const run = createWorkflowRun({
     workflowType: "agent", status: "running", config: JSON.stringify({ [CONTACT_NURTURE_CONFIG_KEY]: true, targetPlatform: "linkedin" }),
@@ -221,6 +226,7 @@ async function seed() {
     nicheId: nodes.niche,
     eventId: nodes.event,
     launchId: nodes.launch,
+    goalId: nodes.goal,
     jobId: [job.id],
     contentItemId: nodes.content,
     candidateId: ["candidate"],
