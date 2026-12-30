@@ -225,11 +225,12 @@ export function getOrgById(id: string): Org | undefined {
 }
 
 // Two companies can share a key. The one that was stored first is used, so the order is stated. One that somebody archived comes after the others.
+// A merged one counts as the company it was merged into.
 const orgNames = prepareOnce(() => db.select({ id: orgs.id, name: orgs.name }).from(orgs).orderBy(sql`rowid`).prepare());
 
 function pickOfSameName(ids: string[]): Org | undefined {
   const same = ids.flatMap((id) => getOrgById(id) ?? []);
-  return same.find((org) => !readOrgArchive(org.metadata)) ?? same[0];
+  return same.find((org) => !readOrgArchive(getOrgById(resolveSurvivingOrgId(org.id))?.metadata)) ?? same[0];
 }
 
 const findByKey = (key: string) => pickOfSameName(orgNames().all().flatMap(({ id, name }) => (orgDedupeKey(name) === key ? id : [])));
@@ -645,7 +646,7 @@ export function createOrg(input: CreateOrgInput): Org {
       fillGaps.accountStage = input.accountStage;
     }
     updateOrg(existing.id, fillGaps, { source: "derived", tag: "derived:create_org_fill_gaps" });
-    restoreOrgInUse(existing.id, "Created again", {
+    restoreOrgInUse(resolveSurvivingOrgId(existing.id), "Created again", {
       source: input.provenance ? normalizeCreationProvenance(input.provenance).tag : "derived:create_org_fill_gaps",
     });
     return getOrgById(existing.id)!;
