@@ -39,7 +39,8 @@ import {
   type MergeCounters as Counters,
 } from "@/lib/db/merge-node-references";
 import { listPrivateRows } from "@/lib/db/private-merge-rows";
-import { loadContactAvatarUploadAssetId } from "@/lib/db/queries/contact-dto";
+import { listPrivateIds } from "@/lib/db/queries/private-entries";
+import { assembleContactDto, loadContactAvatarUploadAssetId } from "@/lib/db/queries/contact-dto";
 import { getContactDtoById } from "@/lib/db/queries/contact-read-model";
 import { isSharedEmployment } from "@/lib/db/queries/contact-employments";
 import { foldGoalLink } from "@/lib/db/queries/goal-members";
@@ -449,13 +450,9 @@ function mergeEmailCandidates(
     const existing = kept.get(row.addressNormalized);
     if (existing && !(SETTLED_CANDIDATE_STATUSES.has(row.status) && !SETTLED_CANDIDATE_STATUSES.has(existing.status))) {
       drops.push(row.id);
-      bumpDuplicate(counters, "contactEmailCandidates", row.id, existing.id);
       continue;
     }
-    if (existing) {
-      drops.push(existing.id);
-      bumpRows(counters, "dropped", "contactEmailCandidates", [existing.id]);
-    }
+    if (existing) drops.push(existing.id);
     kept.set(row.addressNormalized, row);
     movable.push(row);
   }
@@ -463,6 +460,7 @@ function mergeEmailCandidates(
   // Drop first: a moved row takes an address whose survivor row may be among the drops.
   if (drops.length > 0) {
     db.delete(contactEmailCandidates).where(inArray(contactEmailCandidates.id, drops)).run();
+    bumpRows(counters, "dropped", "contactEmailCandidates", drops);
   }
   for (const row of movable) {
     const promotedChannelId = row.promotedChannelId
@@ -528,11 +526,10 @@ function mergeIdentities(primaryId: string, secondaryId: string, counters: Count
  *
  * Stints at a *differently named* org slip past that fold — "World Labs / Stanford
  * University" and "Stanford University / World Labs" are two org rows — and then win the
- * same tie-break for the same reason. So a merge never changes who the survivor currently
- * works for unless the incoming stint carries a `startedAt` proving it is the more recent
- * one; otherwise it moves across as history. Nothing is lost either way, and the survivor's
- * headline cannot silently degrade — which matters most when no human is watching the merge.
- * This holds among shared stints and among private ones: neither kind ends the other.
+ * same tie-break for the same reason. So among the stints of one kind, shared or private, a merge
+ * never changes which is current unless the incoming one carries a `startedAt` proving it is the more
+ * recent; otherwise it moves across as history. Neither kind ends the other. An agent that doesn't ask for
+ * private entries keeps the survivor's shared headline; a page shows the later of the two by `pickCurrentEmployment`.
  */
 function mergeEmployments(primaryId: string, secondaryId: string, counters: Counters): void {
   const primaryRows = db
@@ -550,11 +547,12 @@ function mergeEmployments(primaryId: string, secondaryId: string, counters: Coun
 
   const folded: string[] = [];
   const movable: typeof rows = [];
+  const privateOrgIds = listPrivateIds("org", rows.map((row) => row.orgId));
 
   for (const row of rows) {
     // Shared with mergeOrgs so the two merges cannot drift (ADR-445-2).
     const sameOrg = primaryRows.filter((existing) => existing.orgId === row.orgId);
-    const target = pickEmploymentFoldTarget(row, sameOrg);
+    const target = pickEmploymentFoldTarget(row, sameOrg, privateOrgIds.has(row.orgId));
 
     if (!target) {
       movable.push(row);
@@ -987,7 +985,9 @@ export function mergeContacts(input: MergeContactsInput, confirm?: () => void): 
 
       // Read before the secondary's identities move: an avatar it brings must not replace a picture
       // the survivor already showed, from any source.
-      const primaryShowsAvatar = getContactDtoById(primaryId)?.resolvedAvatarUrl != null;
+      const shown = getContactDtoById(primaryId);
+      const showsOtherAvatar = shown !== undefined
+        && assembleContactDto({ ...primary, metadata: shown.metadata }, shown.identities, shown.channels, []).resolvedAvatarUrl !== null;
       const lostLinkedIn = mergeIdentities(primaryId, secondary.id, counters);
       const replacedChannels = mergeChannels(primaryId, secondary.id, counters);
       mergeEmailCandidates(primaryId, secondary.id, replacedChannels, counters);
@@ -1001,7 +1001,7 @@ export function mergeContacts(input: MergeContactsInput, confirm?: () => void): 
         primaryId,
         secondary.id,
         counters,
-        primaryShowsAvatar,
+        showsOtherAvatar,
       );
       // Persona jobs stay on the contact they ran for: moved, they would count as the survivor's
       // newer jobs, and `claimPersonaJobCompletion` would supersede the survivor's own running job.

@@ -332,7 +332,7 @@ function mergeOrgEmployments(
       )
       .all();
 
-    const target = pickEmploymentFoldTarget(row, survivorRows);
+    const target = pickEmploymentFoldTarget(row, survivorRows, privateOrgIds.has(primaryId));
     if (!target) {
       movable.push(row.id);
       if (!uncounted.has(row.id)) plan.push({ contactId: row.contactId, action: "stint", keptId: row.id });

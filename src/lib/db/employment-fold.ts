@@ -38,13 +38,15 @@ function datesProveDistinctStints(a: FoldableEmployment, b: FoldableEmployment):
  * The row `incoming` should fold into, or `undefined` when it is a separate stint.
  *
  * Folds on an exact title match, or when either side is blank — a blank title means "same job,
- * less detail", not a second job. Two distinct non-blank titles are two jobs. So are a shared and a private one.
+ * less detail", not a second job. Two distinct non-blank titles are two jobs.
+ * So are a shared and a private one, unless the company is private: there both are private.
  */
 export function pickEmploymentFoldTarget<T extends FoldableEmployment>(
   incoming: T,
   candidates: T[],
+  isPrivateCompany = false,
 ): T | undefined {
-  const eligible = candidates.filter((candidate) => candidate.scope === incoming.scope && !datesProveDistinctStints(candidate, incoming));
+  const eligible = candidates.filter((candidate) => (isPrivateCompany || candidate.scope === incoming.scope) && !datesProveDistinctStints(candidate, incoming));
   if (eligible.length === 0) return undefined;
 
   const incomingTitle = normalizeEmploymentTitle(incoming.title);
@@ -71,6 +73,7 @@ export function employmentFoldUpdates(
   if (target.startedAt === null && incoming.startedAt !== null) updates.startedAt = incoming.startedAt;
   if (target.endedAt === null && incoming.endedAt !== null) updates.endedAt = incoming.endedAt;
   if (!target.isCurrent && incoming.isCurrent) updates.isCurrent = true;
+  if (target.scope === "shared" && incoming.scope === "local_only") updates.scope = "local_only";
   const kept = target.metadata ?? null;
   const metadata = noteOfFold(kept, incoming.metadata ?? null, {
     takes: { title: "title" in updates, isPicked: "isCurrent" in updates },
