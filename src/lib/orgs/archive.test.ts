@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import { DELETE } from "@/app/api/orgs/[id]/contacts/[contactId]/route";
 import { PATCH } from "@/app/api/orgs/[id]/route";
+import { POST } from "@/app/api/orgs/route";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { db } from "@/lib/db/client";
 import { createContactEmployment, updateContactEmployment } from "@/lib/db/queries/contact-employments";
@@ -144,6 +145,27 @@ describe("a company that is archived by hand (#747)", () => {
     const kept = newOrg("Acme Bakery");
     mergeOrgs({ primaryOrgId: kept, secondaryOrgIds: [orgId] });
     expect(found()).toEqual([kept, kept]);
+  });
+
+  it.each([
+    ["of the same name, stored after it", "Acme", 0], ["of the same name, stored before it", "Acme", 1], ["of another name", "Acme Bakery", 1],
+  ])("comes back by the name of a company that was merged into it, %s", async (_, secondName, kept) => {
+    const ids = [newOrg(), newOrg("Other")];
+    updateOrg(ids[1]!, { name: secondName }, { source: "manual", tag: "manual:update_org" });
+    const orgId = ids[kept]!;
+    mergeOrgs({ primaryOrgId: orgId, secondaryOrgIds: [ids[1 - kept]!] });
+    const sent = { name: "Acme", industry: "Tea" };
+    for (const create of [
+      () => invokeAgentTool("create_org", sent),
+      () => POST(new NextRequest("http://localhost/api/orgs", { method: "POST", body: JSON.stringify({ ...sent, createdVia: "manual" }) })),
+    ]) {
+      await update(orgId, { archived: true });
+      expect(listOrgs().data).toEqual([]);
+      await create();
+      expect(listOrgs().data.map(({ id }) => id)).toEqual([orgId]);
+      expect(entries(orgId).at(-1)?.slice(0, 2)).toEqual(["Company restored", "Created again"]);
+    }
+    if (kept === 0) expect(getOrgById(orgId)?.industry).toBe("Tea");
   });
 
   it("doesn't tell who works at a private company, and that one stays archived", async () => {
