@@ -219,6 +219,9 @@ describe("the brief of Contact Web Research", () => {
     const older = line({ platform: "x", platformUserId: "568879807", platformHandle: "RobinSample", platformUrl: "https://x.com/RobinSample" });
     expect(older).toContain("platform user ID: not shown; handle: RobinSample;");
     expect(older).toContain(NOT_SHOWN);
+    const handleOnly = line({ platformUserId: "robin.sample", platformHandle: DIGITS });
+    expect(handleOnly).toContain("platform user ID: robin.sample; handle: not shown;");
+    expect(handleOnly).toContain(NOT_SHOWN);
     const shown = line({ platformUserId: "robin.sample" });
     expect(shown).toContain("platform user ID: robin.sample; handle: not recorded;");
     expect(shown).not.toContain(NOT_SHOWN);
