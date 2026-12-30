@@ -115,7 +115,9 @@ describe("a run without such a search", () => {
   it("stays complete, with every address as reported, also a long list", async () => {
     const { person, runId } = setup("Robin 2019-2024");
     createContactChannel({ contactId: person.id, channelType: "phone", value: "+15550100222", source: "test" });
-    const pages = [PROFILE, CLEAN, "https://acme.example/2019/2024/team", ...Array.from({ length: 200 }, (_, page) => `https://acme.example/${page}`)];
+    // A public handle is no private value, although it has digits.
+    createIdentity({ contactId: person.id, platform: "linkedin", platformUserId: "robin-sample-12345678", platformHandle: "robin-sample-12345678" });
+    const pages = [PROFILE, CLEAN, "https://www.linkedin.com/in/robin-sample-12345678/", search("robin-sample-12345678"), "https://acme.example/2019/2024/team", ...Array.from({ length: 200 }, (_, page) => `https://acme.example/${page}`)];
 
     const { run, state, errors } = await report(runId, person.id, { visitedUrls: pages });
 

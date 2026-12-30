@@ -69,6 +69,12 @@ function brief(person: ContactWebResearchBriefContact): string {
   });
 }
 
+it("the brief asks for the address of every search in the report, and not in log_interaction", () => {
+  const text = brief(contact());
+  expect(text).toContain("Report the address of every search you opened in visitedUrls, too, exactly as you opened it.");
+  expect(text).toContain("log_interaction with the pages you visited, without the addresses of searches");
+});
+
 /** The number in any notation, the address, and the private Telegram name. */
 function expectNothingPrivate(text: string) {
   expect(decodeURIComponent(text.replace(/%(?![0-9a-f]{2})/gi, "%25")).replace(/[\s().-]/g, "")).not.toContain("5550100222");

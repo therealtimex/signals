@@ -8,7 +8,7 @@ const VALUE = /5550?\D*010\D*0(?:222|333|444)|robin(?:@|%40|%2540)example\.com/i
 
 describe("cutPrivateSearches (#743)", () => {
   it.each([
-    google("+1 555 010 0222"), google("15550100222"), google("0555 010 0222"), google("(555) 010-0222 baker"), google("+1555010٠٢٢٢"),
+    google("+1 555 010 0222"), google("15550100222"), google("0555 010 0222"), google("(555) 010-0222 baker"), google("+1555010٠٢٢٢"), google("+1 555\u200b010\u200b0222"),
     google("robin@example.com"), google('"Robin@Example.COM" linkedin'), google("15550100333"), google("+1 555 010 0444"),
     "https://www.google.com/search?q=+1+555+010+0222&hl=en", "https://www.google.com/search?q=+1 555 010 0222", "https://google.co.uk/search?q=robin@example.com",
     "https://duckduckgo.com/?q=robin%40example.com", "https://www.bing.com/search?q=15550100222", "https://search.brave.com/search?q=15550100222",
@@ -32,6 +32,9 @@ describe("cutPrivateSearches (#743)", () => {
     ["https://acme.example/?robin@example.com", "https://acme.example/?removed=removed"],
     ["https://acme.example/team#robin@example.com", "https://acme.example/team"],
     ["https://robin@example.com/", "https://example.com/"],
+    ["https://mail.google.com/mail/u/0/?to=robin@example.com", "https://mail.google.com/mail/u/0/?to=removed"],
+    ["https://contacts.google.com/15550100222", "https://contacts.google.com/removed"],
+    ["https://acme.example/?robin%40example.com=1&page=2", "https://acme.example/?removed=removed&page=2"],
     ["mailto:robin@example.com", "mailto:removed"],
     ["tel:+15550100222", "tel:removed"],
   ])("takes it out of the page %s, which is no search", (address, cut) => {
@@ -61,6 +64,12 @@ describe("cutPrivateSearches (#743)", () => {
       message: "Found robin@example.com on https://acme.example/team after https://www.google.com/search?q=removed (one search).",
       partial: false, count: 3, nothing: null, left: undefined,
     });
+  });
+
+  it("reads a stored value with invisible characters and with the digits of another script", () => {
+    for (const stored of ["+1 555\u200b010\u200b0222", "+1555010٠٢٢٢"]) {
+      expect(cutPrivateSearches(google("15550100222"), readPrivateValues([stored]))).toEqual({ report: "https://www.google.com/search?q=removed", hasSearch: true });
+    }
   });
 
   it("does nothing for a contact without a number or address, and ignores short numbers", () => {
