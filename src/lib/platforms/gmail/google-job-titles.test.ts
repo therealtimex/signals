@@ -267,6 +267,14 @@ describe("a stored title that is the department of the card", () => {
     expect(jobs()).toEqual(["Alder, Baker", "Birch, Driver *"]);
   });
 
+  it("another title at a former company stays, and the one on the card is a job of its own", () => {
+    bring(["ORG:Alder;Sales", "TITLE:Chair"], BIRCH);
+    for (let round = 1; round <= 2; round++) {
+      bring(ALDER, BIRCH);
+      expect(jobs()).toEqual(["Alder, Baker", "Alder, Chair", "Birch, Driver *"]);
+    }
+  });
+
   it("stays while another card at the company has it as its title", () => {
     const both = [["ORG:Alder;Sales", "TITLE:Baker"], ["ORG:Alder;North", "TITLE:Sales"]];
     for (const order of [both, both.toReversed(), both]) {
