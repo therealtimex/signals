@@ -9,7 +9,7 @@ import { buildAgentWorkflowBrief } from "@/lib/workflows/template-brief";
 const PHONE = "+1 555 010 0222";
 const DIGITS = "15550100222";
 const EMAIL = "robin@example.com";
-const RULE = "Never put a person's phone number or email address, whole or masked, into a web search";
+const RULE = "Never put a person's phone number or their email address, whole or masked, into a web search";
 
 describe("other prompts that lead to a search", () => {
   it("every workflow brief has the rule", () => {

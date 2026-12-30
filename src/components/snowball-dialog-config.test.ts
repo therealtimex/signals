@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { contactSnowballSeed, orgSnowballSeed } from "@/components/snowball-dialog-config";
+import type { Platform } from "@/lib/db/platforms";
 
 /** The seed that the Network Snowball dialog starts with on the page of a contact or a company (#743). */
 
-const account = (platform: string, platformHandle: string | null, isPrimary = 1, isActive = 1) => ({ platform, platformHandle, isPrimary, isActive });
+const account = (platform: string, platformHandle: string | null, isPrimary = 1, isActive = 1) => ({
+  platform: platform as Platform, platformHandle, isPrimary, isActive,
+});
 const seed = (name: string, ...identities: ReturnType<typeof account>[]) => contactSnowballSeed({ id: "contact-1", name, identities });
 
 describe("contactSnowballSeed", () => {

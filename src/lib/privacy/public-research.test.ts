@@ -114,7 +114,7 @@ describe("isResearchPage", () => {
     "https://www.facebook.com/100012345678901", "https://www.facebook.com/people/Robin-Sample/100012345678901/", "https://www.youtube.com/@robin",
     "https://www.facebook.com/profile.php?id=100012345678901&mibextid=ZbWKwL", "https://m.facebook.com/profile.php?id=100012345678901&sk=about",
     "https://www.facebook.com/people/%C4%90%E1%BB%A9c-Sample/61550123456789/", "https://www.facebook.com/61550123456789", "https://x.com/intent/user?user_id=568879807",
-    "https://robin.example/2024/05/12345678", "https://robin.example/05/12345678", "https://robin.example/2024/01/15/post",
+    "https://robin.example/2024/05/123456", "https://robin.example/05/123456", "https://robin.example/2024/01/15/post",
   ])("allows %s", (page) => {
     expect(isResearchPage(page)).toBe(true);
   });
@@ -123,7 +123,7 @@ describe("isResearchPage", () => {
     "https://wa.me/15550100222", "https://wa.me/message/ABC", "https://api.whatsapp.com/send?phone=15550100222", "https://t.me/robin", "https://mail.google.com/mail",
     "https://robin.example/15550100222", "https://robin.example/?phone=%2B1555%20010%200222", "https://robin.example/?to=robin%2540example.com",
     "https://www.facebook.com/15550100222", "https://www.facebook.com/people/Robin-Sample/15550100222/", "https://robin:secret@robin.example/", "https://robin:secret@intranet/", "https://robin@intranet/", "mailto:robin@example.com", "tel:+15550100222",
-    "https://robin.example/%2B49%20711%2F123456", "https://robin.example/?tel=555/010/0222", "https://robin.example/?q=%2B49+711+123456", "https://robin.example/?tel=(0711)/123456",
+    "https://robin.example/%2B49%20711%2F123456", "https://robin.example/?tel=555/010/0222", "https://robin.example/0711/123456", "https://robin.example/?q=%2B49+711+123456", "https://robin.example/?tel=(0711)/123456",
     "https://www.facebook.com/profile.php?id=100012345678901&phone=15550100222", "https://www.facebook.com/people/15550100222/61550123456789/", "https://x.com/intent/user?user_id=568879807&q=robin%40example.com",
     "https://t.me./robin", "https://telegram.dog/robin", "https://web.telegram.org/k/#@robin", "https://wa.link/abc", "https://signal.me/#eu/abc", "https://zalo.me/abc", "https://contacts.google.com/person/c1", "javascript:alert(1)", "robin", "",
   ])("refuses %s", (page) => {

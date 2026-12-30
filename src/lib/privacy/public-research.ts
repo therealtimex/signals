@@ -22,7 +22,7 @@ export const RESEARCH_PLATFORMS: readonly Platform[] = [
 
 /** For the prompts of agents that search the web on their own. */
 export const RESEARCH_PRIVACY_RULE =
-  "Never put a person's phone number or email address, whole or masked, into a web search or into the address of a web page you open, and don't search for a person's WhatsApp, Telegram or Google account. Handles of public profiles are allowed.";
+  "Never put a person's phone number or their email address, whole or masked, into a web search or into the address of a web page, and don't search for a person's WhatsApp, Telegram or Google account. Handles of public profiles are allowed.";
 
 export function isResearchPlatform(platform: string): boolean {
   return (RESEARCH_PLATFORMS as readonly string[]).includes(platform);
@@ -141,7 +141,7 @@ export function withoutPrivateIdentifiers(text: string | null | undefined): stri
   }
   rest = rest
     .replace(/<\s*>|\(\s*\)|（\s*）|\[\s*\]/g, " ")
-    .replace(/\s\.(?=\s|$)/g, " ")
+    .replace(/(?:^|\s)\.(?=\s|$)/g, " ")
     .replace(/\s+/g, " ")
     .replace(/^[\s"',;:|/<>@+~–—-]+|[\s"',;:|/<>@+~–—-]+$/g, "");
   return /[\p{L}\p{N}]/u.test(rest) ? rest : null;
@@ -161,12 +161,9 @@ function isPrivatePart(value: string): boolean {
   return findNumbers(part).some(({ start, end, digits, isMarked }) => isMarked || digits > 9 || end - start >= whole);
 }
 
-/** A number whose digits stand in several parts of the address. A path such as /05/12345678 is a month and an ID. */
+/** A number whose digits stand in several parts of the address. Nine digits or fewer can be a date and an ID. */
 const hasNumberAcrossParts = (address: string) =>
-  findNumbers(visible(address)).some(({ start, end, digits, isMarked, before }) => {
-    const number = address.slice(start, end);
-    return /[/:,]/.test(number) && (isMarked || digits > 9) && !(before === "/" && /^0[1-9]\d{0,3}\//.test(number));
-  });
+  findNumbers(address).some(({ start, end, digits, isMarked }) => /[/:,]/.test(address.slice(start, end)) && (isMarked || digits > 9));
 
 function decode(text: string): string {
   try {
@@ -180,6 +177,7 @@ function hasPrivatePart(address: string): boolean {
   // A plus sign in the query of an address stands for a space.
   return [address, address.replaceAll("+", " ")]
     .flatMap((text) => [text, decode(text), decode(decode(text))])
+    .map(visible)
     .some((text) => text.split(/[/?&=#:;,]+/).some(isPrivatePart) || hasNumberAcrossParts(text));
 }
 

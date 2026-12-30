@@ -20,7 +20,7 @@ const DIGITS = "15550100222";
 const EMAIL = "robin@example.com";
 const NO_SEARCH =
   "No search is prepared: this contact has no name, company or public handle that may be searched for.";
-const RULE = "Never put a person's phone number or email address, whole or masked, into a web search";
+const RULE = "Never put a person's phone number or their email address, whole or masked, into a web search";
 
 function identity(overrides: Partial<Identity>): Identity {
   return {
