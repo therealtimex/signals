@@ -38,6 +38,9 @@ import { and, eq } from "drizzle-orm";
 import { listOrgIdentities, upsertOrgIdentity } from "@/lib/db/queries/org-identities";
 import { getLaunchById, listLaunches, toLaunchVariantSummary, upsertLaunch } from "@/lib/db/queries/launches";
 import { fillPrivateNicheByName, listNiches, upsertNiche } from "@/lib/db/queries/niches";
+import { exportNicheMembers } from "@/lib/niches/niche-export";
+import { readNicheCompanies, reportNiche } from "@/lib/niches/niche-report";
+import { UNTRUSTED_TEXT_NOTICE } from "@/lib/runbook/research-brief";
 import { fillPrivateEntry, listPrivateIds, listPrivateLaunchItemIds } from "@/lib/db/queries/private-entries";
 import { semanticSearch } from "@/lib/db/queries/embeddings";
 import { getVariantById } from "@/lib/db/queries/variants";
@@ -76,6 +79,8 @@ import type {
   logSeenPostSchema,
   queryGraphSchema,
   queryLaunchesSchema,
+  exportNicheMembersSchema,
+  queryNicheReportSchema,
   queryNichesSchema,
   queryOrgsSchema,
   getOrgSchema,
@@ -121,7 +126,10 @@ import {
   readEdgeProperties,
   readPrivateEdgeProperties,
   redactPrivateOrg,
+  NOT_RECORDED_NOTE,
   PRIVATE_LAUNCH_ITEM,
+  PRIVATE_NICHE_COMPANIES_NOTE,
+  PRIVATE_NICHE_NOTE,
 } from "@/lib/agent-tools/private-data";
 import { AgentToolError } from "@/lib/agent-tools/types";
 import { ExternalEffectDeniedError } from "@/lib/instance/guard";
@@ -131,7 +139,11 @@ import { attachNetworkSnowballHop0Org } from "@/lib/workflows/network-snowball-h
 import type { z } from "zod";
 
 export async function handleQueryOrgs(input: z.infer<typeof queryOrgsSchema>) {
+  const { nicheId, nicheLink, includeLocalOnly } = input;
+  const links = nicheId ? await readNicheCompanies({ nicheId, includeLocalOnly }) : undefined;
   const result = listOrgs({
+    ids: links && [...links].flatMap(([id, how]) => (!nicheLink || how.includes(nicheLink) ? [id] : [])),
+    missing: input.missing,
     search: input.search,
     page: input.page,
     pageSize: input.pageSize,
@@ -144,6 +156,7 @@ export async function handleQueryOrgs(input: z.infer<typeof queryOrgsSchema>) {
 
   return {
     total: result.total,
+    ...(links && !includeLocalOnly ? { note: PRIVATE_NICHE_COMPANIES_NOTE } : {}),
     orgs: result.data.map((org) => ({
       id: org.id,
       name: org.name,
@@ -164,7 +177,26 @@ export async function handleQueryOrgs(input: z.infer<typeof queryOrgsSchema>) {
       })(),
       enrichmentScore: org.enrichmentScore,
       scope: org.scope,
+      ...(links ? { inNiche: links.get(org.id) } : {}),
     })),
+  };
+}
+
+/** The counts of a niche (#748). A private niche answers as one that isn't there. */
+export async function handleQueryNicheReport({ nicheId, includeLocalOnly }: z.infer<typeof queryNicheReportSchema>) {
+  return {
+    ...(await reportNiche({ nicheId, includeLocalOnly })),
+    evidenceNote: NOT_RECORDED_NOTE,
+    ...(includeLocalOnly ? {} : { note: PRIVATE_NICHE_NOTE }),
+  };
+}
+
+/** The members of a niche, to compare two exports (#748). */
+export async function handleExportNicheMembers(input: z.infer<typeof exportNicheMembersSchema>) {
+  return {
+    ...(await exportNicheMembers(input)),
+    notice: UNTRUSTED_TEXT_NOTICE,
+    ...(input.includeLocalOnly ? {} : { note: PRIVATE_NICHE_NOTE }),
   };
 }
 

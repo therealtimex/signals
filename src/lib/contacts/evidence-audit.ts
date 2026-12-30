@@ -68,21 +68,22 @@ function inSet({ nicheId, contactIds, includeLocalOnly }: EvidenceAuditInput): S
   const conditions = defaultContactListVisibilityConditions();
   if (nicheId) {
     conditions.push(sql`EXISTS (SELECT 1 FROM ${graphEdges} CROSS JOIN ${niches} ON ${niches.id} = ${graphEdges.dstId}
-      WHERE ${membershipsIn(includeLocalOnly)} AND ${graphEdges.srcId} = ${contacts.id} AND ${graphEdges.dstId} = ${nicheId})`);
+      WHERE ${membershipsOf("contact", includeLocalOnly)} AND ${graphEdges.srcId} = ${contacts.id} AND ${graphEdges.dstId} = ${nicheId})`);
   }
   return and(...conditions)!;
 }
 
-function membershipsIn(includeLocalOnly: boolean | undefined): SQL {
+/** The memberships of people or of companies in any niche that the caller may see. */
+export function membershipsOf(srcType: "contact" | "org", includeLocalOnly: boolean | undefined): SQL {
   return and(
-    eq(graphEdges.edgeType, "belongs_to_niche"), eq(graphEdges.srcType, "contact"), eq(graphEdges.dstType, "niche"),
+    eq(graphEdges.edgeType, "belongs_to_niche"), eq(graphEdges.srcType, srcType), eq(graphEdges.dstType, "niche"),
     includeLocalOnly ? undefined : eq(graphEdges.scope, "shared"),
     includeLocalOnly ? undefined : eq(niches.scope, "shared"),
   )!;
 }
 
 /** The IDs after the cursor, in groups. All contacts: a group at a time. A niche or a list: read once. */
-function* groupsOf(input: EvidenceAuditInput): Generator<string[]> {
+export function* contactGroupsOf(input: EvidenceAuditInput): Generator<string[]> {
   const after = input.cursor ?? "";
   if (!input.nicheId && !input.contactIds) {
     for (let last = after; ;) {
@@ -103,7 +104,7 @@ function* groupsOf(input: EvidenceAuditInput): Generator<string[]> {
   for (let start = 0; start < ids.length; start += GROUP) yield ids.slice(start, start + GROUP);
 }
 
-function byContact<T extends { contactId: string }>(rows: T[]): Map<string, T[]> {
+export function byContact<T extends { contactId: string }>(rows: T[]): Map<string, T[]> {
   const map = new Map<string, T[]>();
   for (const row of rows) {
     const list = map.get(row.contactId);
@@ -130,7 +131,7 @@ function createReader(input: EvidenceAuditInput) {
     contactId: graphEdges.srcId, id: graphEdges.id, nicheId: graphEdges.dstId, properties: graphEdges.properties,
     propertiesPrivate: graphEdges.propertiesPrivate, source: graphEdges.source, createdAt: graphEdges.createdAt,
   }).from(graphEdges).innerJoin(niches, eq(niches.id, graphEdges.dstId)).where(and(
-    membershipsIn(includeLocalOnly), inArray(graphEdges.srcId, ids),
+    membershipsOf("contact", includeLocalOnly), inArray(graphEdges.srcId, ids),
     input.nicheId ? eq(graphEdges.dstId, input.nicheId) : undefined,
   )).orderBy(graphEdges.id).all());
 
@@ -217,7 +218,7 @@ export async function auditContactEvidence(input: EvidenceAuditInput): Promise<E
   let endOfPage: string | undefined;
   let nextCursor: string | undefined;
 
-  for (const ids of groupsOf(input)) {
+  for (const ids of contactGroupsOf(input)) {
     if (endOfPage !== undefined) nextCursor = endOfPage;
     if (nextCursor !== undefined && !counts) break;
     for (const [index, ofContact] of read(ids).entries()) {

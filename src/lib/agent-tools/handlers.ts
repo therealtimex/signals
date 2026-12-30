@@ -182,6 +182,7 @@ import {
   describePrivateEntry,
   PRIVATE_LAUNCH_ITEM,
   PRIVATE_EVIDENCE_NOTE,
+  PRIVATE_MISSING_NOTE,
   PRIVATE_NICHE_MEMBERS_NOTE,
   withoutAddressOrPhone,
 } from "@/lib/agent-tools/private-data";
@@ -488,7 +489,13 @@ export async function handleQueryContacts(input: z.infer<typeof queryContactsSch
       sharedOnly: !input.includeLocalOnly,
       fitTier: input.fitTier,
       minFitScore: input.minFitScore,
+      missing: input.missing,
+      missingPlatform: input.missingPlatform,
     });
+    const notes = input.includeLocalOnly ? [] : [
+      ...(input.nicheId ? [PRIVATE_NICHE_MEMBERS_NOTE] : []),
+      ...(input.missing ? [PRIVATE_MISSING_NOTE] : []),
+    ];
 
     return {
       total: result.total,
@@ -496,7 +503,7 @@ export async function handleQueryContacts(input: z.infer<typeof queryContactsSch
         ? { person: { isAccount: false, ...findPersonAt(input.person, [input.email.trim()], !input.includeLocalOnly) } }
         : {}),
       ...(nameKey === undefined ? {} : { nameKey }),
-      ...(input.nicheId && !input.includeLocalOnly ? { note: PRIVATE_NICHE_MEMBERS_NOTE } : {}),
+      ...(notes.length > 0 ? { note: notes.join(" ") } : {}),
       contacts: result.data.map((c) => ({
         id: c.id,
         name: c.name,

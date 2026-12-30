@@ -54,6 +54,7 @@ import {
   type CreatedSource,
 } from "@/lib/db/creation-sources";
 import { defaultContactListVisibilityConditions } from "@/lib/db/contact-list-visibility";
+import { contactLacks, contactTagsSql, lacksPlatform, type ContactGap } from "@/lib/db/missing-values";
 
 export type { CreationProvenance, CreatedSourceDetailFilterError };
 
@@ -323,6 +324,10 @@ export function listContacts(opts?: {
   nameKey?: string;
   /** Only these contact IDs. */
   ids?: string[];
+  /** Contact must lack every listed value (#748); with `sharedOnly` a private one doesn't count. */
+  missing?: ContactGap[];
+  /** Contact must have no account on this platform. */
+  missingPlatform?: string;
 }): PaginatedResult<ContactDTO> {
   const conditions: SQL[] = defaultContactListVisibilityConditions(opts);
 
@@ -505,8 +510,7 @@ export function listContacts(opts?: {
     // malformed JSON rather than letting one bad row fail the whole query.
     conditions.push(sql`EXISTS (
       SELECT 1 FROM json_each(
-        CASE WHEN json_valid(${contacts.tags}) AND json_type(${contacts.tags}) = 'array'
-          THEN ${contacts.tags} ELSE '[]' END
+        ${contactTagsSql}
       )
       WHERE json_each.value = ${tag}
     )`);
@@ -546,6 +550,8 @@ export function listContacts(opts?: {
   if (opts?.minFitScore !== undefined) {
     conditions.push(gte(contacts.fitScore, opts.minFitScore));
   }
+  for (const gap of new Set(opts?.missing ?? [])) conditions.push(contactLacks(gap, opts?.sharedOnly));
+  if (opts?.missingPlatform) conditions.push(lacksPlatform(opts.missingPlatform));
 
   const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
@@ -576,6 +582,8 @@ export function listContacts(opts?: {
     const orderDirection = opts?.order ?? (opts?.sort === "enrichmentScore" ? "asc" : "desc");
     const orderByClause = orderDirection === "asc" ? asc(sortField) : desc(sortField);
     orderBy = [desc(contacts.isSelf), orderByClause];
+    // Rows of one import share their time. The ID makes these lists come in one order on every page.
+    if (opts?.missing || opts?.missingPlatform) orderBy.push(asc(contacts.id));
   }
 
   const rows = db

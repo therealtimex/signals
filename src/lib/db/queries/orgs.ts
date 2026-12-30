@@ -2,6 +2,7 @@ import { and, asc, eq, like, desc, count, or, isNotNull, isNull, sql, SQL } from
 import { worksAtLinkedSql } from "@/lib/db/works-at-current";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
+import { orgLacks, type OrgGap } from "@/lib/db/missing-values";
 import { prepareOnce } from "@/lib/db/prepare-once";
 import { contacts, graphEdges, orgDomains, orgs } from "@/lib/db/schema";
 import { normalizeOrgName, orgDedupeKey } from "@/lib/db/backfills/org-names";
@@ -129,6 +130,10 @@ export function listOrgs(opts?: {
   people?: OrgListPeopleFilter;
   source?: OrgListSource;
   sort?: OrgListSort;
+  /** Only these company IDs. */
+  ids?: string[];
+  /** Company must lack every listed value (#748). */
+  missing?: OrgGap[];
 }): PaginatedResult<Org> {
   const page = opts?.page ?? 1;
   const pageSize = opts?.pageSize ?? 20;
@@ -175,12 +180,17 @@ export function listOrgs(opts?: {
   if (opts?.people === "multiple") conditions.push(sql`${linkedCount} > 1`);
   if (opts?.people === "unlinked") conditions.push(sql`${linkedCount} = 0`);
 
+  if (opts?.ids) conditions.push(sql`${orgs.id} IN (SELECT value FROM json_each(${JSON.stringify(opts.ids)}))`);
+  for (const gap of new Set(opts?.missing ?? [])) conditions.push(orgLacks(gap));
+
   const where = conditions.length ? and(...conditions) : undefined;
   const total = db.select({ value: count() }).from(orgs).where(where).get()?.value ?? 0;
 
   const orderBy = (() => {
     if (opts?.sort === "name") return [asc(orgs.name)];
     if (opts?.sort === "people") return [desc(linkedCount), desc(orgs.updatedAt)];
+    // The ID makes these lists come in one order on every page.
+    if (opts?.ids || opts?.missing) return [desc(orgs.updatedAt), asc(orgs.id)];
     return [desc(orgs.updatedAt)];
   })();
 

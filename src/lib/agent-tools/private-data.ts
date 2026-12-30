@@ -12,9 +12,24 @@ export function privateFlag(description: string) {
 export const PRIVATE_NICHE_MEMBERS_NOTE =
   "People of a private niche, and private memberships of any niche, are left out of contacts and total. Pass includeLocalOnly: true to include them.";
 
+/** In every answer without `includeLocalOnly` that has `missing`: the caller must not take it for "has none". */
+export const PRIVATE_MISSING_NOTE =
+  "missing: email and current_job mean that no email address and no current job is stored that this answer may show, not that the person has none. An address that is only the ID or handle of a Gmail account, or only predicted, doesn't count. Private addresses and jobs are left out. Pass includeLocalOnly: true to count them.";
+
+/** In every answer about the companies of a niche without `includeLocalOnly`, whatever is left out. */
+export const PRIVATE_NICHE_COMPANIES_NOTE =
+  "Private companies, jobs and memberships, and the companies of a private niche, are left out. Pass includeLocalOnly: true to include them.";
+
+/** In every answer that counts or exports a niche without `includeLocalOnly`, whatever is left out. */
+export const PRIVATE_NICHE_NOTE = `Private niches, memberships, companies and jobs are left out. ${PRIVATE_MISSING_NOTE}`;
+
 /** In every `audit_contact_evidence` answer without `includeLocalOnly`, whatever is left out. */
 export const PRIVATE_EVIDENCE_NOTE =
   "Private jobs, companies, niches and memberships are left out. Pass includeLocalOnly: true to include them.";
+
+/** With counts of evidence: the number alone reads as if the values were wrong. */
+export const NOT_RECORDED_NOTE =
+  "not_recorded means that nothing is stored that counts as evidence for the value it has now, or that a filled field of a company has no page, not that the value is wrong or that nobody checked it. audit_contact_evidence with the same nicheId and includeLocalOnly lists the statements.";
 
 /** What a private company answers without `includeLocalOnly`: that it exists, and none of its fields. */
 export function redactPrivateOrg(orgId: string) {
