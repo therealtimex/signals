@@ -504,17 +504,20 @@ function importTitle(current: ContactEmployment, beside: ContactEmployment[], ti
 
 /**
  * Titles on cards without a company are those of the current job, of a shared one before a private one. The last one is written
- * when none of them is there.
+ * when none of them is there, unless a former job at the same company has it: there would be two equal jobs then.
  */
 export function applyCardTitles(contactId: string, titles: string[], source: string): void {
   const names = new Set(titles.map(normalizeEmploymentTitle));
-  const present = readEmploymentsAsStored([contactId]).filter((job) => job.isCurrent);
+  const stored = readEmploymentsAsStored([contactId]);
+  const present = stored.filter((job) => job.isCurrent);
   const jobs = present.some(isSharedEmployment) ? present.filter(isSharedEmployment) : present;
   const same = jobs.filter((job) => names.has(normalizeEmploymentTitle(job.title)));
   for (const job of same) setMetadata(job, noteOfSameValue(job, { title: job.title }, source));
   const current = same.length > 0 ? undefined : pickCurrentEmployment(jobs);
   const title = normalizeLegacyTitle(titles.at(-1));
   if (!current || !title) return;
+  const hasTitle = (job: ContactEmployment) => normalizeEmploymentTitle(job.title) === normalizeEmploymentTitle(title);
+  if (stored.some((job) => job.orgId === current.orgId && isSharedEmployment(job) && hasTitle(job))) return;
   importTitle(current, jobs.filter((job) => job.orgId === current.orgId), title, source);
 }
 

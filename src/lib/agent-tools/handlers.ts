@@ -1321,8 +1321,14 @@ function createContactWithResolvedEvidence(
   };
   if (existing) {
     // Without a name that says who it is, the contact would fit the next person with this address too. An account
-    // says who the contact is, not what the user calls it, so then a short name stays.
-    takeNameOf(existing, rest, createCardMatcher().otherNames, { source: "agent:create_contact", completes: isByEmail });
+    // says who the contact is, not what the user calls it, so then a short name stays unless the call also names an address
+    // of the contact at which nobody else has that name: the two couldn't be told apart then.
+    const matcher = createCardMatcher();
+    const emails = [rest.email, ...(rest.channels ?? []).map(({ channelType, value }) => (channelType === "email" ? value : ""))].filter((one): one is string => !!one);
+    const there = isByEmail ? [] : contactsWithChannel("email", emails, true);
+    const isNameTaken = there.some((one) => one.id !== existing.id && matcher.hasNameOf(rest, one));
+    const completes = isByEmail || (there.some(({ id }) => id === existing.id) && !isNameTaken);
+    takeNameOf(existing, rest, matcher.otherNames, { source: "agent:create_contact", completes });
     let identityResult: ReturnType<typeof upsertContactIdentityWithEvidence> | undefined;
     // An account with an ID of its own has the address as its handle: the call didn't name that ID, so the account stays as it is.
     // Only an address is looked up among those handles. Any other handle gets an account, or the next call wouldn't find it.
