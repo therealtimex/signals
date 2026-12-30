@@ -4,7 +4,7 @@ import { POST as createViaContacts } from "@/app/api/contacts/route";
 import { POST as invokeRoute } from "@/app/api/agent-tools/invoke/route";
 import { handleCreateContact } from "@/lib/agent-tools/handlers";
 import { mergeContacts } from "@/lib/contacts/dedupe/merge";
-import { listContactChannels } from "@/lib/db/queries/contact-channels";
+import { createContactChannel, listContactChannels } from "@/lib/db/queries/contact-channels";
 import { createContact, getContactById, listContacts } from "@/lib/db/queries/contacts";
 import { createIdentity } from "@/lib/db/queries/identities";
 import { resetCoreTables } from "@/test/db";
@@ -354,16 +354,45 @@ describe("what create_contact answers", () => {
     expect(getContactById(alice)!.name).toBe("Alice Hill");
   });
 
-  it.each([
-    ["Alice", "Alice Acme"], ["Hill", "Alice Hill"], ["A. Hill", "Alice Hill"],
-  ])("a match by a platform account leaves the short name as it is: %s stays when %s comes", async (stored, name) => {
+  const byAccount: Partial<Input>[] = [{ platform: "x", platformHandle: "alice" }, { channels: [{ channelType: "x", value: "alice" }] }];
+  it.each([["Hill", 0], ["A. Hill", 1]])("a contact found by its platform account gets the full name for %s with an address it has, so the next person is somebody else (%i)", async (stored, how) => {
     const { id } = createContact({ name: stored, email: HOME });
     createIdentity({ contactId: id, platform: "x", platformUserId: "alice", platformHandle: "alice" });
-    const { firstName, lastName } = getContactById(id)!;
-    for (const input of [{ platform: "x", platformHandle: "alice" }, { channels: [{ channelType: "x", value: "alice" }] }] as Partial<Input>[]) {
-      expect(await create({ name, email: HOME, ...input })).toMatchObject({ id, isExisting: true, name: stored });
-      expect(getContactById(id)).toMatchObject({ name: stored, firstName, lastName });
+    createContact({ name: "Eve Moss", email: "eve@example.com" });
+    for (const other of [undefined, "other@example.com", "eve@example.com"]) {
+      expect(await create({ name: "Alice Hill", email: other, ...byAccount[how] })).toMatchObject({ id, isExisting: true, name: stored });
     }
+    expect(await create({ name: "Bob King", email: HOME, ...byAccount[how] })).toMatchObject({ id, name: stored });
+    const byChannels = { channels: [...(byAccount[1]!.channels ?? []), { channelType: "email", value: HOME }] };
+    const named = how === 0 ? { ...byAccount[0], email: ` ${HOME.toUpperCase()} ` } : byChannels;
+    expect(await create({ name: "Alice Hill", ...named })).toMatchObject({ id, isExisting: true, name: "Alice Hill" });
+    expect(await create({ name: "Anna Hill", email: HOME })).toMatchObject({ isExisting: false });
+    expect(getContactById(id)).toMatchObject({ name: "Alice Hill", firstName: "Alice", lastName: "Hill" });
+  });
+
+  it("naming a private address of a contact found by its platform account completes no name, and is answered like an unknown address", async () => {
+    const { id } = createContact({ name: "Hill" });
+    createIdentity({ contactId: id, platform: "x", platformUserId: "alice", platformHandle: "alice" });
+    createContactChannel({ contactId: id, channelType: "email", value: HOME, scope: "local_only", source: "test" });
+    const [known, unknown] = [await create({ name: "Alice Hill", email: HOME, ...byAccount[0] }), await create({ name: "Alice Hill", email: "other@example.com", ...byAccount[0] })];
+    expect(known).toEqual(unknown);
+    expect(known).toMatchObject({ id, isExisting: true, name: "Hill", email: null });
+  });
+
+  it.each([0, 1])("a short name stays when somebody else at the address has the full one, so the two can be told apart (%i)", async (how) => {
+    const { id } = createContact({ name: "Hill", email: HOME });
+    createIdentity({ contactId: id, platform: "x", platformUserId: "alice", platformHandle: "alice" });
+    const alice = createContact({ name: "Alice Hill", email: HOME }).id;
+    expect(await create({ name: "Alice Hill", email: HOME, ...(how === 0 ? byAccount[0] : { platform: "x", platformUserId: "alice" }) })).toMatchObject({ id, isExisting: true, name: "Hill" });
+    expect(await create({ name: "Alice Hill", email: HOME })).toMatchObject({ id: alice, isExisting: true });
+    // Another first name is nobody's there.
+    expect(await create({ name: "Anna Hill", email: HOME, ...byAccount[0] })).toMatchObject({ id, name: "Anna Hill" });
+  });
+
+  it("a short name is completed with the full one that the contact itself has as an alias", async () => {
+    const { id } = createContact({ name: "Hill", email: HOME, aliases: JSON.stringify(["Alice Hill"]) });
+    createIdentity({ contactId: id, platform: "x", platformUserId: "alice", platformHandle: "alice" });
+    expect(await create({ name: "Alice Hill", email: HOME, ...byAccount[0] })).toMatchObject({ id, isExisting: true, name: "Alice Hill" });
   });
 
   it("a contact without a name gets it by its platform account too, so the next person is somebody else", async () => {

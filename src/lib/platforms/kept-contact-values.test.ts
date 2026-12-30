@@ -403,6 +403,26 @@ describe.each(WAYS)("$way: what was decided here stays", ({ bring, hasPhone }) =
     expect(jobs()).toEqual([`Birch, ${title} *`]);
   });
 
+  it("a private former job says nothing about a card with only a title", async () => {
+    await bring(A);
+    createContactEmployment({ contactId: ida(), orgId: current().orgId, title: "CTO", isCurrent: false, scope: "local_only", source: "test" });
+    await bring(card(undefined, "CTO"));
+    expect(jobs()).toEqual(["Alder, CTO", "Alder, CTO *"]);
+  });
+
+  it("the current job and a former one with the title of the card, when that names no company", async () => {
+    await bring(A);
+    createContactEmployment({ contactId: ida(), orgId: current().orgId, title: "CTO", isCurrent: false, source: "test" });
+    createContactEmployment({ contactId: ida(), orgId: ensureOrgByName("Cedar", "test").id, title: "Host", isCurrent: false, source: "test" });
+    for (let round = 1; round <= 2; round++) await bring(card(undefined, "cto"));
+    expect(jobs()).toEqual(["Alder, CEO *", "Alder, CTO", "Cedar, Host"]);
+    // A title of a job elsewhere, and one that is new, are still taken over.
+    for (const title of ["Host", "Partner"]) {
+      await bring(card(undefined, title));
+      expect(jobs()).toEqual([`Alder, ${title} *`, "Alder, CTO", "Cedar, Host"].sort());
+    }
+  });
+
   it("a job elsewhere, when a card has only a title and the title of the current job was typed", async () => {
     await bring(A);
     db.update(contactEmployments).set({ createdAt: 1000 }).run();
