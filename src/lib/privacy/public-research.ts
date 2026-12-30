@@ -47,8 +47,9 @@ const NO_PHONE_NUMBER = [
   new RegExp(String.raw`^\d{1,2}[-._]\d{1,2}[-._]${YEAR}$`),
   /^\d{1,3}(?:[.\s]000)+$/,
 ];
+// The limits keep a long row of masks fast.
 const MASKED_ADDRESS = new RegExp(
-  String.raw`[^\s<>()@]*[${MASK}][^\s<>()@]*@[^\s<>()@]+|[^\s<>()@]+@[^\s<>()@]*[${MASK}][^\s<>()@]*`,
+  String.raw`[^\s<>()@]{0,64}[${MASK}][^\s<>()@]{0,64}@[^\s<>()@]+|[^\s<>()@]{1,64}@[^\s<>()@]{0,64}[${MASK}][^\s<>()@]*`,
   "gu",
 );
 

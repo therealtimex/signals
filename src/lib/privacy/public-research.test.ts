@@ -40,6 +40,12 @@ describe("withoutPrivateIdentifiers", () => {
     expect(withoutPrivateIdentifiers(`Baker, ${secret}, London`)).toMatch(/^Baker,[\s,]*London$/);
   });
 
+  it.each(["*", "•", "1", "1 ", "a", "a@", "-", "(", "0/"])("is done with a long row of %j in time", (part) => {
+    const text = `Robin ${part.repeat(20_000)}`;
+    expect(withoutPrivateIdentifiers(text)).toMatch(/^Robin/);
+    expect(isResearchPage(`https://robin.example/${part.repeat(2_000)}`)).toBeTypeOf("boolean");
+  });
+
   it("gives null for nothing", () => {
     expect([null, undefined, ""].map(withoutPrivateIdentifiers)).toEqual([null, null, null]);
   });

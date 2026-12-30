@@ -83,7 +83,7 @@ describe("queries of Contact Web Research", () => {
   });
 
   it.each([PHONE, DIGITS, EMAIL])("leave out a handle of the form %s on every platform", (handle) => {
-    for (const platform of ["x", "linkedin", "substack", "instagram", "facebook", "threads", "tiktok", "youtube", "bluesky"]) {
+    for (const platform of ["x", "linkedin", "substack", "instagram", "facebook", "threads", "tiktok", "youtube", "bluesky"] as const) {
       const person = contact({ identities: [identity({ platform, platformHandle: handle })] });
       expect(buildContactWebResearchQuery(person), platform).toBe("Robin Sample Acme");
       expect(buildContactWebResearchRefinedQuery(person), platform).toBe('"Robin Sample" "Acme" linkedin');
