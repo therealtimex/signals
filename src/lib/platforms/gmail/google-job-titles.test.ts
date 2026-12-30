@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
+import { listJobPages } from "@/lib/contacts/field-evidence";
 import { db, sqlite } from "@/lib/db/client";
 import { createContactEmployment, listContactEmployments, updateContactEmployment } from "@/lib/db/queries/contact-employments";
 import { createContact, getContactById, listContacts, updateContact } from "@/lib/db/queries/contacts";
@@ -99,7 +100,7 @@ const bring = (...all: string[][]) => {
   expect(result.errors).toEqual([]);
   return result;
 };
-/** What 0.2.47 stores for the same file: the second part of ORG as the title, and no part unescaped. */
+/** What versions up to 0.2.48 store for the same file: the second part of ORG as the title, and no part unescaped. */
 const bringBefore = (...all: string[][]) => {
   nextDay();
   const found = parseTakeoutVcards(cards(...all)).map((row, at) => {
@@ -120,7 +121,7 @@ const ALDER = ["ORG:Alder;Sales", "TITLE:Baker"];
 const BIRCH = ["ORG:Birch;IT", "TITLE:Driver"];
 /** Two more departments at Alder; the first card has no title. */
 const [SALES, NORTH] = [["ORG:Alder;Sales"], ["ORG:Alder;North", "TITLE:Buyer"]];
-/** The same without a department: 0.2.47 stores no title. */
+/** The same without a department: versions up to 0.2.48 store no title. */
 const [ALDER_ONLY, BIRCH_ONLY] = [["ORG:Alder", "TITLE:Baker"], ["ORG:Birch", "TITLE:Driver"]];
 
 describe.each<[string, () => void]>([
@@ -460,6 +461,23 @@ describe("a job without a title at the company of the card", () => {
     for (let round = 1; round <= 2; round++) {
       bring(ALDER_ONLY);
       expect(jobs()).toEqual(["Alder, null *", "Birch, Driver"]);
+    }
+  });
+
+  it.each([
+    ["it stays a former one", [["ORG:Alder"], ["ORG:Birch"]], [ALDER_ONLY, BIRCH_ONLY], ["Alder, null", "Birch, Driver *"], []],
+    ["the card makes it the current one", [["ORG:Birch"]], [ALDER_ONLY], ["Alder, null *", "Birch, null"], ["company"]],
+  ])("stays without one when an agent stored a page for it and %s", async (_what, before, cards, expected, withPage) => {
+    const evidenceUrl = "https://example.com/team";
+    bring(...before);
+    await invokeAgentTool("enrich_contact", { contactId: ida(), employmentObservations: [{ orgName: "Alder", isCurrent: false, evidenceUrl }] });
+    expect(jobs()).toEqual(["Alder, null", "Birch, null *"]);
+    for (let round = 1; round <= 2; round++) {
+      bring(...cards);
+      expect(jobs()).toEqual(expected);
+      expect(listJobPages(jobAt("Alder").metadata)).toEqual([evidenceUrl]);
+      const { statements } = (await invokeAgentTool("audit_contact_evidence", { kinds: ["company", "title"], states: ["page"] })) as { statements: { kind: string }[] };
+      expect(statements.map(({ kind }) => kind)).toEqual(withPage);
     }
   });
 

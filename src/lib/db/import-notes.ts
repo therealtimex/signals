@@ -129,13 +129,13 @@ export function canImportTitle(job: Row & { title: string | null }, from: Import
   return (title.value ?? "") === (job.title ?? "") && (!job.title || title.from === from);
 }
 
-/** Whether nothing is known of who wrote the title: the job is from an earlier version. */
+/** Whether nothing is known of who wrote the title: the job is from 0.2.47 or an earlier version. */
 export const hasUnknownTitle = (job: Row) => readNote(job.metadata).title === undefined;
 
 /**
- * Whether a title that is the department on a card was read from there by a version up to 0.2.47. That one left no note, wrote the
- * title of the current job at each import, and kept the source of the job. So a job that a person or an agent stored counts as theirs, and one
- * of LinkedIn or a mail scan only if it was changed since.
+ * Whether a title that is the department on a card was read from there by a version up to 0.2.48. Release 0.2.48 noted that the title
+ * came from Google. A version up to 0.2.47 left no note, wrote the title of the current job at each import, and kept the source of the job. So
+ * without a note, a job that a person or an agent stored counts as theirs, and one of LinkedIn or a mail scan only if it was changed since.
  */
 export function isTitleFromDepartment(job: Row & { title: string | null }, from: ImportedFrom | undefined): boolean {
   const { title } = readNote(job.metadata);

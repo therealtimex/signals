@@ -561,7 +561,8 @@ function correctTitles(stored: ContactEmployment[], titlesByOrg: Map<string, str
     const untitled = atCompany.filter((job) => !job.title && importedFrom(job.source));
     for (const job of untitled) {
       const isOnly = untitled.every((other) => other === job || other.scope !== job.scope);
-      if (isOnly && canImportTitle(job, importedFrom(source))) write(job, last);
+      // A page that is stored for the job doesn't name a title that a card brings later.
+      if (isOnly && canImportTitle(job, importedFrom(source)) && !readJobValuePage(job, "title")) write(job, last);
     }
   }
   return jobs === stored ? stored : readEmploymentsAsStored([stored[0]!.contactId]);
@@ -569,7 +570,7 @@ function correctTitles(stored: ContactEmployment[], titlesByOrg: Map<string, str
 
 /**
  * Whether these cards meant a former job in an earlier version. Then they still do, and none is added beside it: one without a title, one with
- * the department of a card as its title, or, when no card had a department, any one that this version hasn't noted a title for.
+ * the department of a card as its title, or, when no card had a department, any one without a note on its title.
  */
 function wasMeantBefore(job: ContactEmployment, cards: EarlierCard[]): boolean {
   if (cards.length === 0) return false;
@@ -673,8 +674,8 @@ export function applyCardJobs(
       const isNew = next.here.length === 0;
       for (const job of present) if (isNew || isSharedEmployment(job) || canEnd(job)) endLegacyEmployment(job, now);
       const resumed = next.same.findLast(canResume);
-      // One without a title gets the one on the card with it, or the current job would show none.
-      const isFilled = resumed && !resumed.title && next.title && canImportTitle(resumed, from);
+      // One without a title gets the one on the card with it, or the current job would show none. A stored page doesn't name that title.
+      const isFilled = resumed && !resumed.title && next.title && canImportTitle(resumed, from) && !readJobValuePage(resumed, "title");
       if (resumed) updateContactEmployment(resumed.id, { isCurrent: true, endedAt: null, ...(isFilled ? { title: next.title } : {}), source });
       else createContactEmployment({ contactId, orgId: next.orgId, title: next.title, isCurrent: true, source });
     }
