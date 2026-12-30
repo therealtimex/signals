@@ -142,6 +142,41 @@ describe("the enrichment score that a tool answers with", () => {
     const [step] = db.select().from(workflowSteps).where(eq(workflowSteps.tool, "merge_contacts")).all();
     expect(JSON.parse(step!.output!)).toMatchObject({ primaryContactId: kept, enrichmentScore: 10 });
   });
+
+  it("counts shared entries for a contact that was merged into another one, in every tool that answers with it", async () => {
+    const [gone, kept] = [person(), person()];
+    channel(gone, "phone", "+15550100", "local_only");
+    channel(gone, "email", "ada@example.com", "local_only", true);
+    job(gone, "Acme", "local_only");
+    await invoke("merge_contacts", { primaryContactId: kept, secondaryContactIds: [gone] });
+    expect(stored(gone)).toBe(45);
+    for (const [input, score] of [[{}, 10], [{ includeLocalOnly: true }, 45]] as const) {
+      const ask = (tool: string, more: object = {}) => invoke(tool, { contactId: gone, ...more, ...input });
+      expect((await ask("get_contact")).enrichmentScore).toBe(score);
+      expect((await ask("query_contacts")).contacts).toMatchObject([{ id: gone, score }]);
+      expect((await ask("query_contacts", { minEnrichmentScore: 30 })).total).toBe(score > 30 ? 1 : 0);
+      expect((await ask("get_contact_arpp")).signals.enrichmentScore).toBe(score);
+    }
+  });
+
+  it("counts shared entries in a run that merges a contact away again", async () => {
+    const [first, second, third] = [person("Ada One"), person("Ada Two"), person("Ada Three")];
+    channel(first, "phone", "+15550100", "local_only");
+    const { id: templateId } = createTemplate({ name: "Deduplicate", templateType: "pruning", config: "{}" });
+    vi.stubEnv("RTX_APP_ID", "signals-test");
+    vi.spyOn(provisioning, "ensureRtxWorkspace").mockResolvedValue("signals");
+    vi.spyOn(threads, "getOrCreateTemplateThread").mockResolvedValue({ threadSlug: "thread" } as never);
+    const say = vi.spyOn(sessions, "appendRtxThreadMessage").mockResolvedValue(undefined as never);
+    const run = await runDedupeMerge({ templateId, groups: [
+      { primaryContactId: first, secondaryContactIds: [third], isClear: false },
+      { primaryContactId: second, secondaryContactIds: [first], isClear: false },
+    ] });
+    expect(run).toMatchObject({ merged: 2, failed: 0 });
+    expect(stored(first)).toBe(20);
+    expect(say.mock.calls[0]![0].message.match(/score \d+/g)).toEqual(["score 10", "score 10"]);
+    const steps = db.select().from(workflowSteps).where(eq(workflowSteps.tool, "merge_contacts")).all();
+    expect(steps.map((step) => JSON.parse(step.output!).enrichmentScore)).toEqual([10, 10]);
+  });
 });
 
 describe("query_contacts by enrichment score", () => {
