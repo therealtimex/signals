@@ -1816,10 +1816,10 @@ and an inbound one keeps `reason: "inbound"`; both stay private whatever level a
 `upsert_launch` (or `PUT /api/launches/{id}`) call; one that also carries `metadata.writing` is
 refused with `launch_scope_widening`.
 
-A redacted item has `noNote: true` when it is a LinkedIn connection request without a note, so its text is
+`noNote: true` on a redacted item means that it is a LinkedIn connection request without a note, so its text is
 empty on purpose (#644). `get_content` says it only where `get_writing_context`, called with the same
-`includeLocalOnly`, has `facts.noNote: true` for the item's draft. Without the field, nothing is known about the
-hidden text: it can be empty all the same.
+`includeLocalOnly`, has `facts.noNote: true` for the item's draft. When the field is missing, the hidden text
+can be anything, also empty.
 
 With `includeMetrics: true`, `get_content` returns `latestMetrics`, the newest numbers of `post`, and
 `posts`, all posts of the item with their ID, platform, address and `latestMetrics`. A number that the
