@@ -228,6 +228,16 @@ func TestImportFileInWhichNoRowHasAName(t *testing.T) {
 		`2 rows have no name and aren't imported: lines 2, 3; the file has no column "name"; its columns: h1, h2, h3, h4, h5, h6, h7, h8, h9, h10 and 2 more`,
 	})
 
+	for header, want := range map[string]string{
+		"\"Full\n Name\",email": reason + "; its columns: Full Name, email",
+		"\" \",":                reason,
+	} {
+		report, err = runOnFile(t, newFakeSignals(t), writeImportFile(t, "contacts.csv", header+"\nAnn Hill,x\n"))
+		if err != nil || len(report.Notes) != 1 || !strings.HasSuffix(report.Notes[0], "; "+want) {
+			t.Fatalf("%q: notes = %q, error = %v", header, report.Notes, err)
+		}
+	}
+
 	f := newFakeSignals(t)
 	_, err = runOnFile(t, f, writeImportFile(t, "contacts.json", `[{"fullName": "Ann Hill"}, {"fullName": "Bob Reed"}]`))
 	if err == nil || ExitCode(err) != 2 || !strings.Contains(err.Error(), "each contact requires name") || len(f.calls) != 0 {

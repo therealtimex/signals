@@ -22,7 +22,7 @@ const (
 func firstColumns(header []string) string {
 	names := []string{}
 	for _, name := range header {
-		if name = strings.TrimSpace(name); name != "" {
+		if name = strings.Join(strings.Fields(name), " "); name != "" {
 			names = append(names, name)
 		}
 	}
@@ -73,8 +73,11 @@ func addWithoutNameNote(notes []string, rows []contactRow) []string {
 		number := index + 1
 		if row.Line > 0 {
 			place, number = "line", row.Line
+			if row.WithoutName == noNameColumn {
+				cause = "; " + noNameColumn
+			}
 			if row.FileColumns != "" {
-				cause = "; " + noNameColumn + "; its columns: " + row.FileColumns
+				cause += "; its columns: " + row.FileColumns
 			}
 		}
 		places = append(places, strconv.Itoa(number))

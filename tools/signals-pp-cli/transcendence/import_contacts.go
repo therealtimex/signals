@@ -342,11 +342,11 @@ it with the outcome no_name and a reason, and "rowsWithoutName" counts these
 rows. When another row already has its key or number, it has no entry of its
 own in "mapping". In a CSV file these rows come behind the others, which keep
 their numbers, and "line" says where each row starts in the file. Empty lines
-and rows with only empty cells don't count. A JSON file in which no row has a
-name is refused.
+and rows with only empty cells don't count. A JSON file with rows, but none
+with a name, is refused.
 
-If the import stops because the run can't record its contacts, the rows after
-that have the outcome not_reached.
+If the import stops halfway because the run can't record its contacts, the
+rows with a name after that have the outcome not_reached.
 
 One invocation takes up to 5000 rows and sends them in --batch-size chunks.
 
