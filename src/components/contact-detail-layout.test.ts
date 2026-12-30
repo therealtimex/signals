@@ -237,7 +237,7 @@ describe("ContactDetailClient details layout", () => {
     const render = (privateSearchRunHref: string | null) => renderToStaticMarkup(
       createElement(ContactDetailClient, { contact: contactFixture, tasks: [], explore: exploreFixture, privateSearchRunHref }),
     );
-    const words = "The agent searched the web with a phone number or email address of this contact.";
+    const words = "The agent used a phone number or email address of this contact in a web search or to open a WhatsApp or Telegram page.";
     expect(render("/dashboard/workflows/run-1")).toContain(words);
     expect(render("/dashboard/workflows/run-1")).toContain('href="/dashboard/workflows/run-1"');
     expect(render(null)).not.toContain(words);

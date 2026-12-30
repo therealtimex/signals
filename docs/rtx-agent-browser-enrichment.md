@@ -65,11 +65,12 @@ one is normally left out (#743). Without a name, a company or such a handle the 
 has no query, and says so.
 
 At the end of the run, `complete_workflow_run` looks at the web addresses that the agent reports. When
-one of them is a search with a phone number or email address that Signals has stored for this contact,
-private ones included, the run is partial and has the error `private_identifier_in_search`. The value is
-taken out of every reported web address before the report is stored; an address or number in the words
-around it stays. The brief asks for the address of every search in `visitedUrls`. A search that the agent
-doesn't report isn't noticed.
+one that it opened is a search with a phone number or email address that Signals has stored for this
+contact, private ones included, or a WhatsApp or Telegram page for one, the run is partial and has the
+error `private_identifier_in_search`. The value is taken out of every reported web address before the
+report is stored; an address or number in the words around it stays. In a text, an address ends at the
+first space or quote. The brief asks for the address of every search in `visitedUrls`. A search that the
+agent doesn't report isn't noticed.
 
 Before opening any result, the agent must snapshot the SERP and write
 `workflow-runs/{runId}/serp-candidates.json`. Signals owns the scoring rules: LinkedIn `/in/`

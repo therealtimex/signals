@@ -12,7 +12,7 @@ describe("formatWorkflowError", () => {
   it("says in words that a search had the contact's own number or address (#743)", () => {
     const { title, detail, category } = formatWorkflowError("private_identifier_in_search");
     expect(category).toBe("private_search");
-    expect(title).toBe("The agent searched the web with a phone number or email address of this contact");
+    expect(title).toBe("The agent used a phone number or email address of this contact in a web search or to open a WhatsApp or Telegram page");
     expect(detail).toContain("took it out");
   });
 

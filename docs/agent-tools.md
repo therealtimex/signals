@@ -1293,10 +1293,12 @@ when the operator switched the mailbox check on in Settings.
 The agent reports the address of every search in `result.visitedUrls`, and not in `log_interaction`. A
 reported search with one of the contact's own phone numbers or email addresses gives the run the error
 `private_identifier_in_search` and `partial: true`, also when the report says otherwise; the status stays
-as reported. Signals takes the value out of every web address in the report: the part of the path or
-query that has it becomes `removed`.
+as reported. A page that the agent only found, such as a messenger link in `serpCandidates`, is no
+search. Signals takes the value out of every web address in the report: the part of the path or
+query that has it becomes `removed`. An entry of a field for addresses is one address as a whole; in a
+text, an address ends at the first space or quote.
 
-The agent reports the pages of that step in `result.emailPagesVisited`; an entry that is no web
+The agent reports the pages of the email step in `result.emailPagesVisited`; an entry that is no web
 address is left out. Signals works out the outcome from the stored, shared data when the report
 arrives, and ignores an `emailDiscovery` that the agent sends. `complete_workflow_run` answers with
 `emailDiscovery: {outcome, pages}`. For `pages`, Signals

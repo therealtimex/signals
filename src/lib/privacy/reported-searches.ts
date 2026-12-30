@@ -11,8 +11,13 @@ const REMOVED = "removed";
 const EMAIL = /[^\s<>()"',;:@]+@[^\s<>()"',;:@]+\.[^\s<>()"',;:@]+/gu;
 /** Digits with nothing but separators between them. */
 const DIGITS = /\p{Nd}(?:[\s\p{Pd}.()+/]{0,4}\p{Nd})*/gu;
-/** A web address in a text, also one that was written with the spaces of a number in it. */
-const ADDRESS = /https?:\/\/[^\s<>"]+(?: +[+(]*\p{Nd}[\p{Nd}().-]*)*/giu;
+/** A web address in a text ends at a space or a quote, and without the marks that close the sentence. */
+const ADDRESS = /https?:\/\/[^\s<>"]*[^\s<>":;,.!?)\]}'’]/giu;
+/** What is one address as a whole, also with spaces and quotes in it: an entry of these fields, and what stands behind these errors. */
+const ADDRESS_FIELDS = new Set(["visitedUrls", "blockedUrls", "emailPagesVisited", "verifiedProfileUrls", "url"]);
+const ADDRESS_ERROR = /^((?:source_blocked|auth_state_lost):\s*)(https?:.*)$/is;
+/** What the agent reports as opened. A page that it only found is no search of its own. */
+const OPENED_FIELDS = new Set(["visitedUrls", "blockedUrls", "emailPagesVisited", "errors"]);
 const OTHER_ADDRESS = /^(?:mailto|tel|sms|whatsapp):\S+$/i;
 
 const IS_DIGIT = /^\p{Nd}$/u;
@@ -36,7 +41,8 @@ export function readPrivateValues(details: readonly (string | null | undefined)[
     const text = plainDigits(detail.replace(/\p{Cf}/gu, "")).toLowerCase();
     for (const [email] of text.matchAll(EMAIL)) emails.add(email.replace(/^mailto:/, ""));
     // The part of a WhatsApp ID before its @ is a number, too.
-    for (const [run] of text.replace(/@s\.whatsapp\.net|@c\.us/g, " ").replace(EMAIL, " ").matchAll(DIGITS)) {
+    const parts = text.replace(/@s\.whatsapp\.net|@c\.us/g, " ").replace(EMAIL, " ").split("+");
+    for (const [run] of parts.flatMap((part) => [...part.matchAll(DIGITS)])) {
       const digits = run.replace(/\D/g, "");
       if (digits.length >= 7 && digits.length <= 15) numbers.add(digits.slice(-8));
     }
@@ -77,7 +83,12 @@ function holds(text: string, { emails, numbers }: PrivateValues): boolean {
   });
 }
 
-const SEARCH_ENGINE = /^(?!mail\.|contacts\.)(?:[a-z0-9-]+\.)*(?:google\.[a-z]{2,3}(?:\.[a-z]{2})?|bing\.com|duckduckgo\.com|search\.brave\.com|search\.yahoo\.com)$/;
+const SEARCH_ENGINE = new RegExp(`^(?:${[
+  // Google's calendar, forms and sites are no searches.
+  String.raw`(?:(?:www|m|news|images|maps|scholar)\.)?google\.[a-z]{2,3}(?:\.[a-z]{2})?`,
+  String.raw`(?:[a-z0-9-]+\.)*(?:bing\.com|duckduckgo\.com|search\.brave\.com|search\.yahoo\.com|qwant\.com|search\.naver\.com)`,
+  String.raw`(?:(?:www|m)\.)?baidu\.com`,
+].join("|")})$`);
 const SEARCH_PAGE = /[/?&]search(?:_query)?(?:[/?=&]|$)/i;
 const MESSENGER_HOSTS = [...IDENTITY_PLATFORM_HOSTS.whatsapp, ...IDENTITY_PLATFORM_HOSTS.telegram];
 
@@ -113,23 +124,33 @@ function cutAddress(address: string, values: PrivateValues): string {
 }
 
 /**
- * A report without the contact's own values in its web addresses, at any depth, and whether one of them
- * was a search. An email address or a number in the words around them stays: a found one is reported there.
+ * A report without the contact's own values in its web addresses, at any depth, and whether the agent opened
+ * a search with one. An email address or a number in the words around them stays: a found one is reported there.
  */
 export function cutPrivateSearches<T>(report: T, values: PrivateValues): { report: T; hasSearch: boolean } {
   let hasSearch = false;
-  const cutOne = (address: string) => {
-    if (!holds(address, values)) return address;
-    hasSearch ||= isSearch(address);
-    return cutAddress(address, values);
+  const cutText = (text: string, isAddress: boolean, isOpened: boolean): string => {
+    const cutOne = (address: string) => {
+      if (!holds(address, values)) return address;
+      hasSearch ||= isOpened && isSearch(address);
+      return cutAddress(address, values);
+    };
+    if (OTHER_ADDRESS.test(text) || (isAddress && URL.canParse(text))) return cutOne(text);
+    const [, error, address] = ADDRESS_ERROR.exec(text) ?? [];
+    return error && address ? error + cutOne(address) : text.replace(ADDRESS, cutOne);
   };
-  const cut = (value: unknown): unknown => {
-    if (typeof value === "string") return OTHER_ADDRESS.test(value) ? cutOne(value) : value.replace(ADDRESS, cutOne);
-    if (Array.isArray(value)) return value.map(cut);
-    if (value && typeof value === "object") {
-      return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, cut(entry)]));
-    }
-    return value;
+  const cut = (value: unknown, isAddress: boolean, isOpened: boolean): unknown => {
+    if (typeof value === "string") return cutText(value, isAddress, isOpened);
+    if (Array.isArray(value)) return value.map((entry) => cut(entry, isAddress, isOpened));
+    if (!value || typeof value !== "object") return value;
+    const names = new Map<string, number>();
+    return Object.fromEntries(Object.entries(value).map(([key, entry]) => {
+      const name = cutText(key, /^https?:/i.test(key), false);
+      // Two names can become the same: the second one gets a number, so that no entry is lost.
+      const count = (names.get(name) ?? 0) + 1;
+      names.set(name, count);
+      return [count === 1 ? name : `${name} (${count})`, cut(entry, ADDRESS_FIELDS.has(key), isOpened || OPENED_FIELDS.has(key))];
+    }));
   };
-  return { report: cut(report) as T, hasSearch };
+  return { report: cut(report, false, false) as T, hasSearch };
 }

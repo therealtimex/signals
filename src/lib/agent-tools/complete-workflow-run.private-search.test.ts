@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GET } from "@/app/api/contacts/[id]/web-research/route";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
+import { mergeContacts } from "@/lib/contacts/dedupe/merge";
 import { createContactChannel, listContactChannels } from "@/lib/db/queries/contact-channels";
 import { createContact } from "@/lib/db/queries/contacts";
 import { createIdentity } from "@/lib/db/queries/identities";
@@ -68,6 +69,39 @@ describe("a reported search with the contact's own number or address", () => {
     expect(everything).not.toMatch(VALUE);
   });
 
+  it.each([
+    '"+1 555 010 0222"', "Robin Sample +1 555 010 0222", "Robin Sample (555) 010-0222", '"Robin Sample" "Acme" 15550100222',
+    '"robin@example.com" linkedin', "Robin Sample robin@example.com",
+  ])("notices the search %s, written with its spaces and quotes", async (query) => {
+    const { person, runId } = setup();
+    createContactChannel({ contactId: person.id, channelType: "phone", value: "+15550100222", source: "test" });
+    createContactChannel({ contactId: person.id, channelType: "email", value: "robin@example.com", source: "test" });
+
+    const { state, errors, everything } = await report(runId, person.id, { visitedUrls: [`https://www.google.com/search?q=${query}`] });
+
+    expect(errors).toEqual([CODE]);
+    expect(state).toMatchObject({ status: "partial", visitedUrls: ["https://www.google.com/search?q=removed"] });
+    expect(everything).not.toMatch(VALUE);
+  });
+
+  it("notices it for a contact that was merged while the run was at work", async () => {
+    const { person, runId } = setup();
+    const survivor = createContact({ name: "Robin A. Sample" });
+    createContactChannel({ contactId: person.id, channelType: "phone", value: "+15550100222", source: "test" });
+    mergeContacts({ primaryContactId: survivor.id, secondaryContactIds: [person.id] });
+
+    const { errors, everything } = await report(runId, person.id, { visitedUrls: [search("15550100222")] });
+
+    expect(errors).toEqual([CODE]);
+    expect(everything).not.toMatch(VALUE);
+  });
+
+  it("reads the number in a name that has years, too", async () => {
+    const { person, runId } = setup("Robin 2019-2024 +1 555 010 0222");
+    expect((await report(runId, person.id, { visitedUrls: ["https://www.google.com/search?q=2019-2024"] })).errors).toEqual([]);
+    expect((await report(runId, person.id, { visitedUrls: [search("15550100222")] })).errors).toEqual([CODE]);
+  });
+
   it("notices it in the address of a CAPTCHA page, and in an error that the agent wrote", async () => {
     const { person, runId } = setup("+1 555 010 0222");
     const captcha = `https://www.google.com/sorry/index?continue=${encodeURIComponent(search("+1 555 010 0222"))}`;
@@ -129,6 +163,60 @@ describe("a run without such a search", () => {
     expect(JSON.parse(run.result!)).toMatchObject({ partial: false, visitedUrls: pages });
     expect(state).toMatchObject({ status: "succeeded", visitedUrls: pages });
     expect(state).not.toHaveProperty("hasPrivateSearch");
+  });
+
+  const setupWithBoth = () => {
+    const { person, runId } = setup();
+    createContactChannel({ contactId: person.id, channelType: "phone", value: "+15550100222", source: "test" });
+    createContactChannel({ contactId: person.id, channelType: "email", value: "robin@example.com", source: "test" });
+    return { person, runId };
+  };
+
+  it.each([
+    ["Phone from https://acme.example/contact: +1 555 010 0222"],
+    ["See https://acme.example/contact +1 555 010 0222"],
+    ["See https://acme.example/contact (555) 010-0222"],
+    ["Found at https://acme.example/team, +1 555 010 0222"],
+    ["From [page](https://acme.example/contact) +1 555 010 0222, robin@example.com"],
+    ["Opened https://www.google.com/search?q=Robin%20Sample 555 010 0222 was on the page"],
+    ["Opened https://acme.example/search/ 555-010-0222"],
+    ['{"page":"https://acme.example/team","phone":"15550100222"}'],
+    ["(see https://acme.example/15550100222).", "(see https://acme.example/removed)."],
+    ['<a href="https://acme.example/15550100222">', '<a href="https://acme.example/removed">'],
+    ["The website links to https://wa.me/15550100222.", "The website links to https://wa.me/removed."],
+    ["Searched https://www.google.com/search?q=15550100222, then stopped", "Searched https://www.google.com/search?q=removed, then stopped"],
+  ])("keeps the words around an address in the text %s, and doesn't count it", async (words, stored = words) => {
+    const { person, runId } = setupWithBoth();
+
+    const { run, errors, state } = await report(runId, person.id, { visitedUrls: [PROFILE], message: words }, { summary: words });
+
+    expect(errors).toEqual([]);
+    expect(state).toMatchObject({ status: "succeeded", message: stored });
+    expect(JSON.parse(run.result!)).toMatchObject({ message: stored, summary: stored, partial: false });
+  });
+
+  it.each([
+    "https://wa.me/15550100222", "https://acme.example/search/15550100222", "https://www.google.com/url?q=https://acme.example/contact?tel=15550100222",
+  ])("doesn't count %s, which the agent only found", async (url) => {
+    const { person, runId } = setupWithBoth();
+
+    const { run, errors, state } = await report(runId, person.id, {
+      visitedUrls: [PROFILE], verifiedProfileUrls: [PROFILE, url], serpCandidates: [{ url, totalScore: 10, reason: `Link to ${url}` }], pageNotes: { [url]: "a link" },
+    });
+
+    expect(errors).toEqual([]);
+    expect(state).toMatchObject({ status: "succeeded", serpCandidates: [{ url: expect.stringContaining("removed") }] });
+    expect(run.result).not.toMatch(VALUE);
+  });
+
+  it("doesn't count an opened page with a published address in its own address", async () => {
+    const { person, runId } = setupWithBoth();
+    const pages = ["https://calendar.google.com/calendar/embed?src=robin@example.com", "https://sites.google.com/view/15550100222", "https://acme.example/contact?tel=15550100222"];
+
+    const { run, errors } = await report(runId, person.id, { visitedUrls: pages });
+
+    expect(errors).toEqual([]);
+    expect(run.result).not.toMatch(VALUE);
   });
 
   it("still counts a published address whose page has it in its own address (#385)", async () => {
