@@ -1776,7 +1776,8 @@ and inbound content.
   only on the call that needs it. Use what you read for that answer: don't copy it into shared
   records, tasks, summaries, drafts or anything that leaves Signals.
 - **`redacted: true` means that there is something.** Don't create the record again, don't fill the
-  missing fields, and don't treat `null` as empty. Go on without the value, or ask the person.
+  missing fields, and don't treat `null` as empty, except the text of an item with `noNote: true`. Go on
+  without the value, or ask the person.
 - **Counts can be lower than the whole.** A `total` without the flag leaves private rows out. Say so
   when the number matters.
 - **When a write meets a private entry.** Your own write can run into a private entry by its name, web

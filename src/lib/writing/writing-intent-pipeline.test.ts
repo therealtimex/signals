@@ -1452,6 +1452,8 @@ describe("a LinkedIn connection request with no note (#644)", () => {
     surface: "x/direct_message" | "linkedin/direct_message";
     relationshipGoal: "connect" | "warm_conversation";
     body: string;
+    /** Saves this draft again instead of a new one. */
+    id?: string;
   }) {
     const payload = personalityVariantPayload({
       launchId: options.launchId,
@@ -1471,7 +1473,7 @@ describe("a LinkedIn connection request with no note (#644)", () => {
       payload.metadata.writing.claimMap = [];
       payload.metadata.writing.audit.claims = { total: 0, preserved: 0, altered: [], missing: [], invented: [], privateIncluded: [] };
     }
-    return upsertVariantUseCase(payload, fixture.dependencies);
+    return upsertVariantUseCase({ ...payload, ...(options.id ? { id: options.id } : {}) }, fixture.dependencies);
   }
 
   it("proposes, audits, approves and materializes the empty note as one exact empty unit", async () => {
@@ -1531,11 +1533,15 @@ describe("a LinkedIn connection request with no note (#644)", () => {
     const targetId = await linkedInTarget(fixture);
     const dispatch = composedRun();
     const launchId = await composedLaunch(dispatch, ["linkedin/direct_message"], targetId);
-    const proposal = await proposeNote(fixture, {
-      dispatch, launchId, targetId, surface: "linkedin/direct_message", relationshipGoal, body,
-    });
-    const { contentItemId } = await approve(fixture, proposal.id);
-    return { launchId, contentItemId };
+    const draft = { dispatch, launchId, targetId, surface: "linkedin/direct_message", relationshipGoal } as const;
+    const { id } = await proposeNote(fixture, { ...draft, body });
+    const { contentItemId } = await approve(fixture, id);
+    return {
+      launchId,
+      contentItemId,
+      saveAgain: (newBody: string) => proposeNote(fixture, { ...draft, id, body: newBody }),
+      approveAgain: () => approve(fixture, id),
+    };
   }
 
   /** What an agent without an approval for the item reads, there and in the writing context. */
@@ -1614,11 +1620,9 @@ describe("a LinkedIn connection request with no note (#644)", () => {
   });
 
   describe("on the page of the item", () => {
-    const SEND = "Signals doesn’t send it. Once you have approved it, you send the request on LinkedIn yourself, without a note.";
-    const show = async (goal: "connect" | "warm_conversation", body: string) => {
-      const { contentItemId } = await approvedItem(goal, body);
-      return renderToStaticMarkup(await ContentDetailPage({ params: Promise.resolve({ id: contentItemId }) }));
-    };
+    const SEND = "Signals doesn’t send it. Once you have approved it, you send the request on LinkedIn yourself.";
+    const page = async (id: string) => renderToStaticMarkup(await ContentDetailPage({ params: Promise.resolve({ id }) }));
+    const show = async (goal: "connect" | "warm_conversation", body: string) => page((await approvedItem(goal, body)).contentItemId);
 
     it("names the request, says that it has no note, and who sends it", async () => {
       const html = await show("connect", "");
@@ -1630,6 +1634,19 @@ describe("a LinkedIn connection request with no note (#644)", () => {
       const html = await show("connect", PROOF);
       for (const text of [">LinkedIn connection request<", PROOF]) expect(html).toContain(text);
       for (const text of [">DM<", "No note", SEND]) expect(html).not.toContain(text);
+    });
+
+    it("shows a note that the draft got later once a person has approved it again", async () => {
+      const item = await approvedItem("connect", "");
+      await item.saveAgain(PROOF);
+      expect(getContentItem(item.contentItemId)).toMatchObject({ status: "draft", body: "" });
+      const waiting = await page(item.contentItemId);
+      expect(waiting).toContain(`>No note</p><p>${SEND}</p>`);
+
+      expect((await item.approveAgain()).contentItemId).toBe(item.contentItemId);
+      const approved = await page(item.contentItemId);
+      for (const text of [">LinkedIn connection request<", PROOF]) expect(approved).toContain(text);
+      for (const text of ["No note", SEND]) expect(approved).not.toContain(text);
     });
 
     it.each([PROOF, ""])("shows another direct message as one (%j)", async (body) => {

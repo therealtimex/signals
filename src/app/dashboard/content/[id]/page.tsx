@@ -157,7 +157,7 @@ export default async function ContentDetailPage({
             <div className="space-y-1 text-sm text-muted-foreground">
               <p className="italic">{NO_NOTE}</p>
               <p>
-                Signals doesn’t send it. Once you have approved it, you send the request on LinkedIn yourself, without a note.
+                Signals doesn’t send it. Once you have approved it, you send the request on LinkedIn yourself.
               </p>
             </div>
           ) : (
