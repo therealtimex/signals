@@ -345,7 +345,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   get_contact: {
     name: "get_contact",
     description:
-      "Get full details for a single contact by ID, including linked identities (each with its provenance: kind, sourceUrl, observedAt, or null when unknown), name aliases, employments (orgId, orgName, title, isCurrent, startedAt, endedAt; dates in unix seconds or null), ICP fit fields, and events: up to 50 events the contact holds a role in (eventId, name, startsAt, endsAt, timezone, phase, status, roles), newest first, with eventsTotal; private channels, private employments and local_only events and roles only with includeLocalOnly. includeEvidence adds evidence[], the web pages that enrich_contact stored for the company, title, headline, bio and observed jobs. With the runId of a Contact Relationship Nurture run it adds nextStep for record_next_step.",
+      "Get full details for a single contact by ID, including linked identities (each with its provenance: kind, sourceUrl, observedAt, or null when unknown), name aliases, employments (id, orgId, orgName, title, isCurrent, startedAt, endedAt; dates in unix seconds or null), ICP fit fields, and events: up to 50 events the contact holds a role in (eventId, name, startsAt, endsAt, timezone, phase, status, roles), newest first, with eventsTotal; private channels, private employments and local_only events and roles only with includeLocalOnly. includeEvidence adds evidence[], the web pages that enrich_contact stored for the company, title, headline, bio and observed jobs. With the runId of a Contact Relationship Nurture run it adds nextStep for record_next_step.",
     category: "contacts",
     schema: getContactSchema,
     parameters: zodToParameters(getContactSchema),

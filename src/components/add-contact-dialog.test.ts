@@ -117,6 +117,26 @@ describe("AddContactDialog", () => {
     expect(body.identities).toBeUndefined();
   });
 
+  it("omits a job without a company from the save payload (#561)", async () => {
+    await act(async () => {
+      root.render(createElement(AddContactDialog));
+    });
+
+    await clickButton("Add Contact");
+    await clickButton("Add Role");
+    await act(async () => {
+      setInputValue(document.querySelector("#firstName") as HTMLInputElement, "Partial");
+      setInputValue(document.querySelector('input[id$="-title"]') as HTMLInputElement, "Chair");
+    });
+
+    await clickButton("Save Contact");
+
+    const [, requestInit] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const body = JSON.parse(String(requestInit.body));
+    expect(body.name).toBe("Partial");
+    expect(body.employments).toBeUndefined();
+  });
+
   it("clears draft after a successful save so the next contact starts fresh", async () => {
     await act(async () => {
       root.render(createElement(AddContactDialog));

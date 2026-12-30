@@ -7,6 +7,8 @@ import type { NextRequest } from "next/server";
 import { PUT } from "@/app/api/contacts/[id]/route";
 import { ContactDetailClient } from "@/app/dashboard/contacts/[id]/contact-detail-client";
 import { getContactExploreCard } from "@/lib/db/queries/contact-explore";
+import { createContactEmployment, listContactEmployments } from "@/lib/db/queries/contact-employments";
+import { createOrg } from "@/lib/db/queries/orgs";
 import { createContact, getContactById, updateContact } from "@/lib/db/queries/contacts";
 import { createIdentity } from "@/lib/db/queries/identities";
 import { resetCoreTables } from "@/test/db";
@@ -108,6 +110,19 @@ describe("editing a contact's profile fields (#754)", () => {
     expect(container.textContent).toContain("Typed bio");
     expect(container.textContent).toContain("Typed headline");
     expect(container.textContent).not.toContain("Old bio");
+  });
+
+  it.each([["one of two", 1], ["both", 2]])("deletes a job whose company is cleared: %s", async (_what, cleared) => {
+    const { id } = createContact({ name: "Test Person" });
+    for (const [name, startedAt] of [["Acme", 200], ["Birch", 100]] as const)
+      createContactEmployment({ contactId: id, orgId: createOrg({ name, source: "test" }).id, title: name, startedAt, source: "test" });
+    const shown = getContactById(id)!.employments.map(({ title }) => title);
+    await load(id);
+    await click("Edit");
+    for (let row = 0; row < cleared; row += 1) await type(`employment-row-${row}-org`, "");
+    await click("Save changes");
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(listContactEmployments(id).map(({ title }) => title)).toEqual(shown.slice(cleared));
   });
 
   it.each<[string, { name: string; firstName?: string; lastName?: string }, [string, string][], Record<string, string> | null, string]>([

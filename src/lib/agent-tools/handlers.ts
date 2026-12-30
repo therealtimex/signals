@@ -669,6 +669,7 @@ export async function handleGetContact(input: z.infer<typeof getContactSchema>) 
       isVerified: ch.isVerified,
     })),
     employments: contact.employments.map((employment) => ({
+      id: employment.id,
       orgId: employment.orgId,
       orgName: employment.orgName,
       title: employment.title,
@@ -1503,12 +1504,19 @@ export async function handleUpdateContact(input: z.infer<typeof updateContactSch
   if (!result) {
     return { error: `Failed to update contact: ${contactId}` };
   }
-  const { notStored } = result;
+  const notStored = result.notStored.filter(({ field }) => field !== "employments");
   const updated = includeLocalOnly ? result.contact : shownContact(result.contact);
   if (notStored.length > 0) {
     // The same words enrich_contact uses.
     warnings.push(
       `${notStored.map(({ field }) => field).join(", ")} not stored: contact has no platform identity; add one with upsert_contact_identity`,
+    );
+  }
+  for (const left of result.notStored) {
+    if (left.field !== "employments") continue;
+    const nothingLeft = left.entries.length === fields.employments?.length;
+    warnings.push(
+      `${left.entries.map((entry) => `employments[${entry}]`).join(", ")} not stored: an entry needs the id of one of this contact's jobs (of a private one only with includeLocalOnly: true), or orgId or orgName. ${nothingLeft ? "No job was deleted" : `The list replaces the contact's jobs: ${includeLocalOnly ? "a job" : "a shared job"} that it doesn't name is deleted`}.`,
     );
   }
 

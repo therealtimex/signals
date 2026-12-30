@@ -57,7 +57,7 @@ import {
 import { isContactArchived } from "@/lib/db/contact-archive";
 import type { ContactWithIdentities, Task } from "@/lib/db/types";
 import type { ContactExploreCard } from "@/lib/db/queries/contact-explore";
-import type { DraftContactEmployment } from "@/lib/contact-employment-draft";
+import { draftsWithCompany, type DraftContactEmployment } from "@/lib/contact-employment-draft";
 import { ContactExploreCardView } from "@/components/contact-explore-card";
 import { ContactTimelineTab } from "@/components/contact-timeline-tab";
 import { ContactAvatarUpload } from "@/components/contact-avatar-upload";
@@ -183,7 +183,7 @@ export function ContactDetailClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...data,
-          ...(hasEmploymentChanges ? { employments } : {}),
+          ...(hasEmploymentChanges ? { employments: draftsWithCompany(employments) } : {}),
         }),
       });
       if (res.ok) {
