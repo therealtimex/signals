@@ -5,8 +5,8 @@ import { contacts } from "@/lib/db/schema";
 
 /**
  * Write links of a contact, unless it is archived or merged into another one: archiving takes its
- * links away, and this writes none until it is restored. The check and the write are one transaction,
- * so no other process can archive the contact in between.
+ * links away, except a private connection with the owner, and this writes none until it is restored.
+ * The check and the write are one transaction, so no other process can archive the contact in between.
  */
 export function writeUnlessArchived<T>(contactId: string, write: () => T): T | undefined {
   const run = () => {

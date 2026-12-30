@@ -1,6 +1,7 @@
 import { and, eq, or, SQL } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
+import { isNotPrivateConnectionWithArchived } from "@/lib/db/private-owner-connection";
 import {
   contacts,
   contentItems,
@@ -252,7 +253,7 @@ export function getNeighbors(
   nodeId: string,
   opts?: GraphQueryOptions,
 ): SerializedGraphEdge[] {
-  const conditions: SQL[] = [];
+  const conditions: SQL[] = [isNotPrivateConnectionWithArchived(nodeId)];
   const scope = scopeCondition(opts?.includeLocalOnly);
   if (scope) conditions.push(scope);
 

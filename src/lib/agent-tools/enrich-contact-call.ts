@@ -97,7 +97,7 @@ function recordConnection(contactId: string): { isProjected: boolean; field: Enr
   if (!ownerId) return { isProjected, field: { field, outcome: "missing_dependency", missing: "owner" } };
   if (ownerId === contactId) return { isProjected, field: { field, outcome: "refused", reason: "is_owner" } };
   if (before) return { isProjected, field: { field, outcome: "already_present" } };
-  if (findOwnerConnection(contactId)) return { isProjected, field: { field, outcome: "written" } };
+  if (isProjected) return { isProjected, field: { field, outcome: "written" } };
   return { isProjected, field: { field, outcome: "refused", reason: "not_stored" } };
 }
 

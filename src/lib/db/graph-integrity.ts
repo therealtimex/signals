@@ -3,6 +3,7 @@ import { db, sqlite } from "@/lib/db/client";
 import { contactIdentities, contacts, embeddings, graphEdges, niches, orgIdentities } from "@/lib/db/schema";
 import { nodeExists } from "@/lib/db/queries/graph";
 import { isContactArchived } from "@/lib/db/contact-archive";
+import { isPrivateOwnerConnection } from "@/lib/db/private-owner-connection";
 import type { GraphEdge, GraphNodeType } from "@/lib/db/types";
 
 export type GraphIntegrityIssueReason =
@@ -76,7 +77,7 @@ function endpointIssue(
     };
   }
 
-  if (nodeType === "contact" && isArchivedContact(nodeId)) {
+  if (nodeType === "contact" && isArchivedContact(nodeId) && !isPrivateOwnerConnection(edge)) {
     return {
       edgeId: edge.id,
       edgeType: edge.edgeType,
@@ -178,10 +179,10 @@ export function auditGraphIntegrity(): GraphIntegrityReport {
   };
 }
 
-/** Delete edges touching a contact node (used when archiving and deleting). */
-export function deleteEdgesTouchingContact(contactId: string): number {
+/** Delete edges touching a contact node: all of them when it is deleted. Archiving keeps one kind. */
+export function deleteEdgesTouchingContact(contactId: string, { isArchiving = false } = {}): number {
   const edges = db
-    .select({ id: graphEdges.id })
+    .select()
     .from(graphEdges)
     .where(
       or(
@@ -189,7 +190,8 @@ export function deleteEdgesTouchingContact(contactId: string): number {
         and(eq(graphEdges.dstType, "contact"), eq(graphEdges.dstId, contactId)),
       ),
     )
-    .all();
+    .all()
+    .filter((edge) => !isArchiving || !isPrivateOwnerConnection(edge));
 
   for (const edge of edges) {
     db.delete(graphEdges).where(eq(graphEdges.id, edge.id)).run();

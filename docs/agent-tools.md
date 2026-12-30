@@ -95,7 +95,7 @@ tools included, with `403` and a `code`:
 | `score_contact_fit` | contacts | Batch-write ICP fit (`fitScore`, `fitTier`, `fitProduct`, `fitConfidence`, `fitRationale`, `fitScoreVersion`) for up to 200 contacts, with a result per row |
 | `archive_contact` | contacts | Archive with reason |
 | `find_duplicate_contacts` | contacts | Scan all contacts that aren't archived, or only `contactIds`, for duplicates. Tier 1 = shared email or platform handle. Its `confidence` is 1 when the handle is shared, or the email and the names fit. A handle that is only an address or a name, as on every Google contact, doesn't count as one. With a shared email it is 0.8 when the names differ, also an alias or the name of a contact merged into it, or when one of the contacts could also be another person with that email: two people can share an address, so merge such a group only after you decided about it alone. Before `signals-pp-cli reconcile --merge` on a file that nobody has read, pass `--min-confidence 1`. Tier 2 = matching name at the same org, tier 3 = shared employment node plus overlapping interaction threads. An email address with more than 200 different names, or more than 400 combinations of them with entered first and last names, aliases and the names of merged contacts, is no sign of a duplicate; `addressesLeftOut` and `contactsWithLeftOutAddress` say how many such addresses there are and how many contacts have them. `total` is the length of `candidates`, `groupsFound` the number of all groups, and `contactsCompared` the number of compared contacts. One contact can be in several groups: after a merge, call this tool again before you merge another group with one of its contacts. Private interactions, addresses and jobs are evidence only with `includeLocalOnly: true`. Read-only |
-| `merge_contacts` | contacts | Merge duplicates into a surviving primary and archive each secondary with `mergedIntoContactId`. Idempotent; supports `options.dryRun`. Rows that refer to a secondary move to the primary when they don't conflict; a duplicate or conflicting row may be dropped instead, and is counted in `dropped`. A secondary's persona jobs and runbook jobs stay with it (see "Merges and archives"). The result's `moved` and `dropped` count rows per table, such as `contactChannels`, `contactEmailCandidates` or `mediaAttachments`, and name a table only when it has rows |
+| `merge_contacts` | contacts | Merge duplicates into a surviving primary and archive each secondary with `mergedIntoContactId`. Idempotent; supports `options.dryRun`. Rows that refer to a secondary move to the primary when they don't conflict; a duplicate or conflicting row may be dropped instead, and is normally counted in `dropped`. A secondary's persona jobs and runbook jobs stay with it (see "Merges and archives"). The result's `moved` and `dropped` normally count rows per table, such as `contactChannels`, `contactEmailCandidates` or `mediaAttachments`, and name a table only when it has rows |
 | `query_analytics` | analytics | Dashboard metrics; `totalContacts` uses the same default population as `query_contacts` and the Contacts page. `goals` gives goal counts by status and each active goal's `progressPct` and `deadline` |
 | `query_workflows` | workflows | List workflow runs; `runId` returns one exact run (or none). Filter by `workflowType` (`sync`, `import`, `enrich`, `search`, `prune`, `sequence`, `agent`, `simulate`, `calibrate`, `persona`, `runbook`) or `status`. Unknown filters are rejected (`VALIDATION_ERROR`) |
 | `list_workflow_templates` | workflows | List startable templates. The Contact Relationship Nurture template (and any copy of it) is not listed; it starts per contact with `dispatch_goal_tactic` |
@@ -721,8 +721,8 @@ The answer of a dry run has `dryRun: true`; an answer without it was a real call
 - **`fields[]`** has one entry per field sent, and one per item (`index`) of `observedEmails` and
   `employmentObservations`. A named `headline` or `bio` that is only in `contactProfile` of `metadata` gets one, too,
   when the contact has no value for it yet. `linkedinConnection: false` asks for nothing and has none.
-- **An archived contact:** `linkedinConnection: true` still records the connection. Its link is removed at the
-  next start of Signals, like every link of an archived contact.
+- **An archived contact:** `linkedinConnection: true` still records the connection. At its next start, Signals
+  removes the links of an archived contact, except a private connection with the owner.
 
 | `outcome` | Meaning |
 |---|---|
@@ -941,11 +941,11 @@ given, at most 500). Go on with `nextCursor` as `cursor` until an answer has non
   runbooks move to the survivor (`moved.contactRunbooks`); where both have an active runbook for a
   goal, the survivor's stays active and the other moves as `superseded`. `merge_contacts` and
   `merge_orgs` report these as `moved` and `dropped`.
-  Rows left on a record merged by an earlier release stay with that archived record. Archiving a contact deletes all its edges, event roles
-  included, as it does niche memberships; unarchiving does not restore them. The exception is the links
-  to the employers in the contact's stored jobs, which come back at once. While the contact is archived, a sync or
+  Rows left on a record merged by an earlier release stay with that archived record. Archiving a contact removes its edges, except a private
+  `connected_to` with the owner. The `relationship` edge (stage, warmth, notes), event roles and niche memberships go too. Unarchiving does not restore them,
+  except the links to the employers in the contact's stored jobs, which come back at once. While the contact is archived, a sync or
   an import writes no link of it. After that, the next one from X that brings the contact writes new links for
-  following, and the next one from LinkedIn writes the connection.
+  following, and the next one from LinkedIn writes a new connection if the contact has none.
 - **Import.** `signals-pp-cli import contacts --event <id> [--event-role <role>]` writes the role
   edge for every created or matched row (default `registered_for`).
 
@@ -1007,8 +1007,8 @@ event, contact and launch links go with it. `eventId` links one event the same w
     `scope: "local_only"`. A goal → contact `targets` edge written that way is the same link and
     is listed too. A missing or archived contact is `NOT_FOUND` before anything is written; for
     a merged-away contact, `details.mergedIntoContactId` names the contact to link instead.
-    **Archiving a contact removes its goal links** (it deletes every graph edge touching the
-    contact), and restoring it doesn't bring them back. `removeContactIds` never looks the contact
+    **Archiving a contact removes its goal links** (it removes its edges, except a private connection
+    with the owner), and restoring it doesn't bring them back. `removeContactIds` never looks the contact
     up, so it works for any id. Merging contacts moves the link to the surviving contact; when
     both were linked, one link is left, private if either was.
   - Re-sending a link is a no-op; it keeps the link's scope. A missing niche, event, launch or
