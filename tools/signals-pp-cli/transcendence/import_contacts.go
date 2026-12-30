@@ -337,7 +337,7 @@ the import before any row is written. Run it once per role.
 The result's "mapping" has one entry per row, keyed by the row's key (else
 its row number): the contact it created or matched, or null when skipped.
 
-A row without a name isn't imported and doesn't stop the others: "rows" has
+A row without a name isn't imported and normally doesn't stop the others: "rows" has
 it with the outcome no_name and a reason, and "rowsWithoutName" counts these
 rows. When another row already has its key or number, it has no entry of its
 own in "mapping". In a CSV file these rows come behind the others, which keep

@@ -540,24 +540,30 @@ identity columns, a row can carry:
   `{contactId, outcome, action}`. `contactId` is null for a skipped row (a conflict or an archived
   owner) and for a row that failed before reaching a contact. In a dry run, a contact the file will
   create is `"row:<n>"`. Keys must be unique.
-- **Rows without a name** aren't sent to Signals and don't stop the others (#743). `rows` has each of them with
+- **Rows without a name** aren't sent to Signals and normally don't stop the others (#743). `rows` has each of them with
   `outcome: "no_name"`, `action: "skip"` and a `reason`, `rowsWithoutName` counts them (`skipped` doesn't, nor do `total` and
-  `wouldSkip` in `reconcile`), and one entry in `notes` says where they are, for up to 20 of them. Nothing else in such a row is checked.
+  `wouldSkip` in `reconcile`), and one entry in `notes` says where they are, for up to 20 of them. Nothing else in such a row is
+  checked, but a CSV file has to be readable: a row with another number of cells than the header, or with a stray quote, refuses the file.
   - **CSV:** they come behind the other rows, which are numbered without them. So count only the rows with a name when you look
     somebody up in `mapping` by number, or give the rows a `key`. `line` says for each row where it starts in the file.
-  - **JSON:** the row number is the place in the array. A file in which no row has a name is refused with exit 2.
+  - **JSON:** the row number is the place in the array. A file with rows, but none with a name, is refused with exit 2.
   - If a CSV file has no column `name` and isn't a LinkedIn connections file (`First Name`, `Last Name` and `Connected On`), no
-    row has a name: the import succeeds without a contact, and the note names up to ten of the columns that the file has. The
-    first line that isn't empty counts as the header, so a file with nothing below it has no row, no reason and no note.
-  - In `mapping` they have `contactId: null`, under their `key`, else their number. If a row with a name has the same one,
-    only that row is there.
+    row has a name: the missing column alone doesn't refuse the file, but no contact is imported, and the note names up to ten
+    of the columns that the file has. The first line that isn't empty counts as the header, so a file with nothing below it has
+    no row, no reason and no note. In a file without a header, the note therefore shows what stands in the first line, and the
+    person there isn't among the rows.
+  - In `mapping` they have `contactId: null`, under their `key`, else their number. When such rows share a key
+    or number, with each other or with a row with a name, there is one entry: that of the row with a name, if there is one.
   - An empty line, or a CSV row in which every cell is empty, isn't a row and isn't reported.
   - The npm package `@realtimex/signals-pp-cli` 0.2.38, which the launcher falls back to, leaves such rows out of a CSV file
-    without a word and refuses a JSON file with one.
-- **A value that can't be read, in a row with a name**, such as an email address without `@` or an unknown platform, refuses the
-  whole file with exit 2 before any call. The message starts with the place: `line 5: …` in a CSV file, `row 3: …` in a JSON file.
-- **When the import stops halfway** because the run given with `--workflow-run-id` can't be updated, the rows after that place
-  are in `rows` and `mapping` with `outcome: "not_reached"`. Nothing was sent for them.
+    without a word, or refuses the file when they have a value such as an email address without `@`. It refuses a JSON file
+    with one.
+- **Some values in a row with a name**, such as an email address without `@` or an unknown platform, refuse the whole file with
+  exit 2 before any call. The message normally names the place: `line 5: …` in a CSV file, `row 3: …` in a JSON file. In a JSON file,
+  an `email`, `company` or `title` that isn't text is left out without a note.
+- **When the import stops halfway** because the run given with `--workflow-run-id` can't be updated, the rows with a
+  name after that place are in `rows` and `mapping` with `outcome: "not_reached"`; `skipped` doesn't count them. Nothing was sent
+  for them.
 - **Size.** One invocation takes up to 5,000 rows (a CLI guardrail; the server has no matching
   limit) and sends them in `--batch-size` chunks of up to 50. Without `--dedupe`, the rows with a name report
   `outcome: "unchecked"`, unless the import stopped before them.
