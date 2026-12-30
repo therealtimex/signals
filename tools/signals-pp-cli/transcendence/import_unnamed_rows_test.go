@@ -322,3 +322,36 @@ func TestImportThatStopsReportsTheRowsItDidNotReach(t *testing.T) {
 		t.Fatalf("mapping = %v", report.Mapping)
 	}
 }
+
+// The rows of the chunk at work say what happened to them, although the run doesn't get its contacts.
+func TestImportThatStopsReportsTheChunkAtWork(t *testing.T) {
+	f := newFakeSignals(t)
+	recorded := 0
+	report, err := runOnFileWith(t, func(tool string, input map[string]any) (map[string]any, error) {
+		if ids, _ := input["contactIds"].([]any); tool == "record_workflow_run_contacts" && len(ids) > 0 {
+			if recorded++; recorded == 2 {
+				return nil, apiErr(fmt.Errorf("the run is gone"))
+			}
+		}
+		if tool == "create_contact" && input["name"] == "Eli Moss" {
+			return nil, apiErr(fmt.Errorf("refused"))
+		}
+		return f.invoke(tool, input)
+	}, writeImportFile(t, "contacts.json", `[{"name": "Ann Hill"}, {}, {"name": "Bob Reed"},
+		{"name": "Cleo Park"}, {}, {"name": "Eli Moss"}, {"name": "Fay Lind"}, {}]`),
+		"--batch-size", "3", "--workflow-run-id", "run-1")
+	if err == nil || ExitCode(err) != 5 {
+		t.Fatalf("error = %v", err)
+	}
+	wantStrings(t, "rows", report.lines(), []string{
+		"1 Ann Hill unchecked create line <nil>", "2  no_name skip line <nil>", "3 Bob Reed unchecked create line <nil>",
+		"4 Cleo Park unchecked create line <nil>", "5  no_name skip line <nil>", "6 Eli Moss unchecked failed line <nil>",
+		"7 Fay Lind not_reached skip line <nil>", "8  no_name skip line <nil>",
+	})
+	if report.Created != 3 || report.Failed != 1 || report.RowsWithoutName != 3 || len(f.creates) != 3 {
+		t.Fatalf("report = %+v", report)
+	}
+	if id, _ := report.Mapping["4"]["contactId"].(string); id == "" {
+		t.Fatalf("mapping = %v", report.Mapping)
+	}
+}
