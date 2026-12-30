@@ -5,6 +5,7 @@ import { db } from "@/lib/db/client";
 import { contactEmployments, contacts, interactions, orgActivities, orgs } from "@/lib/db/schema";
 import { assertOrgActivityType, orgActivityCategory, type OrgActivityCategory } from "@/lib/db/org-activity-types";
 import type { OrgActivity } from "@/lib/db/types";
+import { parseContactMetadata } from "@/lib/db/queries/resolve-contact-profile";
 import { isNotProposed } from "@/lib/db/queries/interaction-proposals";
 import { SEEN_POST_INTERACTION_TYPE } from "@/lib/db/queries/seen-posts";
 
@@ -70,6 +71,13 @@ export function logOrgActivity(input: LogOrgActivityInput): { activity: OrgActiv
   return { activity: db.select().from(orgActivities).where(eq(orgActivities.id, id)).get()!, created: true };
 }
 
+/** In the metadata of an entry on a removal: it names the person also when no job there is left (#747). */
+export const NAMES_PERSON = "namesPerson";
+
+function namesPerson({ activityType, metadata }: OrgActivity): boolean {
+  return activityType === "contact_unlinked" && parseContactMetadata(metadata)?.[NAMES_PERSON] === true;
+}
+
 function sourceLabel(source: string): string {
   if (source.startsWith("agent:signal")) return "Agent scan";
   if (source.startsWith("agent")) return "Agent";
@@ -112,16 +120,20 @@ export function listOrgTimeline(
     const until = row.isCurrent ? Number.POSITIVE_INFINITY : row.endedAt ?? row.updatedAt;
     memberUntil.set(row.contactId, Math.max(memberUntil.get(row.contactId) ?? -Infinity, until));
   }
-  const people = memberIds.length
-    ? db.select({ id: contacts.id, name: contacts.name }).from(contacts).where(inArray(contacts.id, memberIds)).all()
-    : [];
-  const peopleById = new Map(people.map((person) => [person.id, person]));
-  const activities = db.select().from(orgActivities).where(
+  const entries = db.select().from(orgActivities).where(
     and(
       eq(orgActivities.orgId, orgId),
       options.includeLocalOnly ? undefined : eq(orgActivities.scope, "shared"),
     ),
-  ).all().map((activity) => ({
+  ).all();
+  const namedIn = (entry: OrgActivity) =>
+    entry.contactId && (memberIdSet.has(entry.contactId) || options.includeLocalOnly || namesPerson(entry)) ? entry.contactId : undefined;
+  const namedIds = [...new Set([...memberIds, ...entries.flatMap((entry) => namedIn(entry) ?? [])])];
+  const people = namedIds.length
+    ? db.select({ id: contacts.id, name: contacts.name }).from(contacts).where(inArray(contacts.id, namedIds)).all()
+    : [];
+  const peopleById = new Map(people.map((person) => [person.id, person]));
+  const activities = entries.map((activity) => ({
     id: activity.id,
     kind: "org_activity" as const,
     type: activity.activityType,
@@ -130,7 +142,7 @@ export function listOrgTimeline(
     summary: activity.summary,
     whyItMatters: activity.whyItMatters,
     recommendedAction: JSON.parse(activity.recommendedAction ?? "{}"),
-    contact: activity.contactId ? peopleById.get(activity.contactId) ?? null : null,
+    contact: peopleById.get(namedIn(activity) ?? "") ?? null,
     occurredAt: activity.occurredAt,
     ingestedAt: activity.createdAt,
     isNew: activity.createdAt > (org?.feedSeenAt ?? 0),
@@ -183,7 +195,7 @@ export function listOrgTimeline(
       summary: interaction.summary,
       whyItMatters: null,
       recommendedAction: {},
-      contact: peopleById.get(interaction.contactId) ?? null,
+      contact: (memberIdSet.has(interaction.contactId) && peopleById.get(interaction.contactId)) || null,
       occurredAt: interaction.occurredAt,
       ingestedAt: interaction.createdAt,
       isNew: interaction.createdAt > (org?.feedSeenAt ?? 0),

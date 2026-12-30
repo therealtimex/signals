@@ -4722,7 +4722,7 @@
                               "shared",
                               "local_only"
                             ],
-                            "description": "With reason: local_only when the reason comes from a private entry. Any other value counts as local_only. Default shared; for a private company always local_only. A local_only rejection of a shared company holds for every call, but the reason and the pages are given only with includeLocalOnly. For a private company, send includeLocalOnly: true so that it is followed; link_contact_to_org and create_contact don't have it and don't follow it."
+                            "description": "With reason: local_only when the reason comes from a private entry. Any other value counts as local_only. Normally shared by default; for a private company always local_only. A local_only rejection of a shared company holds for every call, but the reason and the pages are given only with includeLocalOnly. For a private company, send includeLocalOnly: true so that it is followed; link_contact_to_org and create_contact don't have it and don't follow it."
                           }
                         },
                         "required": [

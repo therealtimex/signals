@@ -340,7 +340,9 @@ export async function handleUnlinkContactFromOrg(
       if (isRejection) for (const orgId of orgIds) removeWorksAtEdges({ contactId: input.contactId, orgId });
     }
     for (const orgId of orgIds) recalcOrgEnrichment(orgId);
-    logUnlinked({ ...input, orgId: orgIds.at(-1)!, mode, reason, by: "agent", jobs: rows });
+    // Of a mark, the jobs that it ended, if there were any.
+    const ended = mode === "mark_former" ? rows.filter((row) => row.isCurrent) : [];
+    logUnlinked({ ...input, orgId: orgIds.at(-1)!, mode, reason, by: "agent", jobs: ended.length > 0 ? ended : rows });
   });
   const sent = [...new Set((input.evidenceUrls ?? []).map((page) => page.trim()))];
   const unusable = sent.filter((page) => !isEvidenceAddress(page));
