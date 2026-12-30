@@ -442,6 +442,27 @@ describe("a job without a title at the company of the card", () => {
     }
   });
 
+  it.each(["manual:link_contact_to_org", "agent:enrich_contact", "email_domain"])("gets it when %s stored it as a former one and the card makes it the current one", (source) => {
+    bringBefore(BIRCH_ONLY);
+    createContactEmployment({ contactId: ida(), orgId: ensureOrgByName("Alder").id, title: null, isCurrent: false, source });
+    withoutNotes();
+    for (let round = 1; round <= 2; round++) {
+      bring(ALDER_ONLY);
+      expect(jobs()).toEqual(["Alder, Baker *", "Birch, null"]);
+    }
+  });
+
+  it("stays without one when it was cleared and the card makes it the current one again", () => {
+    bring(ALDER_ONLY);
+    updateContact(ida(), { title: "" });
+    bring(BIRCH_ONLY);
+    expect(jobs()).toEqual(["Alder, null", "Birch, Driver *"]);
+    for (let round = 1; round <= 2; round++) {
+      bring(ALDER_ONLY);
+      expect(jobs()).toEqual(["Alder, null *", "Birch, Driver"]);
+    }
+  });
+
   it("stays without one while a job with a title that was set here is the current one", () => {
     bringBefore(ALDER_ONLY, BIRCH_ONLY);
     withoutNotes();

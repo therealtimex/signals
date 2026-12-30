@@ -673,7 +673,9 @@ export function applyCardJobs(
       const isNew = next.here.length === 0;
       for (const job of present) if (isNew || isSharedEmployment(job) || canEnd(job)) endLegacyEmployment(job, now);
       const resumed = next.same.findLast(canResume);
-      if (resumed) updateContactEmployment(resumed.id, { isCurrent: true, endedAt: null, source });
+      // One without a title gets the one on the card with it, or the current job would show none.
+      const isFilled = resumed && !resumed.title && next.title && canImportTitle(resumed, from);
+      if (resumed) updateContactEmployment(resumed.id, { isCurrent: true, endedAt: null, ...(isFilled ? { title: next.title } : {}), source });
       else createContactEmployment({ contactId, orgId: next.orgId, title: next.title, isCurrent: true, source });
     }
 
