@@ -9,6 +9,7 @@
  */
 
 import { parseNavigationDenial } from "@/lib/browser/navigation-blocked";
+import { PRIVATE_SEARCH_ERROR, PRIVATE_SEARCH_TEXT } from "@/lib/privacy/private-search-text";
 
 export interface FormattedError {
   title: string;
@@ -92,6 +93,17 @@ const PATTERNS: PatternMatcher[] = [
       title: "Agent orchestration moved to RealTimeX",
       detail: "Run agents via terminal agents and /api/agent-tools (see docs/rtx-agent-orchestration.md).",
       category: "agent_orchestration",
+    }),
+  },
+
+  // A contact's own number or address in a search that the agent reported (#743).
+  {
+    pattern: new RegExp(`^${PRIVATE_SEARCH_ERROR}$`),
+    category: "private_search",
+    format: () => ({
+      title: PRIVATE_SEARCH_TEXT,
+      detail: "Signals saw it in an address that the agent reported, and took it out of there. What the run stored about the contact stays.",
+      category: "private_search",
     }),
   },
 

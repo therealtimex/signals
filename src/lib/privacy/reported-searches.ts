@@ -1,0 +1,135 @@
+/**
+ * The check at the end of a contact's web research (#743): did the agent report a web search with one
+ * of the contact's own phone numbers or email addresses? And the cut of such a value in every web
+ * address of the report. It knows only what the agent reports.
+ */
+import { IDENTITY_PLATFORM_HOSTS } from "@/lib/identity-handle-validation";
+
+export type PrivateValues = { emails: RegExp[]; numbers: string[] };
+
+const REMOVED = "removed";
+const EMAIL = /[^\s<>()"',;:@]+@[^\s<>()"',;:@]+\.[^\s<>()"',;:@]+/gu;
+/** Digits with nothing but separators between them. */
+const DIGITS = /\p{Nd}(?:[\s\p{Pd}.()+/]{0,4}\p{Nd})*/gu;
+/** A web address in a text, also one that was written with the spaces of a number in it. */
+const ADDRESS = /https?:\/\/[^\s<>"]+(?: +[+(]*\p{Nd}[\p{Nd}().-]*)*/giu;
+const OTHER_ADDRESS = /^(?:mailto|tel|sms|whatsapp):\S+$/i;
+
+const IS_DIGIT = /^\p{Nd}$/u;
+
+/** Text with the digits of every script as 0 to 9. Unicode has the ten digits of a script in a row, so counting back gives the value. */
+function plainDigits(text: string): string {
+  return text.normalize("NFKC").replace(/(?![0-9])\p{Nd}/gu, (digit) => {
+    const code = digit.codePointAt(0)!;
+    let before = 0;
+    while (IS_DIGIT.test(String.fromCodePoint(code - before - 1))) before++;
+    return String(before % 10);
+  });
+}
+
+/** The email addresses and numbers in stored details of a contact. A number counts by its last eight digits, so the country code doesn't matter. */
+export function readPrivateValues(details: readonly (string | null | undefined)[]): PrivateValues {
+  const emails = new Set<string>();
+  const numbers = new Set<string>();
+  for (const detail of details) {
+    if (!detail) continue;
+    const text = plainDigits(detail.replace(/\p{Cf}/gu, "")).toLowerCase();
+    for (const [email] of text.matchAll(EMAIL)) emails.add(email.replace(/^mailto:/, ""));
+    // The part of a WhatsApp ID before its @ is a number, too.
+    for (const [run] of text.replace(/@s\.whatsapp\.net|@c\.us/g, " ").replace(EMAIL, " ").matchAll(DIGITS)) {
+      const digits = run.replace(/\D/g, "");
+      if (digits.length >= 7 && digits.length <= 15) numbers.add(digits.slice(-8));
+    }
+  }
+  return {
+    emails: [...emails].map((email) => new RegExp(
+      `(?<![\\p{L}\\p{N}._-])${email.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}-]|\\.[\\p{L}\\p{N}])`, "iu",
+    )),
+    numbers: [...numbers],
+  };
+}
+
+/** The text as written, and decoded once, twice and so on: a search can stand inside another address. */
+function readings(text: string): string[] {
+  const all = [text];
+  for (let round = 0; round < 4; round++) {
+    const next = all.at(-1)!.replace(/(?:%[0-9a-f]{2})+/gi, (part) => {
+      try {
+        return decodeURIComponent(part);
+      } catch {
+        return part;
+      }
+    });
+    if (next === all.at(-1)) break;
+    all.push(next);
+  }
+  return all;
+}
+
+function holds(text: string, { emails, numbers }: PrivateValues): boolean {
+  return readings(text).some((reading) => {
+    const plain = plainDigits(reading.replace(/\p{Cf}/gu, ""));
+    if (emails.some((email) => email.test(plain))) return true;
+    return numbers.length > 0 && [...plain.matchAll(DIGITS)].some(([run]) => {
+      const digits = run.replace(/\D/g, "");
+      return numbers.some((number) => digits.includes(number));
+    });
+  });
+}
+
+const SEARCH_ENGINE = /^(?!mail\.|contacts\.)(?:[a-z0-9-]+\.)*(?:google\.[a-z]{2,3}(?:\.[a-z]{2})?|bing\.com|duckduckgo\.com|search\.brave\.com|search\.yahoo\.com)$/;
+const SEARCH_PAGE = /[/?&]search(?:_query)?(?:[/?=&]|$)/i;
+const MESSENGER_HOSTS = [...IDENTITY_PLATFORM_HOSTS.whatsapp, ...IDENTITY_PLATFORM_HOSTS.telegram];
+
+/** A search engine, the search of any site, a login or CAPTCHA page on the way to one, or a messenger's page for a number. */
+function isSearch(address: string): boolean {
+  if (!URL.canParse(address)) return false;
+  const { hostname, protocol } = new URL(address);
+  if (!/^https?:$/.test(protocol)) return false;
+  return SEARCH_ENGINE.test(hostname) ||
+    MESSENGER_HOSTS.some((host) => hostname === host || hostname.endsWith(`.${host}`)) ||
+    readings(address).some((reading) => SEARCH_PAGE.test(reading));
+}
+
+/** The address without the value: the part of the path or query that has it goes, or else the whole path or query. */
+function cutAddress(address: string, values: PrivateValues): string {
+  const has = (text: string) => holds(text, values);
+  const nothingLeft = /^https?:/i.test(address) ? `https://${REMOVED}.invalid/` : `${address.slice(0, address.indexOf(":"))}:${REMOVED}`;
+  if (!URL.canParse(address)) return nothingLeft;
+  const url = new URL(address);
+  if (has(`${url.username}:${url.password}@${url.host}`)) url.username = url.password = "";
+  if (has(url.hash)) url.hash = "";
+  if (has(url.search)) {
+    url.search = new URLSearchParams(
+      [...url.searchParams].map(([name, value]) => [has(name) ? REMOVED : name, has(name) || has(value) ? REMOVED : value]),
+    ).toString();
+    if (has(url.search)) url.search = "";
+  }
+  if (has(url.pathname)) {
+    url.pathname = url.pathname.split("/").map((part) => (has(part) ? REMOVED : part)).join("/");
+    if (has(url.pathname)) url.pathname = `/${REMOVED}`;
+  }
+  return has(url.href) ? nothingLeft : url.href;
+}
+
+/**
+ * A report without the contact's own values in its web addresses, at any depth, and whether one of them
+ * was a search. An email address or a number in the words around them stays: a found one is reported there.
+ */
+export function cutPrivateSearches<T>(report: T, values: PrivateValues): { report: T; hasSearch: boolean } {
+  let hasSearch = false;
+  const cutOne = (address: string) => {
+    if (!holds(address, values)) return address;
+    hasSearch ||= isSearch(address);
+    return cutAddress(address, values);
+  };
+  const cut = (value: unknown): unknown => {
+    if (typeof value === "string") return OTHER_ADDRESS.test(value) ? cutOne(value) : value.replace(ADDRESS, cutOne);
+    if (Array.isArray(value)) return value.map(cut);
+    if (value && typeof value === "object") {
+      return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, cut(entry)]));
+    }
+    return value;
+  };
+  return { report: cut(report) as T, hasSearch };
+}

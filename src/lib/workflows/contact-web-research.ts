@@ -544,8 +544,9 @@ export function buildContactWebResearchBriefSection(input: {
     "- Linking an identity or filling bio/headline is not a stop condition while a verified LinkedIn profile still has uninspected required sections. Stop after known-identity and missing-LinkedIn discovery plus the verified-profile mining gate are attempted, ambiguity is declared, or the hop budget is exhausted. Then do the business email step, unless it is to be skipped, and stop.",
     "",
     "### Tool sequence",
-    "1. get_contact → 2. get_contact_arpp (visibility: internal) → 3. RTX Browser triage → 4. upsert_contact_identity → 5. enrich_contact with scalar gaps plus observedEmails/employmentObservations → 6. link_contact_to_org/get_org_aroo only if still needed → 7. the business email step → 8. log_interaction with visited URLs → 9. complete_workflow_run.",
+    "1. get_contact → 2. get_contact_arpp (visibility: internal) → 3. RTX Browser triage → 4. upsert_contact_identity → 5. enrich_contact with scalar gaps plus observedEmails/employmentObservations → 6. link_contact_to_org/get_org_aroo only if still needed → 7. the business email step → 8. log_interaction with the pages you visited, without the addresses of searches → 9. complete_workflow_run.",
     "Pass complete_workflow_run.result with fieldsUpdated, unresolvedFields, identityLinked, verifiedProfileUrls, profileSectionsInspected, emailsObserved, experiencesUpserted, visitedUrls, emailPagesVisited, blockedUrls, serpCandidates (top 5), ambiguous, partial, identityProvenanceUsed, aliasesAdded, and message.",
+    "Report the address of every search you opened in visitedUrls, too, exactly as you opened it. A search is not a page visit.",
   ].join("\n");
 }
 

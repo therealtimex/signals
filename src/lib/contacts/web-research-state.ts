@@ -2,6 +2,7 @@ import { listWorkflowRuns } from "@/lib/db/queries/workflows";
 import { getSystemTemplateByName } from "@/lib/db/queries/workflow-templates";
 import { CONTACT_WEB_RESEARCH_TEMPLATE_NAME } from "@/lib/db/seed-templates";
 import { readContactEmailDiscovery, type ContactEmailDiscovery } from "@/lib/workflows/contact-email-outcome";
+import { PRIVATE_SEARCH_ERROR } from "@/lib/privacy/private-search-text";
 import { isWaitingRun } from "@/lib/rtx/waiting-run-record";
 import { hasStoredErrors } from "@/lib/workflows/stored-errors";
 
@@ -17,6 +18,8 @@ export type ContactWebResearchState = {
   ambiguous: boolean;
   serpCandidates: Array<{ url: string; totalScore: number; reason: string }>;
   message: string | null;
+  /** The agent reported a web search with one of the contact's own numbers or addresses (#743). */
+  hasPrivateSearch?: boolean;
   /** The run waits in Signals for its turn (#556). `status` is `pending` then, too. */
   waiting?: boolean;
   /** Machine-readable failure cause when the run failed, e.g. `dispatch_lost` (#572). */
@@ -138,6 +141,7 @@ export function getContactWebResearchState(contactId: string): ContactWebResearc
     ambiguous: result.ambiguous === true,
     serpCandidates: parseSerpCandidates(result.serpCandidates),
     message: typeof result.message === "string" ? result.message : null,
+    ...(run.errors?.includes(`"${PRIVATE_SEARCH_ERROR}"`) ? { hasPrivateSearch: true } : {}),
     ...(isWaitingRun(run) ? { waiting: true } : {}),
     errorCode:
       status === "failed" && typeof result.errorCode === "string" ? result.errorCode : null,
