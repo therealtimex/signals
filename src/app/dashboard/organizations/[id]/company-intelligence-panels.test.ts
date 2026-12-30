@@ -121,6 +121,49 @@ describe("company intelligence panels", () => {
   });
 });
 
+describe("linking a person on the company page", () => {
+  it("asks for private entries, too, and shows the address in the answer", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const container = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(container);
+    const button = (label: string) => [...container.querySelectorAll("button")].find((candidate) => candidate.textContent === label)!;
+    const click = (label: string) => act(async () => button(label).click());
+    // Like the route: a private address only for a call that asks for private entries.
+    const fetchMock = vi.fn(async (path: string, init?: RequestInit) => {
+      if (init?.method !== "POST") return Response.json({ data: [{ id: "contact-1", name: "Ada Lovelace" }] });
+      const isAskedFor = new URL(path, "http://localhost").searchParams.get("includeLocalOnly") === "true";
+      return Response.json({
+        id: "contact-1", name: "Ada Lovelace", worksAtTitle: null, funnelStage: null, identities: [],
+        contact: { id: "contact-1", name: "Ada Lovelace", avatarUrl: null, funnelStage: null, identities: [] },
+        employment: { id: "employment-1", title: null, isCurrent: true, startedAt: null, endedAt: null, source: "test" },
+        strength: { score: null, band: "unknown", computedAt: null, components: [] }, lastInteractionAt: null,
+        emailStatus: isAskedFor ? { status: "unverified", address: "own@example.com" } : { status: "none", address: null },
+        nextAction: { kind: "enrich", label: "Enrich relationship" },
+      }, { status: 201 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await act(async () => root.render(createElement(CompanyPeopleTable, { orgId: "org-1", companyName: "Acme", people: [] })));
+      await act(async () => {
+        const input = container.querySelector<HTMLInputElement>('[aria-label="Search contacts"]')!;
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Ada");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await click("Find");
+      await click("Ada Lovelace");
+      await click("Link person");
+      expect(fetchMock.mock.lastCall![0]).toBe("/api/orgs/org-1/contacts?includeLocalOnly=true");
+      expect(container.querySelector('[role="status"]')?.textContent).toBe("Person linked.");
+      expect(container.querySelector("tbody")?.textContent).toContain("own@example.com");
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+      vi.unstubAllGlobals();
+      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
+    }
+  });
+});
+
 describe("company feed actions", () => {
   let container: HTMLDivElement;
   let root: Root;

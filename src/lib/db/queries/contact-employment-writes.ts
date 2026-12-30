@@ -244,7 +244,10 @@ function listPrivateJobIds(jobs: ContactEmployment[]): Set<string> {
 
 /** A list fills an empty title or start of a private job. It leaves the company, the end and whether the job is current. */
 function fillPrivateJob(row: ContactEmployment, { orgId, orgName, title, startedAt, endedAt, isCurrent }: EmploymentInput) {
-  const { fields, kept } = fillPrivateEntry<ContactEmployment>(row, { title, startedAt });
+  const { fields, kept } = fillPrivateEntry<ContactEmployment>(row, { startedAt });
+  // Text, not a list: "[]" is a title, and only spaces are none.
+  if (title !== undefined && row.title?.trim()) kept.unshift("title");
+  else if (title?.trim()) fields.title = title;
   if (orgId?.trim() || orgName?.trim()) kept.unshift("company");
   if (endedAt !== undefined) kept.push("endedAt");
   if (isCurrent !== undefined) kept.push("isCurrent");

@@ -409,8 +409,22 @@ describe("a write that meets a private entry", () => {
       expect(db.select().from(orgs).all().map(({ name }) => name).sort()).toEqual(["Acme", "Hidden"]);
     });
 
-    it("fills a title and a start that it lacks", async () => {
-      const { contactId, own, id, other, stored } = place(null, null);
+    it.each(["[]", "{}"])("keeps the title %s, which is text", async (title) => {
+      const { contactId, id, stored } = place(title, null);
+      const answer = await invoke("update_contact", { contactId, employments: [{ id, orgName: "Birch", title: "New" }] });
+      expect(answer.warnings).toEqual([expect.stringContaining("The list left as it was: company, title.")]);
+      expect(stored()).toMatchObject({ title });
+    });
+
+    it("stores no title of spaces", async () => {
+      const { contactId, id, stored } = place(null, null);
+      const answer = await invoke("update_contact", { contactId, employments: [{ id, orgName: "Birch", title: "  " }] });
+      expect(answer.warnings).toEqual([expect.stringContaining("The list left as it was: company.")]);
+      expect(stored()).toMatchObject({ title: null });
+    });
+
+    it.each([null, "  "])("fills a title and a start that it lacks (%j)", async (title) => {
+      const { contactId, own, id, other, stored } = place(title, null);
       const answer = await invoke("update_contact", { contactId, employments: [{ id: other, orgName: "Acme" }, { id, ...sent }] });
       expect(answer.warnings).toEqual(words("company, endedAt, isCurrent"));
       expect(stored()).toMatchObject({ orgId: own, title: "New", startedAt: 1_700_000_000, endedAt: null, isCurrent: true });
@@ -482,6 +496,23 @@ describe("a write that meets a private entry", () => {
       await invoke("update_contact", { contactId, company: "Hidden", title: "Boss", includeLocalOnly: true });
       expect(others().filter(({ id }) => id !== open)).toHaveLength(added.length);
     });
+  });
+
+  it("update_contact with a company adds a job at a private one only while the contact has no current job there", async () => {
+    const contactId = createContact({ name: "Ida" }).id;
+    const hidden = createOrg({ name: "Hidden" }).id;
+    makePrivate(hidden);
+    const open = createContactEmployment({ contactId, orgId: createOrg({ name: "Acme" }).id, title: "Cook", isCurrent: true, source: "manual" }).id;
+    const jobs = () => listContactEmployments(contactId);
+
+    await invoke("update_contact", { contactId, company: "Hidden", title: "Chef" });
+    const added = jobs().filter(({ id }) => id !== open);
+    expect(added).toMatchObject([{ orgId: hidden, title: "Chef", isCurrent: true }]);
+    expect(jobs().find(({ id }) => id === open)).toMatchObject({ title: "Cook", isCurrent: false });
+
+    await invoke("update_contact", { contactId, company: "Hidden", title: "Host" });
+    await invoke("update_contact", { contactId, title: "Host" });
+    expect(jobs().filter(({ id }) => id !== open)).toEqual(added);
   });
 
   it("update_contact leaves a private job as it is when the list has the same job", async () => {
