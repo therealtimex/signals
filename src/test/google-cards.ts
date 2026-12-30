@@ -17,6 +17,7 @@ export type GoogleCard = {
   emails?: string[];
   phone?: string;
   company?: string;
+  department?: string;
   title?: string;
   address?: string;
   /** The card's own id. A CSV file has none, whatever this says. */
@@ -25,9 +26,12 @@ export type GoogleCard = {
 
 export type BringCards = (...cards: GoogleCard[]) => Promise<SyncResult>;
 
+/** A text as a vCard writes it. */
+const escaped = (text = "") => text.replace(/[\\,;:]/g, "\\$&");
+
 function vcards(cards: GoogleCard[], withId: boolean): string {
   return cards
-    .flatMap(({ shown, given = "", family = "", emails = [], phone, company, title, address, id }) => [
+    .flatMap(({ shown, given = "", family = "", emails = [], phone, company, department, title, address, id }) => [
       "BEGIN:VCARD",
       "VERSION:3.0",
       ...(withId && id ? [`UID:${id}`] : []),
@@ -35,7 +39,8 @@ function vcards(cards: GoogleCard[], withId: boolean): string {
       ...(given || family ? [`N:${family};${given};;;`] : []),
       ...emails.map((email) => `EMAIL:${email}`),
       ...(phone ? [`TEL:${phone}`] : []),
-      ...(company || title ? [`ORG:${company ?? ""}${title ? `;${title}` : ""}`] : []),
+      ...(company || department ? [`ORG:${escaped(company)}${department ? `;${escaped(department)}` : ""}`] : []),
+      ...(title ? [`TITLE:${escaped(title)}`] : []),
       ...(address ? [`ADR:;;${address};;;;`] : []),
       "END:VCARD",
     ])
@@ -45,23 +50,25 @@ function vcards(cards: GoogleCard[], withId: boolean): string {
 function csv(cards: GoogleCard[]): string {
   const cell = (value = "") => `"${value.replaceAll('"', '""')}"`;
   return [
-    "Name,First Name,Last Name,Organization Name,Organization Title,E-mail 1 - Value,E-mail 2 - Value,Phone 1 - Value,Address 1 - Formatted",
-    ...cards.map(({ shown, given, family, emails = [], phone, company, title, address }) =>
-      [shown, given, family, company, title, emails[0], emails[1], phone, address].map(cell).join(","),
+    "Name,First Name,Last Name,Organization Name,Organization Title,Organization Department,E-mail 1 - Value,E-mail 2 - Value,Phone 1 - Value,Address 1 - Formatted",
+    ...cards.map(({ shown, given, family, emails = [], phone, company, department, title, address }) =>
+      [shown, given, family, company, title, department, emails[0], emails[1], phone, address].map(cell).join(","),
     ),
   ].join("\r\n");
 }
 
 /** The People API's answer: a field without a value is left out. */
 function people(cards: GoogleCard[]): unknown[] {
-  return cards.map(({ shown, given, family, emails, phone, company, title, address, id }, place) => ({
+  return cards.map(({ shown, given, family, emails, phone, company, department, title, address, id }, place) => ({
     resourceName: `people/${id ?? `c${place}`}`,
     ...(shown || given || family
       ? { names: [{ ...(shown ? { displayName: shown } : {}), ...(given ? { givenName: given } : {}), ...(family ? { familyName: family } : {}) }] }
       : {}),
     ...(emails ? { emailAddresses: emails.map((value) => ({ value })) } : {}),
     ...(phone ? { phoneNumbers: [{ value: phone }] } : {}),
-    ...(company || title ? { organizations: [{ ...(company ? { name: company } : {}), ...(title ? { title } : {}) }] } : {}),
+    ...(company || department || title
+      ? { organizations: [{ ...(company ? { name: company } : {}), ...(department ? { department } : {}), ...(title ? { title } : {}) }] }
+      : {}),
     ...(address ? { addresses: [{ formattedValue: address }] } : {}),
   }));
 }
