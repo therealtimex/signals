@@ -31,6 +31,7 @@ const SILENCE: [string, () => Promise<Response>][] = [
   ["answers with something else than JSON", async () => new Response("<html>")],
   ["answers without the launch", async () => Response.json(null)],
   ["answers without its ID", async () => Response.json({}, { status: 201 })],
+  ["answers with an empty ID", async () => Response.json({ id: "" }, { status: 201 })],
   ...[502, 503, 504].map((status): [string, () => Promise<Response>] => [`is behind something that answers with status ${status}`, async () => new Response("down", { status })]),
 ];
 const LATE: [string, (reach: (reply: Response) => void, fail: (error: Error) => void) => void][] = [
@@ -339,5 +340,22 @@ describe("a launch that is saved while Signals doesn't answer", () => {
       await press("Create");
       expect(said()).toBe("Failed to save launch");
     }
+  });
+
+  it.each<[string, unknown]>([
+    ["an empty text", { error: "" }],
+    ["only spaces", { error: "  " }],
+    ["an object", { error: { message: "A launch needs a name" } }],
+    ["a list", { error: ["A launch needs a name"] }],
+    ["nothing", {}],
+    ["no JSON object", null],
+  ])("says that the launch wasn't saved when the reason is %s", async (_reason, payload) => {
+    answer(async () => Response.json(payload, { status: 400 }));
+    await act(async () => root.render(DIALOGS[0][1]()));
+    await type("name", "Spring launch");
+    await press("Create");
+    expect(said()).toBe("Failed to save launch");
+    expect(field("name").value).toBe("Spring launch");
+    expect(button("Create").disabled).toBe(false);
   });
 });

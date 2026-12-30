@@ -199,4 +199,28 @@ describe("OrgPicker", () => {
 
     expect(onChange).toHaveBeenLastCalledWith({ orgId: "", company: "Acme" });
   });
+
+  it.each<[string, number, unknown, string]>([
+    ["refuses with a reason", 400, { error: "This name is too long" }, "This name is too long"],
+    ["refuses with an empty reason", 400, { error: "" }, "Failed to create organization"],
+    ["refuses with a reason that isn't a text", 400, { error: { message: "Too long" } }, "Failed to create organization"],
+    ["refuses without a JSON object", 400, null, "Failed to create organization"],
+    ["answers with an empty ID", 201, { id: "", name: "New Co" }, "Could not reach Signals. Check that it is running and try again."],
+    ["answers without the company", 201, null, "Could not reach Signals. Check that it is running and try again."],
+  ])("says so when Signals %s for a new company, and chooses none", async (_how, status, payload, text) => {
+    vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) =>
+      init?.method === "POST" ? Response.json(payload, { status }) : Response.json({ data: [] }));
+    const onChange = vi.fn();
+    await act(async () => root.render(createElement(OrgPicker, { id: "organization", onChange })));
+    const input = container.querySelector("#organization") as HTMLInputElement;
+    await act(async () => {
+      input.focus();
+      setInputValue(input, "New Co");
+    });
+    await act(async () => container.querySelector<HTMLButtonElement>('[role="option"]')!.click());
+
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(text);
+    expect(input.value).toBe("New Co");
+    expect(onChange).not.toHaveBeenCalled();
+  });
 });
