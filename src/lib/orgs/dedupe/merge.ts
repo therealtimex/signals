@@ -5,6 +5,7 @@ import {
   employmentFoldUpdates,
   pickEmploymentFoldTarget,
 } from "@/lib/db/employment-fold";
+import { noteOfMergedCompany } from "@/lib/db/import-notes";
 import { mergeNodeAttachments, mergeNodeEmbeddings } from "@/lib/db/merge-node-references";
 import { afterEmploymentMutation } from "@/lib/db/queries/contact-employments";
 import { recalcOrgEnrichment } from "@/lib/db/queries/orgs";
@@ -291,6 +292,15 @@ function mergeOrgEmployments(
   plan: OrgMergeEmploymentPlan[],
   touchedContacts: Set<string>,
 ): void {
+  // Jobs that were corrected from this company are now corrected from the one that is kept.
+  for (const { id, metadata } of db
+    .select({ id: contactEmployments.id, metadata: contactEmployments.metadata })
+    .from(contactEmployments)
+    .where(sql`instr(${contactEmployments.metadata}, ${secondaryId}) > 0`)
+    .all()) {
+    db.update(contactEmployments).set({ metadata: noteOfMergedCompany(metadata, secondaryId, primaryId) }).where(eq(contactEmployments.id, id)).run();
+  }
+
   const incoming = db
     .select()
     .from(contactEmployments)

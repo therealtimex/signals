@@ -10,6 +10,9 @@ import {
   updateContactChannel,
   type CreateContactChannelInput,
 } from "@/lib/db/queries/contact-channels";
+import { canReplace, importedFrom, noteOfSameValue } from "@/lib/db/import-notes";
+import { pickPrimaryChannel } from "@/lib/db/queries/contact-dto";
+import { getContactDtoById } from "@/lib/db/queries/contact-read-model";
 import { contactChannels } from "@/lib/db/schema";
 import type { ContactChannel } from "@/lib/db/types";
 
@@ -91,7 +94,10 @@ export function ensureContactChannel(input: CreateContactChannelInput): ContactC
 
   const updates: Parameters<typeof updateContactChannel>[1] = {};
   if (input.label !== undefined) updates.label = input.label;
-  if (input.isPrimary !== undefined) updates.isPrimary = input.isPrimary;
+  if (input.isPrimary !== undefined) {
+    updates.isPrimary = input.isPrimary;
+    updates.source = input.source;
+  }
   if (input.isVerified !== undefined) updates.isVerified = input.isVerified;
   if (input.contactIdentityId !== undefined) {
     updates.contactIdentityId = input.contactIdentityId;
@@ -201,6 +207,56 @@ function removePrimaryChannel(contactId: string, channelType: string): void {
   }
 }
 
+/**
+ * Whether a contact has a main address or number. The one that is shown because none is marked counts, and is marked from now
+ * on, for whoever brought it.
+ */
+function hasMain(contactId: string, channelType: "email" | "phone"): boolean {
+  if (listContactChannels(contactId).some((channel) => channel.channelType === channelType && channel.isPrimary)) return true;
+  const shown = pickPrimaryChannel(getContactDtoById(contactId, { sharedOnly: true })?.channels ?? [], channelType);
+  if (shown) updateContactChannel(shown.id, { isPrimary: true, source: shown.source });
+  return shown !== undefined;
+}
+
+/**
+ * An address or a number that an import brings is added. It only becomes the main one when there is none: whether it takes
+ * over is decided when all cards are there (`applyCardAddresses`).
+ */
+function addImported(contactId: string, channelType: "email" | "phone", value: string, source: string): void {
+  ensureContactChannel({ contactId, channelType, value, source, ...(hasMain(contactId, channelType) ? {} : { isPrimary: true }) });
+}
+
+/** A page where an agent saw the address (`enrich_contact`). */
+function hasPage({ metadata }: ContactChannel): boolean {
+  try {
+    return Boolean((JSON.parse(metadata ?? "{}") as { contactWebResearch?: unknown } | null)?.contactWebResearch);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The main email address or phone number of a contact, after all its cards were written: `values` are the first ones on each
+ * card. The main one stays while a card has it, or when neither this source nor a mail scan made it the main one (#561). Otherwise the
+ * last of them takes over.
+ */
+export function applyCardAddresses(contactId: string, channelType: "email" | "phone", values: string[], source: string): void {
+  const channels = listContactChannels(contactId).filter((channel) => channel.channelType === channelType);
+  const onCards = values.flatMap((value) => {
+    const normalized = normalizeChannelValue(channelType, value);
+    return channels.filter((channel) => channel.valueNormalized === normalized);
+  });
+  const main = channels.find((channel) => channel.isPrimary);
+  const next = onCards.at(-1);
+  if (!main || !next) return;
+  if (onCards.includes(main)) {
+    const metadata = noteOfSameValue(main, { isPicked: true }, source);
+    if (metadata !== main.metadata) db.update(contactChannels).set({ metadata }).where(eq(contactChannels.id, main.id)).run();
+  } else if (canReplace(main, importedFrom(source)) && !hasPage(main)) {
+    updateContactChannel(next.id, { isPrimary: true, source });
+  }
+}
+
 export function applyLegacyEmailPhone(
   contactId: string,
   fields: {
@@ -212,7 +268,9 @@ export function applyLegacyEmailPhone(
 ): void {
   if (fields.email !== undefined) {
     const email = fields.email?.trim() ?? "";
-    if (email) {
+    if (email && importedFrom(source)) {
+      addImported(contactId, "email", email, source);
+    } else if (email) {
       const payload: CreateContactChannelInput = {
         contactId,
         channelType: "email",
@@ -236,7 +294,9 @@ export function applyLegacyEmailPhone(
 
   if (fields.phone !== undefined) {
     const phone = fields.phone?.trim() ?? "";
-    if (phone) {
+    if (phone && importedFrom(source)) {
+      addImported(contactId, "phone", phone, source);
+    } else if (phone) {
       ensureContactChannel({
         contactId,
         channelType: "phone",

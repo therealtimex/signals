@@ -3,6 +3,7 @@ import { nanoid } from "nanoid";
 import { db, type DbRunner } from "@/lib/db/client";
 import { assertChannelType, normalizeChannelValue, type ChannelType } from "@/lib/db/channel-types";
 import { recalcContactEnrichment } from "@/lib/db/contact-enrichment-recalc";
+import { noteAfterWrite, noteOfNewRow } from "@/lib/db/import-notes";
 import { getContactDtoById } from "@/lib/db/queries/contact-read-model";
 import { contactChannels, contacts } from "@/lib/db/schema";
 import type { ContactChannel, ContactWithIdentities, NewContactChannel } from "@/lib/db/types";
@@ -28,6 +29,8 @@ export type UpdateContactChannelInput = {
   contactIdentityId?: string | null;
   scope?: "shared" | "local_only";
   metadata?: Record<string, unknown>;
+  /** The tag of the import that writes. Without it, the values count as decided here (`import-notes`). */
+  source?: string;
 };
 
 function nowUnix(): number {
@@ -129,7 +132,7 @@ export function createContactChannel(input: CreateContactChannelInput): ContactC
         contactIdentityId: input.contactIdentityId ?? null,
         scope: input.scope ?? "shared",
         source: input.source,
-        metadata: JSON.stringify(input.metadata ?? {}),
+        metadata: noteOfNewRow(input.metadata, { isPicked: isPrimary }, input.source),
         createdAt: now,
         updatedAt: now,
       } satisfies Omit<NewContactChannel, "id"> & { id: string })
@@ -160,7 +163,8 @@ export function updateContactChannel(
     updates.contactIdentityId = input.contactIdentityId;
   }
   if (input.scope !== undefined) updates.scope = input.scope;
-  if (input.metadata !== undefined) updates.metadata = JSON.stringify(input.metadata);
+  const isPicked = input.isPrimary === true || (input.value !== undefined && existing.isPrimary);
+  updates.metadata = noteAfterWrite(existing.metadata, input.metadata, { isPicked }, input.source);
 
   db.transaction((tx) => {
     if (input.isPrimary === true) {

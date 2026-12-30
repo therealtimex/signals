@@ -2,6 +2,7 @@ import { eq, and, desc, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db, type DbRunner } from "@/lib/db/client";
 import { recalcContactEnrichment } from "@/lib/db/contact-enrichment-recalc";
+import { noteAfterWrite, noteOfNewRow } from "@/lib/db/import-notes";
 import { projectWorksAtFromEmployments } from "@/lib/db/employment-works-at-projection";
 import { pickCurrentEmployment, readEmploymentsAsStored } from "@/lib/db/queries/current-employment";
 import { getOrgById } from "@/lib/db/queries/orgs";
@@ -30,6 +31,8 @@ export type UpdateContactEmploymentInput = {
   isCurrent?: boolean;
   scope?: "shared" | "local_only";
   metadata?: Record<string, unknown>;
+  /** The tag of the import that writes. Without it, the values count as decided here (`import-notes`). */
+  source?: string;
 };
 
 function nowUnix(): number {
@@ -143,7 +146,7 @@ export function createContactEmployment(input: CreateContactEmploymentInput): Co
       isCurrent: input.isCurrent ?? true,
       scope: input.scope ?? "shared",
       source: input.source,
-      metadata: JSON.stringify(input.metadata ?? {}),
+      metadata: noteOfNewRow(input.metadata, { title: input.title ?? null, isPicked: input.isCurrent ?? true }, input.source),
       createdAt: now,
       updatedAt: now,
     } satisfies Omit<NewContactEmployment, "id"> & { id: string })
@@ -174,7 +177,9 @@ export function updateContactEmployment(
   if (input.endedAt !== undefined) updates.endedAt = input.endedAt;
   if (input.isCurrent !== undefined) updates.isCurrent = input.isCurrent;
   if (input.scope !== undefined) updates.scope = input.scope;
-  if (input.metadata !== undefined) updates.metadata = JSON.stringify(input.metadata);
+  const company = input.orgId === undefined || input.orgId === existing.orgId ? undefined : { before: existing.orgId, after: input.orgId };
+  const isPicked = input.isCurrent === true || company !== undefined;
+  updates.metadata = noteAfterWrite(existing.metadata, input.metadata, { title: input.title, isPicked, wasPicked: existing.isCurrent, company }, input.source);
 
   db.update(contactEmployments).set(updates).where(eq(contactEmployments.id, id)).run();
   afterEmploymentMutation(existing.contactId);

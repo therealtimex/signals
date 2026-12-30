@@ -26,6 +26,7 @@ import {
   LINKEDIN_ACCOUNT_LEFT_KEY,
   noteOnContact,
 } from "@/lib/contacts/contact-notes";
+import { noteOfFold } from "@/lib/db/import-notes";
 import { recalcContactEnrichment } from "@/lib/db/contact-enrichment-recalc";
 import { projectWorksAtFromEmployments } from "@/lib/db/employment-works-at-projection";
 import { mergeNodeAttachments, mergeNodeEmbeddings } from "@/lib/db/merge-node-references";
@@ -316,6 +317,7 @@ function mergeChannels(primaryId: string, secondaryId: string, counters: Counter
       channelType: contactChannels.channelType,
       valueNormalized: contactChannels.valueNormalized,
       isPrimary: contactChannels.isPrimary,
+      metadata: contactChannels.metadata,
     })
     .from(contactChannels)
     .where(eq(contactChannels.contactId, primaryId))
@@ -334,6 +336,7 @@ function mergeChannels(primaryId: string, secondaryId: string, counters: Counter
       channelType: contactChannels.channelType,
       valueNormalized: contactChannels.valueNormalized,
       isPrimary: contactChannels.isPrimary,
+      metadata: contactChannels.metadata,
     })
     .from(contactChannels)
     .where(eq(contactChannels.contactId, secondaryId))
@@ -350,6 +353,11 @@ function mergeChannels(primaryId: string, secondaryId: string, counters: Counter
     if (kept) {
       duplicates.push(row.id);
       replacedBy.set(row.id, kept);
+      const same = primaryRows.find(({ id }) => id === kept);
+      if (same?.isPrimary && row.isPrimary) {
+        const metadata = noteOfFold(same.metadata, row.metadata, { same: { isPicked: true } });
+        if (metadata !== same.metadata) db.update(contactChannels).set({ metadata }).where(eq(contactChannels.id, kept)).run();
+      }
       continue;
     }
     primaryKeys.set(key, row.id);

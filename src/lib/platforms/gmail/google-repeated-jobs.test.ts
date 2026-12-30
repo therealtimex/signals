@@ -220,7 +220,7 @@ describe.each(googleWays(google))("$way: the jobs of a contact", ({ way, bring: 
   ])("a former job whose end %s", async (_what, before, company) => {
     await bring(A);
     updateContactEmployment(row("Alder").id, { isCurrent: false, startedAt: now() - 900 * DAY, endedAt: now() - before });
-    updateContact(ida(), { company: "Birch", title: "CTO" });
+    createContactEmployment({ contactId: ida(), orgId: ensureOrgByName("Birch").id, title: "CTO", source: "sync:gmail_contacts" });
     const stored = rows();
     await bring(A);
     expect(getContactById(ida())!.company).toBe(company);
@@ -275,9 +275,16 @@ describe.each(googleWays(google))("$way: the jobs of a contact", ({ way, bring: 
     [[B, A], ["Alder, CEO *", "Birch, CTO", "Cedar, Advisor"]],
   ])("when no card has the current company, the job on the last card is current again (%#)", async (cards, expected) => {
     await bring(A, B);
-    updateContact(ida(), { company: "Cedar", title: "Advisor" });
+    await bring(C);
     await bring(...cards);
     expect(jobs()).toEqual(expected);
+  });
+
+  it("a company that was typed stays, although the cards have earlier ones", async () => {
+    await bring(A, B);
+    updateContact(ida(), { company: "Cedar", title: "Advisor" });
+    for (const cards of [[A, B], [B, A], [A]]) await bring(...cards);
+    expect(jobs()).toEqual(["Alder, CEO", "Birch, CTO", "Cedar, Advisor *"]);
   });
 
   it("a card with only a title doesn't rename a job that has its title from another card", async () => {

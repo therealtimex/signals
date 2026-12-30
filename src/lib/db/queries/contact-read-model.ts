@@ -1,6 +1,7 @@
 import { eq, inArray, and, sql, type Placeholder } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { prepareOnce } from "@/lib/db/prepare-once";
+import { withoutNote } from "@/lib/db/import-notes";
 import { publicIdentity } from "@/lib/db/identity-profile-values";
 import { contactChannels, contactIdentities, contacts, mediaAttachments, orgs } from "@/lib/db/schema";
 import { assembleContactDto, type ContactDTO, type ContactEmploymentDTO } from "@/lib/db/queries/contact-dto";
@@ -53,9 +54,9 @@ export function attachContactDtos(rows: Contact[], opts?: ContactDtoOptions): Co
   const one = ids.length === 1 ? { id: ids[0] } : undefined;
 
   const allIdentities = (one ? identitiesOfOne().all(one) : identitiesOf(ids).all()).map(publicIdentity);
-  const allChannels = one && !opts?.sharedOnly ? channelsOfOne().all(one) : channelsOf(ids, opts?.sharedOnly).all();
+  const allChannels = (one && !opts?.sharedOnly ? channelsOfOne().all(one) : channelsOf(ids, opts?.sharedOnly).all()).map(withoutNote);
 
-  const storedEmployments = readEmploymentsAsStored(ids);
+  const storedEmployments = readEmploymentsAsStored(ids).map(withoutNote);
 
   const avatarAttachments = one ? avatarsOfOne().all(one) : avatarsOf(ids).all();
 

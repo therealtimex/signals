@@ -1,17 +1,21 @@
-import { applyCardJobs, applyLegacyCompanyTitle, type CardJob } from "@/lib/db/queries/contact-employment-writes";
-import { normalizeEmploymentTitle } from "@/lib/db/employment-fold";
-import { listContactEmployments } from "@/lib/db/queries/contact-employments";
+import { applyCardAddresses } from "@/lib/db/queries/contact-channel-writes";
+import { applyCardJobs, applyCardTitles, type CardJob } from "@/lib/db/queries/contact-employment-writes";
 import type { CreationTag } from "@/lib/db/creation-sources";
 import type { SyncResult } from "@/lib/platforms/adapter";
 
+type Card = { company?: string | null; title?: string | null; email?: string | null; phone?: string | null };
+type Collected = { label: string; jobs: CardJob[]; titles: string[]; emails: string[]; phones: string[] };
+
 /**
- * Collects the jobs on the cards of one import or sync. Somebody can have several cards with a company each, so which
- * job is the current one is decided once for a contact, when all cards are placed (#852).
+ * Collects the jobs on the cards of one import or sync, and the main address and number of each. Somebody can have several
+ * cards with a company each, so which job is the current one, and which address the main one, is decided once for a contact,
+ * when all cards are placed (#852).
  */
 export function createCardJobs(tag: CreationTag, workflowRunId?: string) {
-  const byContact = new Map<string, { label: string; jobs: CardJob[]; titles: string[] }>();
-  /** The contacts for which a card can be missing. */
-  const partial = new Set<string>();
+  const byContact = new Map<string, Collected>();
+  /** The contacts for which a card can be missing, and those of them for which a card with a job can be. */
+  const missingCards = new Set<string>();
+  const missingJobs = new Set<string>();
   let isAllPartial = false;
   let placed: string | undefined;
 
@@ -21,33 +25,46 @@ export function createCardJobs(tag: CreationTag, workflowRunId?: string) {
       placed = contactId;
     },
 
-    /** A card isn't written. It can be one of these contacts; without a list, of the contact it was placed on, or of any. */
-    miss(contactIds: string[] | undefined = placed ? [placed] : undefined): void {
-      if (contactIds) for (const id of contactIds) partial.add(id);
-      else isAllPartial = true;
+    /**
+     * A card isn't written. It can be one of these contacts; without a list, of the contact it was placed on, or of any. A
+     * card without a job says nothing about the current one, but it can have the main address.
+     */
+    miss(contactIds: string[] | undefined = placed ? [placed] : undefined, hasJob = true): void {
+      for (const id of contactIds ?? []) {
+        missingCards.add(id);
+        if (hasJob) missingJobs.add(id);
+      }
+      if (!contactIds) isAllPartial = true;
       placed = undefined;
     },
 
     /** `label` is how an error names the card. */
-    add(contactId: string, label: string, { company, title }: { company?: string | null; title?: string | null }): void {
+    add(contactId: string, label: string, { company, title, email, phone }: Card): void {
       placed = undefined;
-      if (!company?.trim() && !title) return;
-      const { jobs, titles } = byContact.get(contactId) ?? { jobs: [], titles: [] };
-      if (company?.trim()) byContact.set(contactId, { label, titles, jobs: [...jobs, { company, title }] });
+      const all = byContact.get(contactId) ?? { label, jobs: [], titles: [], emails: [], phones: [] };
+      if (company?.trim() || title) all.label = label;
+      if (company?.trim()) all.jobs.push({ company, title });
       // A title without a company is the one of the current job, when no other card has a title.
-      else if (title) byContact.set(contactId, { label, jobs, titles: [...titles, title] });
+      else if (title) all.titles.push(title);
+      if (email?.trim()) all.emails.push(email);
+      if (phone?.trim()) all.phones.push(phone);
+      byContact.set(contactId, all);
     },
 
-    /** Write them. Without `isComplete`, there can be more cards than came. */
-    write(result: SyncResult, isComplete = true): void {
-      for (const [contactId, { label, jobs, titles }] of byContact) {
-        const isPartial = !isComplete || isAllPartial || partial.has(contactId);
+    /**
+     * Write them. `rest` says that there can be more cards than came: the others weren't asked for, or a page of them failed.
+     * An account with more cards than a sync reads never has them all, so there the main address and number still follow.
+     */
+    write(result: SyncResult, rest?: "unread" | "failed"): void {
+      for (const [contactId, { label, jobs, titles, emails, phones }] of byContact) {
+        const isPartial = rest !== undefined || isAllPartial;
         try {
-          if (jobs.length > 0) applyCardJobs(contactId, jobs, tag, { tag, workflowRunId }, isPartial);
-          if (titles.length === 0 || jobs.some((job) => job.title)) continue;
-          const names = new Set(titles.map(normalizeEmploymentTitle));
-          if (listContactEmployments(contactId).some((job) => job.isCurrent && names.has(normalizeEmploymentTitle(job.title)))) continue;
-          applyLegacyCompanyTitle(contactId, { title: titles.at(-1) }, tag);
+          if (rest !== "failed" && !isAllPartial && !missingCards.has(contactId)) {
+            applyCardAddresses(contactId, "email", emails, tag);
+            applyCardAddresses(contactId, "phone", phones, tag);
+          }
+          if (jobs.length > 0) applyCardJobs(contactId, jobs, tag, { tag, workflowRunId }, isPartial || missingJobs.has(contactId));
+          if (titles.length > 0 && !jobs.some((job) => job.title)) applyCardTitles(contactId, titles, tag);
         } catch (err) {
           result.errors.push(`Failed to process ${label}: ${err instanceof Error ? err.message : String(err)}`);
         }

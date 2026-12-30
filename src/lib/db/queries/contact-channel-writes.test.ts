@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
+import { withoutNote } from "@/lib/db/import-notes";
 import { createContact, updateContact, getContactById } from "@/lib/db/queries/contacts";
 import {
   applyLegacyEmailPhone,
@@ -119,7 +120,7 @@ describe("contact-channel-writes", () => {
     expect(refreshed?.label).toBe("Work inbox");
     expect(refreshed?.scope).toBe("local_only");
     expect(refreshed?.source).toBe("sync:private");
-    expect(refreshed?.metadata).toBe(JSON.stringify({ provenance: "kept" }));
+    expect(withoutNote(refreshed!).metadata).toBe(JSON.stringify({ provenance: "kept" }));
   });
 
   it("rejects a foreign contact channel id during sync", () => {

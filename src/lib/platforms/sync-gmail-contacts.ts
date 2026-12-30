@@ -85,7 +85,7 @@ export async function syncContactsFromGmail(
       });
     }
     // A page that failed or wasn't asked for can have more cards of these contacts. Its token is still here then.
-    jobs.write(result, !pageToken);
+    jobs.write(result, failure ? "failed" : pageToken ? "unread" : undefined);
     if (failure) throw failure.error;
 
     // Update sync timestamps — always set lastSyncCompletedAt (partial sync pattern)
@@ -129,7 +129,7 @@ function processGooglePerson(
     const hasName = contactData.name !== "Unknown";
     result.skipped++;
     (result.unclear ??= []).push(hasName ? contactData.name : card.emails[0]!);
-    if (company || title) jobs.miss(found.fitting.map(({ id }) => id));
+    jobs.miss(found.fitting.map(({ id }) => id), Boolean(company || title));
     return;
   }
 
@@ -152,7 +152,7 @@ function processGooglePerson(
   const { contactId: _contactId, platformUserId: _id, ...account } = mapGooglePersonToIdentity(person, contactId);
   matcher.remember(card, contactId, account, true);
   recalcEnrichment(contactId);
-  jobs.add(contactId, person.names?.[0]?.displayName ?? person.resourceName, { company, title });
+  jobs.add(contactId, person.names?.[0]?.displayName ?? person.resourceName, { company, title, email: contactData.email, phone: contactData.phone });
   if (found.kind === "known") {
     result.updated++;
     return;

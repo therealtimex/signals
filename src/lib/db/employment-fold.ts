@@ -1,3 +1,5 @@
+import { noteOfFold } from "@/lib/db/import-notes";
+
 /**
  * Shared employment-collision rule for contact and org merges (ADR-445-2).
  *
@@ -12,6 +14,7 @@ export type FoldableEmployment = {
   startedAt: number | null;
   endedAt: number | null;
   isCurrent: boolean;
+  metadata?: string | null;
 };
 
 export function normalizeEmploymentTitle(title: string | null | undefined): string {
@@ -55,16 +58,26 @@ export function pickEmploymentFoldTarget<T extends FoldableEmployment>(
 
 /**
  * Field-level fill for a fold: the kept row gains anything it was missing, and never loses what it
- * had. Returns an empty object when the kept row already covers the incoming one.
+ * had. Returns an empty object when the kept row already covers the incoming one. A value that it takes over keeps the note
+ * of where it came from (`import-notes`).
  */
 export function employmentFoldUpdates(
   target: FoldableEmployment,
   incoming: FoldableEmployment,
-): Partial<Pick<FoldableEmployment, "title" | "startedAt" | "endedAt" | "isCurrent">> {
-  const updates: Partial<Pick<FoldableEmployment, "title" | "startedAt" | "endedAt" | "isCurrent">> = {};
+): Partial<Omit<FoldableEmployment, "id">> {
+  const updates: Partial<Omit<FoldableEmployment, "id">> = {};
   if (!target.title && incoming.title) updates.title = incoming.title;
   if (target.startedAt === null && incoming.startedAt !== null) updates.startedAt = incoming.startedAt;
   if (target.endedAt === null && incoming.endedAt !== null) updates.endedAt = incoming.endedAt;
   if (!target.isCurrent && incoming.isCurrent) updates.isCurrent = true;
+  const kept = target.metadata ?? null;
+  const metadata = noteOfFold(kept, incoming.metadata ?? null, {
+    takes: { title: "title" in updates, isPicked: "isCurrent" in updates },
+    same: {
+      title: normalizeEmploymentTitle(target.title) === normalizeEmploymentTitle(incoming.title),
+      isPicked: target.isCurrent && incoming.isCurrent,
+    },
+  });
+  if (metadata !== kept) updates.metadata = metadata;
   return updates;
 }

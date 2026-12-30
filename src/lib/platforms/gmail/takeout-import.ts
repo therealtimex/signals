@@ -68,7 +68,7 @@ function processTakeoutRow(
   if (found.kind === "unclear") {
     result.skipped++;
     (result.unclear ??= []).push(row.displayName);
-    if (row.company || row.title) jobs.miss(found.fitting.map(({ id }) => id));
+    jobs.miss(found.fitting.map(({ id }) => id), Boolean(row.company || row.title));
     return;
   }
 
@@ -76,7 +76,7 @@ function processTakeoutRow(
   if (found.kind === "known") {
     contactId = found.contact.id;
     jobs.place(contactId);
-    updateKnownContact(contactId, contactData, { seen: found.seen, isFromCard: found.isFromCard, keepsName: found.keepsName });
+    updateKnownContact(contactId, contactData, { source: "import:gmail_takeout", seen: found.seen, isFromCard: found.isFromCard, keepsName: found.keepsName });
   } else {
     contactId = createContact(contactData, {
       tag: "import:gmail_takeout",
