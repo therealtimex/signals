@@ -6,6 +6,8 @@ import { carriesNoTagOf, carriesTag, isTag, orgLacks, orgTagsSql, storedTag, typ
 import { prepareOnce } from "@/lib/db/prepare-once";
 import { contacts, graphEdges, orgDomains, orgs } from "@/lib/db/schema";
 import { normalizeOrgName, orgDedupeKey } from "@/lib/db/backfills/org-names";
+import { restoreOrgInUse } from "@/lib/orgs/archive";
+import { readOrgArchive } from "@/lib/orgs/archive-state";
 import { resolveSurvivingOrgId } from "@/lib/orgs/tombstone";
 import { getContactsByIds } from "@/lib/db/queries/contacts";
 import type { ContactWithIdentities, Org, PaginatedResult } from "@/lib/db/types";
@@ -222,15 +224,15 @@ export function getOrgById(id: string): Org | undefined {
   return orgById().get({ id });
 }
 
-// Two companies can share a key. The one that was stored first is used, so the order is stated.
+// Two companies can share a key. The one that was stored first is used, so the order is stated. One that somebody archived comes after the others.
 const orgNames = prepareOnce(() => db.select({ id: orgs.id, name: orgs.name }).from(orgs).orderBy(sql`rowid`).prepare());
 
-function findByKey(key: string): Org | undefined {
-  const found = orgNames()
-    .all()
-    .find((org) => orgDedupeKey(org.name) === key);
-  return found && getOrgById(found.id);
+function pickOfSameName(ids: string[]): Org | undefined {
+  const same = ids.flatMap((id) => getOrgById(id) ?? []);
+  return same.find((org) => !readOrgArchive(org.metadata)) ?? same[0];
 }
+
+const findByKey = (key: string) => pickOfSameName(orgNames().all().flatMap(({ id, name }) => (orgDedupeKey(name) === key ? id : [])));
 
 export function getOrgByDomain(domain: string): Org | undefined {
   const normalized = normalizeDomainInput(domain);
@@ -642,12 +644,11 @@ export function createOrg(input: CreateOrgInput): Org {
     if (!existing.accountStage && input.accountStage !== undefined) {
       fillGaps.accountStage = input.accountStage;
     }
-    return (
-      updateOrg(existing.id, fillGaps, {
-        source: "derived",
-        tag: "derived:create_org_fill_gaps",
-      }) ?? existing
-    );
+    updateOrg(existing.id, fillGaps, { source: "derived", tag: "derived:create_org_fill_gaps" });
+    restoreOrgInUse(existing.id, "Created again", {
+      source: input.provenance ? normalizeCreationProvenance(input.provenance).tag : "derived:create_org_fill_gaps",
+    });
+    return getOrgById(existing.id)!;
   }
 
   const domain = normalizeDomainInput(input.domain) ?? null;
@@ -721,11 +722,11 @@ export function findOrgByName(name: string): Org | undefined {
 
 /** `findOrgByName` for many names: reads the companies once, at the first name. One that is made later isn't found. */
 export function prepareOrgLookup(): (name: string) => string | undefined {
-  const ids = new Map<string, string>();
+  let named: Map<string, { id: string }[]> | undefined;
   return (name) => {
-    if (ids.size === 0) for (const org of orgNames().all()) if (!ids.has(orgDedupeKey(org.name))) ids.set(orgDedupeKey(org.name), org.id);
-    const id = ids.get(orgDedupeKey(name));
-    return id && resolveSurvivingOrgId(id);
+    named ??= Map.groupBy(orgNames().all(), (org) => orgDedupeKey(org.name));
+    const found = pickOfSameName((named.get(orgDedupeKey(name)) ?? []).map(({ id }) => id));
+    return found && resolveSurvivingOrgId(found.id);
   };
 }
 

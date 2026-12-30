@@ -4513,6 +4513,14 @@
                               null
                             ]
                           },
+                          "archived": {
+                            "type": "boolean",
+                            "description": "true archives a company that was created by mistake: it leaves the lists and keeps its history. false restores it. While people are linked it isn't archived: archived is false in the answer, and linkedPeople names them. A new shared job or link there restores it."
+                          },
+                          "archiveReason": {
+                            "type": "string",
+                            "description": "Why, with archived: true. Kept in the company's activities."
+                          },
                           "orgId": {
                             "type": "string"
                           },
@@ -4530,6 +4538,10 @@
                               },
                               "additionalProperties": false
                             }
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "Default false. With archived: true, people whose job or link there is private count and are named, too."
                           }
                         },
                         "required": [

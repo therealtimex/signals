@@ -8,6 +8,7 @@ import { pickCurrentEmployment, readEmploymentsAsStored } from "@/lib/db/queries
 import { getOrgById } from "@/lib/db/queries/orgs";
 import { contactEmployments, contacts } from "@/lib/db/schema";
 import type { ContactEmployment, NewContactEmployment } from "@/lib/db/types";
+import { restoreOrgInUse } from "@/lib/orgs/archive";
 
 export type ContactEmploymentWithOrg = ContactEmployment & { orgName: string };
 
@@ -152,6 +153,7 @@ export function createContactEmployment(input: CreateContactEmploymentInput): Co
     } satisfies Omit<NewContactEmployment, "id"> & { id: string })
     .run();
 
+  if ((input.scope ?? "shared") === "shared") restoreOrgInUse(input.orgId, "Somebody was linked", { source: input.source });
   afterEmploymentMutation(input.contactId);
   return getContactEmploymentById(id)!;
 }
@@ -182,6 +184,8 @@ export function updateContactEmployment(
   updates.metadata = noteAfterWrite(company ? existing.metadata : noteOfOwnTitle(existing), input.metadata, { title: input.title, isPicked, wasPicked: existing.isCurrent, company }, input.source);
 
   db.update(contactEmployments).set(updates).where(eq(contactEmployments.id, id)).run();
+  const { orgId, scope, source } = getContactEmploymentById(id)!;
+  if (scope === "shared" && (company || existing.scope !== "shared")) restoreOrgInUse(orgId, "Somebody was linked", { source: input.source ?? source });
   afterEmploymentMutation(existing.contactId);
   return getContactEmploymentById(id);
 }

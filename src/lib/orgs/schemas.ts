@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { namedWhenDropped } from "@/lib/agent-tools/ignored-keys";
 
 export const orgTypeSchema = z.enum(["company", "fund", "team", "community", "other"]);
 export const companySizeSchema = z.enum([
@@ -43,6 +44,9 @@ export const orgUpdateFieldsSchema = z.object({
   tags: z.array(z.string().trim().min(1).max(100)).max(50).optional(),
   ownerContactId: z.string().min(1).nullable().optional(),
   accountStage: accountStageSchema.nullable().optional(),
+  archived: namedWhenDropped(z.boolean().optional().catch(undefined)
+    .describe("true archives a company that was created by mistake: it leaves the lists and keeps its history. false restores it. While people are linked it isn't archived: archived is false in the answer, and linkedPeople names them. A new shared job or link there restores it.")),
+  archiveReason: namedWhenDropped(z.string().trim().optional().catch(undefined).describe("Why, with archived: true. Kept in the company's activities.")),
 });
 
 export const orgPatchSchema = orgUpdateFieldsSchema.extend({

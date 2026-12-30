@@ -23,6 +23,7 @@ import {
 } from "@/lib/db/queries/contact-employments";
 import { logOrgActivity, listOrgTimeline } from "@/lib/db/queries/org-activities";
 import { checkRejection, describeRejection, logUnlinked, removeWorksAtEdges } from "@/lib/orgs/rejected-links";
+import { restoreOrgInUse, setOrgArchived } from "@/lib/orgs/archive";
 import { resolveSurvivingOrgId } from "@/lib/orgs/tombstone";
 import { isEvidenceAddress } from "@/lib/contacts/web-research-page-state";
 import {
@@ -40,7 +41,7 @@ import {
 import { checkOrgMailDomains } from "@/lib/contacts/email-verification/mail-domains";
 import { db } from "@/lib/db/client";
 import { withoutNote } from "@/lib/db/import-notes";
-import { contactEmailCandidates, contactEmployments, orgs } from "@/lib/db/schema";
+import { contactEmailCandidates, contactEmployments, graphEdges, orgs } from "@/lib/db/schema";
 import { and, eq, inArray } from "drizzle-orm";
 import { listOrgIdentities, upsertOrgIdentity } from "@/lib/db/queries/org-identities";
 import { getLaunchById, listLaunches, toLaunchVariantSummary, upsertLaunch } from "@/lib/db/queries/launches";
@@ -562,21 +563,35 @@ export async function handleCreateOrg(input: z.infer<typeof createOrgSchema>) {
 }
 
 export async function handleUpdateOrg(input: z.infer<typeof updateOrgSchema>) {
-  const { orgId, workflowRunId, fieldSources, ...patch } = input;
+  const { orgId, workflowRunId, fieldSources, archived, archiveReason, includeLocalOnly, ...patch } = input;
   const fieldsUpdated = Object.entries(patch)
     .filter(([, value]) => value !== undefined)
     .map(([field]) => field);
   try {
-    const updated = updateOrg(orgId, patch, {
-      source: "agent",
-      tag: workflowRunId ? "agent:enrich_org" : "agent:update_org",
-      workflowRunId,
-      fieldSources,
+    const [updated, archive] = db.transaction(() => {
+      const org = updateOrg(orgId, patch, {
+        source: "agent",
+        tag: workflowRunId ? "agent:enrich_org" : "agent:update_org",
+        workflowRunId,
+        fieldSources,
+      });
+      return [org, org && archived !== undefined
+        ? setOrgArchived(orgId, { archived, reason: archiveReason, showPrivate: includeLocalOnly ?? false }, { source: "agent:update_org", workflowRunId })
+        : undefined] as const;
     });
     if (!updated) throw new AgentToolError("NOT_FOUND", "Company not found");
+    const linked = archive?.linkedPeople ?? [];
+    const warnings = [
+      ...(linked.length > 0 ? [`archived not stored: ${linked.length} linked ${linked.length === 1 ? "person" : "people"}. Remove each with unlink_contact_from_org and a reason first.`] : []),
+      ...(archive?.mergedInto && !archived ? [`archived not stored: the company was merged into ${archive.mergedInto}`] : []),
+      ...(archiveReason && !archived ? ["archiveReason not stored: it needs archived: true"] : []),
+    ];
     return {
       org: updated.scope === "local_only" ? redactPrivateOrg(orgId) : getOrgDTO(orgId)!,
-      fieldsUpdated,
+      fieldsUpdated: archive && archive.archived === archived && !archive.mergedInto ? [...fieldsUpdated, "archived"] : fieldsUpdated,
+      ...(archive ? { archived: archive.archived } : {}),
+      ...(linked.length > 0 ? { linkedPeople: linked } : {}),
+      ...(warnings.length > 0 ? { warnings } : {}),
     };
   } catch (error) {
     if (error instanceof OrgValidationError) {
@@ -679,7 +694,8 @@ export async function handleUpsertEdge(input: z.infer<typeof upsertEdgeSchema>) 
     );
   }
 
-  const rejectedCompany = input.edgeType === "works_at" && input.srcType === "contact" && input.dstType === "org"
+  const isLinkToCompany = input.edgeType === "works_at" && input.srcType === "contact" && input.dstType === "org";
+  const rejectedCompany = isLinkToCompany
     ? checkRejection({ contactId: input.srcId, orgId: input.dstId }, { showPrivate: input.includeLocalOnly ?? false })
     : undefined;
   if (rejectedCompany) {
@@ -706,9 +722,18 @@ export async function handleUpsertEdge(input: z.infer<typeof upsertEdgeSchema>) 
     source: contactRelationship && ["connected_to", "follows"].includes(input.edgeType)
       ? "agent:upsert_edge" : input.source ?? "agent",
   };
+  // What a repeated call doesn't change is no news for an archived company.
+  const readLink = () => JSON.stringify(db.select({
+    scope: graphEdges.scope, weight: graphEdges.weight, properties: graphEdges.properties, more: graphEdges.propertiesPrivate, source: graphEdges.source,
+  }).from(graphEdges).where(and(
+    eq(graphEdges.edgeType, input.edgeType), eq(graphEdges.srcType, input.srcType), eq(graphEdges.srcId, input.srcId),
+    eq(graphEdges.dstType, input.dstType), eq(graphEdges.dstId, input.dstId),
+  )).get());
+  const before = isLinkToCompany ? readLink() : undefined;
   const edge = contactRelationship && input.edgeType === "connected_to"
     ? upsertContactConnection(input.srcId, input.dstId, { ...edgeInput, preservePrivate: left !== undefined })
     : upsertGraphEdge(edgeInput);
+  if (isLinkToCompany && edge.scope === "shared" && readLink() !== before) restoreOrgInUse(input.dstId, "Somebody was linked", { source: "agent:upsert_edge" });
   // The source is this tool's own unless the call names one.
   const kept = (left ?? []).filter((field) => field !== "source" || input.source !== undefined);
   if (input.scope === "shared" && edge.scope === "local_only") kept.push("scope");

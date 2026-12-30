@@ -79,7 +79,7 @@ type PeopleView = { employment: "current" | "former" | "all"; sort: "strength" |
 type LinkForm = { contactId: string; contactQuery: string; contactResults: { id: string; name: string }[]; title: string };
 const EMPTY_LINK_FORM: LinkForm = { contactId: "", contactQuery: "", contactResults: [], title: "" };
 
-export function CompanyPeopleTable({ orgId, companyName, people: initialPeople }: { orgId: string; companyName: string; people: OrgPersonRow[] }) {
+export function CompanyPeopleTable({ orgId, companyName, people: initialPeople, onLinked }: { orgId: string; companyName: string; people: OrgPersonRow[]; onLinked?: () => void }) {
   const [people, setPeople] = useState(initialPeople);
   const [{ employment, sort }, setView] = useState<PeopleView>({ employment: "all", sort: "strength" });
   const [{ contactId, contactQuery, contactResults, title }, setForm] = useState(EMPTY_LINK_FORM);
@@ -123,6 +123,7 @@ export function CompanyPeopleTable({ orgId, companyName, people: initialPeople }
         const person = await response.json() as OrgPersonRow;
         setPeople((rows) => [...rows.filter((row) => row.employment.id !== person.employment.id), person]);
         setForm(EMPTY_LINK_FORM); setMessage(response.status === 200 ? "This person is linked already. Nothing was changed." : "Person linked.");
+        onLinked?.();
       } else {
         const body = await response.json().catch(() => ({}));
         setMessage(typeof body.error === "string" ? body.error : "Person could not be linked.");

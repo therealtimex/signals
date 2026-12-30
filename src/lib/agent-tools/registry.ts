@@ -865,7 +865,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   },
   update_org: {
     name: "update_org",
-    description: "Update editable company profile fields with agent or enrichment provenance.",
+    description: "Update editable company profile fields with agent or enrichment provenance. archived: true with archiveReason archives a company that was created by mistake, once nobody is linked to it; archived: false restores it. The answer's archived says how it is now.",
     category: "graph",
     schema: updateOrgSchema,
     parameters: zodToParameters(updateOrgSchema),
