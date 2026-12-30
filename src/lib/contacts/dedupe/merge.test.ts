@@ -26,6 +26,7 @@ import {
   embeddings,
   graphEdges,
   interactions,
+  orgs,
   tasks,
 } from "@/lib/db/schema";
 import { resetCoreTables } from "@/test/db";
@@ -517,6 +518,30 @@ describe("mergeContacts", () => {
         .where(eq(contactEmployments.contactId, primary.id))
         .all(),
     ).toHaveLength(2);
+  });
+
+  it.each([
+    ["a shared job, beside a private one at the same company", "shared", "local_only", "Acme", true],
+    ["a private job, beside a shared one at the same company", "local_only", "shared", "Acme", true],
+    ["a shared job, beside a private one at another company", "shared", "local_only", "Birch", true],
+    ["a private job, beside a shared one at another company", "local_only", "shared", "Birch", true],
+    ["a shared job, beside a shared one at a private company", "shared", "shared", "Cellar", true],
+    ["a private job, beside a shared one at a private company", "local_only", "shared", "Cellar", false],
+    ["a shared job, beside a shared one at another company", "shared", "shared", "Birch", false],
+    ["a private job, beside a private one at another company", "local_only", "local_only", "Birch", false],
+  ] as const)("keeps the current job of the contact that stays: %s", (_, kept, other, company, staysCurrent) => {
+    const [primary, secondary] = [createContact({ name: "Ida" }).id, createContact({ name: "Ida" }).id];
+    const at = (name: string) => createOrg({ name, source: "test" }).id;
+    const acme = at("Acme");
+    createContactEmployment({ contactId: primary, orgId: acme, title: "Cook", scope: kept, source: "test" });
+    const moved = createContactEmployment({ contactId: secondary, orgId: company === "Acme" ? acme : at(company), title: "Cook", scope: other, source: "test" }).id;
+    db.update(orgs).set({ scope: "local_only" }).where(eq(orgs.name, "Cellar")).run();
+
+    mergeContacts({ primaryContactId: primary, secondaryContactIds: [secondary] });
+
+    const jobs = db.select().from(contactEmployments).where(eq(contactEmployments.contactId, primary)).all();
+    expect(jobs).toHaveLength(2);
+    for (const { id, isCurrent } of jobs) expect(isCurrent).toBe(id !== moved || staysCurrent);
   });
 
   it.each([["shared", "local_only"], ["local_only", "shared"]] as const)("keeps a shared and a private job at one company apart (kept: %s, other: %s)", (kept, other) => {

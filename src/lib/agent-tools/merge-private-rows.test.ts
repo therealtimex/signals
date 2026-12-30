@@ -11,8 +11,10 @@ import { upsertGraphEdge } from "@/lib/db/queries/graph";
 import { logInteraction } from "@/lib/db/queries/interactions";
 import { upsertNiche } from "@/lib/db/queries/niches";
 import { logOrgActivity } from "@/lib/db/queries/org-activities";
+import { createMediaAttachment } from "@/lib/db/queries/media-attachments";
+import { createMediaAsset } from "@/lib/db/queries/media";
 import { createOrg } from "@/lib/db/queries/orgs";
-import { contactEmailCandidates, contactPersonas, contactRunbooks, orgs } from "@/lib/db/schema";
+import { contactEmailCandidates, contactPersonas, contactRunbooks, embeddings, orgs } from "@/lib/db/schema";
 import { resetCoreTables } from "@/test/db";
 
 type Scope = "shared" | "local_only";
@@ -33,6 +35,12 @@ const email = (contactId: string, value: string, scope: Scope) =>
 function candidate(contactId: string, orgId: string, address: string) {
   db.insert(contactEmailCandidates).values({ id: nanoid(), contactId, orgId, address, addressNormalized: address, confidence: "low", source: "test" }).run();
 }
+function file(parentType: "contact" | "org", parentId: string, scope: Scope) {
+  const { id } = createMediaAsset({ filename: `${scope}.pdf`, storagePath: nanoid(), mimeType: "application/pdf", fileSize: 1, scope });
+  createMediaAttachment({ mediaAssetId: id, parentType, parentId });
+}
+const vector = (nodeType: "contact" | "org", nodeId: string, scope: Scope, model: string = scope) =>
+  db.insert(embeddings).values({ id: nanoid(), nodeType, nodeId, model, dims: 1, vector: Buffer.alloc(4), contentHash: "h", scope }).run();
 
 beforeEach(() => resetCoreTables());
 
@@ -46,7 +54,10 @@ describe("merge_contacts", () => {
     job(other, hidden, "Chef");
     candidate(other, company("Cedar"), "ida@cedar.example");
     candidate(other, hidden, "ida@birch.example");
+    logOrgActivity({ orgId: hidden, contactId: other, activityType: "note", title: "At a private company", source: "test", scope: "shared" });
     for (const [index, scope] of SCOPES.entries()) {
+      file("contact", other, scope);
+      vector("contact", other, scope);
       email(other, `${scope}@example.com`, scope);
       logInteraction({ contactId: other, interactionType: "call", scope });
       logOrgActivity({ orgId: open, contactId: other, activityType: "note", title: scope, source: "test", dedupeKey: scope, scope });
@@ -64,9 +75,9 @@ describe("merge_contacts", () => {
   }
   const SHARED = {
     contactChannels: 1, contactEmailCandidates: 1, contactEmployments: 1, contactPersonas: 1, contactRunbooks: 1,
-    interactions: 1, orgActivities: 1, orgs: 1,
+    interactions: 1, orgActivities: 1, orgs: 1, embeddings: 1, mediaAttachments: 1,
   };
-  const ALL = { ...SHARED, contactChannels: 2, contactEmailCandidates: 2, contactEmployments: 3, contactPersonas: 2, contactRunbooks: 2, interactions: 2, orgActivities: 2, orgs: 2 };
+  const ALL = { ...SHARED, contactChannels: 2, contactEmailCandidates: 2, contactEmployments: 3, contactPersonas: 2, contactRunbooks: 2, interactions: 2, orgActivities: 3, orgs: 2, embeddings: 2, mediaAttachments: 2 };
 
   it("counts shared rows only", async () => {
     const { moved, dropped } = await invoke("merge_contacts", pair());
@@ -89,6 +100,25 @@ describe("merge_contacts", () => {
     for (const id of ids.slice(1)) email(id, "ida@example.com", "shared");
     const merge = await invoke("merge_contacts", { primaryContactId: ids[0], secondaryContactIds: ids.slice(1) });
     expect([merge.moved, merge.dropped]).toEqual(scope === "shared" ? [{}, { contactChannels: 2 }] : [{ contactChannels: 1 }, { contactChannels: 1 }]);
+  });
+
+  it.each(["contact", "org"] as const)("counts a vector that both have by the scopes of the two (%s)", async (type) => {
+    for (const [kept, other, moved, dropped] of [["shared", "shared", {}, { embeddings: 1 }], ["local_only", "shared", { embeddings: 1 }, {}], ["shared", "local_only", {}, {}]] as const) {
+      const ids = type === "contact" ? [person("Ida"), person("Ida B")] : [company(`Acme ${kept} ${other}`), company(`Acme ${kept} ${other} Inc`)];
+      for (const [index, scope] of [kept, other].entries()) vector(type, ids[index]!, scope, "one");
+      const merge = type === "contact"
+        ? await invoke("merge_contacts", { primaryContactId: ids[0], secondaryContactIds: [ids[1]] })
+        : await invoke("merge_orgs", { primaryOrgId: ids[0], secondaryOrgIds: [ids[1]], force: true });
+      expect([merge.moved, merge.dropped]).toEqual([moved, dropped]);
+    }
+  });
+
+  it.each(SCOPES)("counts a file that both have by its scope (%s)", async (scope) => {
+    const ids = [person("Ida"), person("Ida B")];
+    const { id: mediaAssetId } = createMediaAsset({ filename: "a.pdf", storagePath: nanoid(), mimeType: "application/pdf", fileSize: 1, scope });
+    for (const parentId of ids) createMediaAttachment({ mediaAssetId, parentType: "contact", parentId });
+    const { moved, dropped } = await invoke("merge_contacts", { primaryContactId: ids[0], secondaryContactIds: [ids[1]] });
+    expect([moved, dropped]).toEqual([{}, scope === "shared" ? { mediaAttachments: 1 } : {}]);
   });
 
   it("doesn't count a private address that goes because of an equal one", async () => {
@@ -114,6 +144,8 @@ describe("merge_orgs", () => {
     const jobs = Object.fromEntries(SCOPES.map((scope) => {
       const [ida, bo] = [person(`Ida ${scope}`), person(`Bo ${scope}`)];
       job(ida, kept, "Cook", scope);
+      file("org", other, scope);
+      vector("org", other, scope);
       logInteraction({ contactId: ida, orgId: other, interactionType: "call", scope });
       logOrgActivity({ orgId: other, activityType: "note", title: scope, source: "test", scope });
       upsertGraphEdge({ srcType: "org", srcId: other, dstType: "org", dstId: company(`Partner ${scope}`), edgeType: "supplies", scope });
@@ -127,7 +159,7 @@ describe("merge_orgs", () => {
   it.each([true, false])("counts and plans shared rows only (dry run: %s)", async (dryRun) => {
     const { input, jobs } = pair();
     const answer = await invoke("merge_orgs", { ...input, dryRun });
-    expect(answer.moved).toMatchObject({ contactEmployments: 1, interactions: 1, orgActivities: 1, contactEmailCandidates: 1 });
+    expect(answer.moved).toMatchObject({ contactEmployments: 1, interactions: 1, orgActivities: 1, contactEmailCandidates: 1, embeddings: 1, mediaAttachments: 1 });
     expect(answer.dropped).toMatchObject({ contactEmployments: 1 });
     expect(plan(answer)).toEqual(Object.values(jobs.shared!).sort());
     expect(answer.redacted).toBeUndefined();
@@ -136,7 +168,7 @@ describe("merge_orgs", () => {
   it.each([true, false])("counts and plans private rows, too, for a caller who asks for them (dry run: %s)", async (dryRun) => {
     const { input, jobs } = pair();
     const answer = await invoke("merge_orgs", { ...input, dryRun, includeLocalOnly: true });
-    expect(answer.moved).toMatchObject({ contactEmployments: 2, interactions: 2, orgActivities: 2, contactEmailCandidates: 1 });
+    expect(answer.moved).toMatchObject({ contactEmployments: 2, interactions: 2, orgActivities: 2, contactEmailCandidates: 1, embeddings: 2, mediaAttachments: 2 });
     expect(answer.dropped).toMatchObject({ contactEmployments: 2 });
     expect(plan(answer)).toEqual(SCOPES.flatMap((scope) => Object.values(jobs[scope]!)).sort());
   });
