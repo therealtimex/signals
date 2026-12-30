@@ -48,7 +48,7 @@ function mockImportFetch() {
       ok: true,
       json: async () => ({
         success: true,
-        result: { added: 2, updated: 0, skipped: 0, errors: [], rejectedCompanies: 1 },
+        result: { added: 2, updated: 0, skipped: 0, errors: [], rejectedCompanies: 1, linesWithoutName: [4] },
         totalRows: 2,
         source: "csv",
         workflowRunId: "run-123",
@@ -134,6 +134,7 @@ describe("ImportDialog", () => {
       skipped: 0,
       failed: 0,
       rejectedCompanies: 1,
+      linesWithoutName: [4],
       source: "csv",
       fileName: "Connections.csv",
       workflowRunId: "run-123",
