@@ -470,7 +470,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   merge_contacts: {
     name: "merge_contacts",
     description:
-      "Merge duplicate contacts into a surviving primary: re-link identities, channels, employments, interactions, tasks, and content, then archive each secondary with merged_into_contact_id set. Idempotent — replaying a merge reports already_merged. Pass options.dryRun to preview. Many interactions and runbooks are private, so without includeLocalOnly: true their numbers are often lower or missing; the merge moves them all the same.",
+      "Merge duplicate contacts into a surviving primary: re-link identities, channels, employments, interactions, tasks, and content, then archive each secondary with merged_into_contact_id set. Idempotent — replaying a merge reports already_merged. Pass options.dryRun to preview. Many interactions, runbooks and files are private, so without includeLocalOnly: true their numbers are often lower or missing; the merge moves them all the same.",
     category: "contacts",
     schema: mergeContactsSchema,
     parameters: zodToParameters(mergeContactsSchema),

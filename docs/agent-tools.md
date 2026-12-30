@@ -1107,11 +1107,12 @@ also has companies where a member of the niche has a current job.
   runbooks move to the survivor (`moved.contactRunbooks`); where both have an active runbook for a
   goal, the survivor's stays active and the other moves as `superseded`. `merge_contacts` and
   `merge_orgs` report these as `moved` and `dropped`. Unless the call has `includeLocalOnly: true`, these numbers and
-  `plan.employments` have shared rows only, also in a dry run. Many interactions and runbooks are private, such as an interaction that
+  `plan.employments` have shared rows only, also in a dry run. Many interactions, runbooks and files are private, such as an interaction that
   `log_interaction` saves without `scope: "shared"`, so without the flag their numbers are often lower or missing; the merge moves them all the same.
   Rows left on a record merged by an earlier release stay with that archived record. When a merge of companies moves an edge of a type that
   `query_graph` leaves out with a private company, the edge itself is private afterwards if one of the two was. `works_at` follows the jobs instead, if the contact has one there. A job that a merge moves from a private company to a shared one is private
-  afterwards, and a merge of companies or contacts never makes one job of a shared and a private one. Archiving a contact removes its edges, except private
+  afterwards, and a merge of companies or contacts never makes one job of a shared and a private one. In a merge of contacts, a current
+  job becomes a former one only because of a current job of its own kind, shared or private; one at a private company counts as private. Archiving a contact removes its edges, except private
   connections (`connected_to`) with people, whoever they are. The `relationship` edge (stage, warmth, notes), event roles and niche memberships go too. Unarchiving does not restore them,
   except the links to the employers in the contact's stored jobs, which come back at once. While the contact is archived, a sync or
   an import writes no link of it. After that, the next one from X that brings the contact writes new links for
