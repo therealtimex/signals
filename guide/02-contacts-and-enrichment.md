@@ -217,7 +217,7 @@ Deduplication works best as two habits rather than one big cleanup:
    undone. An installed Signals doesn't run this cleanup by itself.
 
 For companies, the **Deduplicate & Merge Companies** agent finds duplicates in a conversation and merges those that you confirm. When it lists two companies
-that are different ones, tell it so: it marks the two, and they aren't suggested again.
+that are different ones, tell it so: it marks the two, and they normally aren't suggested again.
 
 ## Events
 

@@ -409,9 +409,12 @@ describe("mergeOrgs", () => {
       const [kept, other] = orgsNamed("Acme", "Acme Bakery") as [string, string];
       mark(kept, other, properties);
       expect(merge([kept, other], { dryRun: true })).toEqual([named()]);
-      // The other direction has a reason.
+      // The other direction has a reason, and counts whether it is the older mark or the newer one.
       mark(other, kept, { reason: "Two owners" });
-      expect(merge([kept, other], { dryRun: true })).toEqual([named(": Two owners")]);
+      for (const createdAt of [0, 4102444800]) {
+        db.update(graphEdges).set({ createdAt }).where(eq(graphEdges.srcId, other)).run();
+        expect(merge([kept, other], { dryRun: true })).toEqual([named(": Two owners")]);
+      }
     });
   });
 

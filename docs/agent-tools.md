@@ -1422,9 +1422,9 @@ changed, 409 for the conflict. The person's `emailStatus` comes from shared addr
 {"tool":"upsert_edge","input":{"srcType":"org","srcId":"<org id>","dstType":"org","dstId":"<other org id>","edgeType":"distinct_from","properties":{"reason":"Two bakeries in two cities"}}}
 ```
 
-- One link is enough, in either direction. `find_duplicate_orgs` then doesn't suggest the pair. Each of the two is still
+- One link is enough, in either direction. `find_duplicate_orgs` then normally doesn't suggest the pair. Each of the two is still
   suggested with other companies.
-- A mark doesn't stop `merge_orgs`. When it merges the two, its `detail` for the company names the mark and its reason,
+- A mark doesn't stop `merge_orgs`. When it merges the two, its `detail` for the company normally names the mark and its reason,
   also with `dryRun`, so show it to the user before you merge. The merge removes the link.
 - When one of the two is merged into a third company, the link moves along to the company that is kept, unless that
   one has the same link in the same direction already; then its own stays, with its own reason. Mark the two

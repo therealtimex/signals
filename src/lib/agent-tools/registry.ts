@@ -452,7 +452,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   find_duplicate_orgs: {
     name: "find_duplicate_orgs",
     description:
-      "Scan organizations for duplicate records. Tier 1 is an identical suffix-stripped name, tier 2 is one name containing the other. Read-only, and tier 2 is suggestive rather than certain — a venture arm, division or regional subsidiary can contain its parent's name without being the same entity, so review before merging. When two are different companies, store it with upsert_edge: edgeType distinct_from from one to the other, and the reason in properties.reason. The pair is then not suggested, and when merge_orgs merges the two, also with dryRun, its detail names the mark and its reason. Shared domains and platform identities are not checked because the write path already rejects them.",
+      "Scan organizations for duplicate records. Tier 1 is an identical suffix-stripped name, tier 2 is one name containing the other. Read-only, and tier 2 is suggestive rather than certain — a venture arm, division or regional subsidiary can contain its parent's name without being the same entity, so review before merging. When two are different companies, store it with upsert_edge: edgeType distinct_from from one to the other, and the reason in properties.reason. The pair is then normally not suggested, and when merge_orgs merges the two, also with dryRun, its detail normally names the mark and its reason. Shared domains and platform identities are not checked because the write path already rejects them.",
     category: "contacts",
     schema: findDuplicateOrgsSchema,
     parameters: zodToParameters(findDuplicateOrgsSchema),
