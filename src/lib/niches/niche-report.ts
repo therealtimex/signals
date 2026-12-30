@@ -8,6 +8,7 @@ import { CONTACT_FIT_TIER_ENUM } from "@/lib/contact-fit";
 import { db } from "@/lib/db/client";
 import { defaultContactListVisibilityWhere } from "@/lib/db/contact-list-visibility";
 import { CONTACT_GAPS, contactLacks, contactTagsSql, isTag, ORG_GAPS, orgLacks, storedTag } from "@/lib/db/missing-values";
+import { isListedOrg } from "@/lib/db/org-list-visibility";
 import { getNicheById } from "@/lib/db/queries/niches";
 import { contactEmployments, contactIdentities, contacts, graphEdges, niches, orgs } from "@/lib/db/schema";
 import type { NicheLink } from "@/lib/niches/links";
@@ -36,15 +37,15 @@ export function readShownNiche({ nicheId, includeLocalOnly }: NicheScope) {
 }
 
 /** Merged companies are archived. A last read has this condition too: a company can change between two groups. */
-export const shownOrgs = (includeLocalOnly: boolean | undefined) => and(
+export const shownOrgs = (includeLocalOnly: boolean | undefined, includeArchived = false) => and(
   includeLocalOnly ? undefined : eq(orgs.scope, "shared"),
-  sql`json_extract(${orgs.metadata}, '$.archived') IS NOT 1`,
+  isListedOrg(includeArchived),
 );
 
 /** The companies of a niche that the caller may see, each once, with how it belongs to the niche. */
-export async function readNicheCompanies(scope: NicheScope): Promise<Map<string, NicheLink[]>> {
+export async function readNicheCompanies(scope: NicheScope, includeArchived = false): Promise<Map<string, NicheLink[]>> {
   const { nicheId, includeLocalOnly } = scope;
-  const shown = shownOrgs(includeLocalOnly);
+  const shown = shownOrgs(includeLocalOnly, includeArchived);
   const links = new Map<string, NicheLink[]>();
   // From the memberships of this one niche, as in `contactGroupsOf`.
   for (const { id } of db.all<{ id: string }>(sql`

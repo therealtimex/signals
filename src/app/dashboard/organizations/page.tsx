@@ -1,7 +1,7 @@
 import { listNicheChoices } from "@/lib/db/queries/niches";
-import { listOrgsWithContactCounts, listOrgTags } from "@/lib/db/queries/orgs";
+import { listOrgs, listOrgsWithContactCounts, listOrgTags } from "@/lib/db/queries/orgs";
 import { readNicheCompanies, readShownNiche } from "@/lib/niches/niche-report";
-import { parseOrgListFilters, type OrgListParams } from "@/lib/orgs/org-list-filters";
+import { orgListHasFilters, parseOrgListFilters, type OrgListParams } from "@/lib/orgs/org-list-filters";
 import { pageOrLast, parsePaginationParams } from "@/lib/pagination";
 import { OrganizationListClient } from "./organization-list-client";
 
@@ -13,12 +13,13 @@ export default async function OrganizationsPage({
   const params = await searchParams;
   const { page: asked, pageSize } = parsePaginationParams({ page: [params.page].flat()[0] });
   const filters = parseOrgListFilters(params);
-  const { nicheId, link, tags, excludeTags, missing, ...others } = filters;
+  const { nicheId, link, tags, excludeTags, missing, archived: includeArchived, ...others } = filters;
   // The same companies as query_orgs lists for a niche. A private niche has none here, like an unknown one.
-  const ids = nicheId ? [...(await readNicheCompanies({ nicheId }))].flatMap(([id, links]) => (link && !links.includes(link) ? [] : [id])) : undefined;
+  const ids = nicheId ? [...(await readNicheCompanies({ nicheId }, includeArchived))].flatMap(([id, links]) => (link && !links.includes(link) ? [] : [id])) : undefined;
 
   const { page, data, total } = pageOrLast(asked, pageSize, (page) => listOrgsWithContactCounts({
     ...others,
+    includeArchived,
     page,
     pageSize,
     ...(tags.length ? { tags } : {}),
@@ -42,7 +43,8 @@ export default async function OrganizationsPage({
         pageSize={pageSize}
         filters={filters}
         nicheName={nicheId ? readShownNiche({ nicheId })?.name : undefined}
-        tagOptions={listOrgTags()}
+        isAllArchived={total === 0 && !orgListHasFilters(filters) && listOrgs({ includeArchived: true, pageSize: 1 }).total > 0}
+        tagOptions={listOrgTags(includeArchived)}
         nicheOptions={listNicheChoices()}
       />
     </div>

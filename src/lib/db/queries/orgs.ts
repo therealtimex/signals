@@ -3,6 +3,7 @@ import { worksAtLinkedSql } from "@/lib/db/works-at-current";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import { carriesNoTagOf, carriesTag, isTag, orgLacks, orgTagsSql, storedTag, type OrgGap } from "@/lib/db/missing-values";
+import { isListedOrg } from "@/lib/db/org-list-visibility";
 import { prepareOnce } from "@/lib/db/prepare-once";
 import { contacts, graphEdges, orgDomains, orgs } from "@/lib/db/schema";
 import { normalizeOrgName, orgDedupeKey } from "@/lib/db/backfills/org-names";
@@ -126,6 +127,8 @@ export function listOrgs(opts?: {
   page?: number;
   pageSize?: number;
   includeLocalOnly?: boolean;
+  /** Also the companies that somebody archived. */
+  includeArchived?: boolean;
   stage?: Org["accountStage"];
   owner?: string;
   followed?: boolean;
@@ -151,9 +154,7 @@ export function listOrgs(opts?: {
     conditions.push(eq(orgs.scope, "shared"));
   }
 
-  // A merged-away org keeps its row as a tombstone and its name as an alias, but it is not a
-  // company anyone should browse (ADR-445-3).
-  conditions.push(sql`json_extract(${orgs.metadata}, '$.archived') IS NOT 1`);
+  conditions.push(isListedOrg(opts?.includeArchived));
 
   if (opts?.search) {
     const term = `%${opts.search}%`;
@@ -211,10 +212,10 @@ export function listOrgs(opts?: {
 }
 
 /** Every tag of the companies that the Companies page lists, without its outer spaces, each once and by name. */
-export function listOrgTags(): string[] {
+export function listOrgTags(includeArchived = false): string[] {
   return db.all<{ tag: string }>(sql`
     SELECT DISTINCT ${storedTag} AS tag FROM ${orgs}, json_each(${orgTagsSql})
-    WHERE ${orgs.scope} = 'shared' AND json_extract(${orgs.metadata}, '$.archived') IS NOT 1 AND ${isTag}`)
+    WHERE ${orgs.scope} = 'shared' AND ${isListedOrg(includeArchived)} AND ${isTag}`)
     .map(({ tag }) => tag).sort((a, b) => a.localeCompare(b, "en"));
 }
 

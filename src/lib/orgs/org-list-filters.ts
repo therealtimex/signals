@@ -21,6 +21,8 @@ export type OrgListFilters = {
   /** Only with a niche. */
   link?: (typeof ORG_NICHE_LINKS)[number];
   missing?: "domain";
+  /** Also lists the companies that somebody archived. It isn't a filter: "Clear filters" leaves it. */
+  archived?: boolean;
 };
 export type OrgListFilterChip = { id: string; label: string; key: "tags" | "excludeTags" | "niche" | "link" | "missing"; value: string };
 
@@ -41,6 +43,7 @@ export function parseOrgListFilters(params: OrgListParams): OrgListFilters {
     nicheId: first(params.niche),
     link: first(params.niche) ? oneOf(ORG_NICHE_LINKS, first(params.link)) : undefined,
     missing: oneOf(["domain"], first(params.missing)),
+    archived: first(params.archived) === "true",
   };
 }
 
