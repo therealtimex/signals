@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { PLATFORM_ENUM } from "@/lib/db/platforms";
+import { isPlatformAccountTaken, PLATFORM_ACCOUNT_TAKEN } from "@/lib/db/identity-claims";
 import { publicIdentity } from "@/lib/db/identity-profile-values";
 import { getContactById, recalcEnrichment } from "@/lib/db/queries/contacts";
 import { createIdentity, listIdentitiesByContact } from "@/lib/db/queries/identities";
@@ -57,6 +58,9 @@ export async function POST(
   } catch (error) {
     if (error instanceof z.ZodError) {
       return NextResponse.json({ error: error.errors }, { status: 400 });
+    }
+    if (isPlatformAccountTaken(error)) {
+      return NextResponse.json({ error: PLATFORM_ACCOUNT_TAKEN }, { status: 409 });
     }
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }

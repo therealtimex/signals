@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -27,6 +27,10 @@ import type { ContactIdentity } from "@/lib/db/types";
 import { PlatformMark } from "@/components/platform-mark";
 import { CRM_IDENTITY_PLATFORMS, platformLabels } from "@/lib/contact-identity-draft";
 import type { Platform } from "@/lib/db/platforms";
+import { isGatewayError, isSignalsThere } from "@/lib/is-signals-there";
+import { SIGNALS_UNREACHABLE, saveErrorMessage } from "@/lib/save-error-message";
+
+const emptyForm = { platform: "x" as Platform, platformUserId: "", platformHandle: "", platformUrl: "" };
 
 interface IdentitiesSectionProps {
   contactId: string;
@@ -50,30 +54,59 @@ export function IdentitiesSection({
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [adding, setAdding] = useState(false);
-  const [form, setForm] = useState({
-    platform: "x" as Platform,
-    platformUserId: "",
-    platformHandle: "",
-    platformUrl: "",
-  });
+  const [error, setError] = useState<string | null>(null);
+  const [form, setForm] = useState(emptyForm);
+  /** Changes whenever the form opens or closes, so a request can tell its own form from a later one. */
+  const formNumber = useRef(0);
+  const isOpen = useRef(false);
+  /** A request got no answer, so the account can be there although the page doesn't show it. */
+  const isUnanswered = useRef(false);
+
+  async function loadAfterNoAnswer() {
+    if (!(await isSignalsThere()) || isOpen.current || !isUnanswered.current) return;
+    isUnanswered.current = false;
+    router.refresh();
+  }
 
   async function handleAdd() {
     if (!form.platformUserId) return;
+    const sentForm = formNumber.current;
+    const isStillOpen = () => formNumber.current === sentForm;
     setAdding(true);
+    setError(null);
     try {
       const res = await fetch(`/api/contacts/${contactId}/identities`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(form),
       });
+      if (isGatewayError(res.status)) throw new Error("No answer from Signals");
       if (res.ok) {
-        setOpen(false);
-        setForm({ platform: "x", platformUserId: "", platformHandle: "", platformUrl: "" });
+        isUnanswered.current = false;
+        if (isStillOpen()) handleOpenChange(false);
+        // The account that was sent goes, not one that was typed since.
+        setForm((shown) => (shown === form ? emptyForm : shown));
         router.refresh();
+      } else {
+        const message = saveErrorMessage(await res.json().catch(() => null), "add the account");
+        if (isStillOpen()) setError(message);
       }
+    } catch {
+      isUnanswered.current = true;
+      if (isStillOpen()) setError(SIGNALS_UNREACHABLE);
+      else if (!isOpen.current) void loadAfterNoAnswer();
     } finally {
-      setAdding(false);
+      if (isStillOpen()) setAdding(false);
     }
+  }
+
+  function handleOpenChange(nextOpen: boolean) {
+    formNumber.current += 1;
+    isOpen.current = nextOpen;
+    if (!nextOpen && isUnanswered.current) void loadAfterNoAnswer();
+    setOpen(nextOpen);
+    setAdding(false);
+    setError(null);
   }
 
   async function handleDelete(identityId: string) {
@@ -96,7 +129,7 @@ export function IdentitiesSection({
             {description ? <p className="text-sm text-muted-foreground">{description}</p> : null}
           </div>
         ) : null}
-        <Dialog open={open} onOpenChange={setOpen}>
+        <Dialog open={open} onOpenChange={handleOpenChange}>
           <DialogTrigger asChild>
             <Button size="sm" variant="outline">
               <Plus className="mr-2 h-4 w-4" />
@@ -158,6 +191,11 @@ export function IdentitiesSection({
                   placeholder="https://..."
                 />
               </div>
+              {error ? (
+                <p role="alert" className="text-sm text-destructive">
+                  {error}
+                </p>
+              ) : null}
               <Button onClick={handleAdd} disabled={adding || !form.platformUserId}>
                 {adding ? "Adding..." : "Add Identity"}
               </Button>

@@ -1,5 +1,6 @@
 "use client";
 
+import { useRef } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -66,16 +67,13 @@ export function ContactForm({
     onChange({ [field]: value });
   }
 
+  /** Both names as they are in the form now, without the spaces around them. */
+  const names = useRef({ firstName: defaultValues?.firstName?.trim() ?? "", lastName: defaultValues?.lastName?.trim() ?? "" });
+
   function handleNameChange(field: "firstName" | "lastName", value: string) {
-    const other =
-      field === "firstName"
-        ? defaultValues?.lastName ?? ""
-        : defaultValues?.firstName ?? "";
-    const full =
-      field === "firstName"
-        ? [value, other].filter(Boolean).join(" ")
-        : [other, value].filter(Boolean).join(" ");
-    onChange({ [field]: value, name: full });
+    names.current = { ...names.current, [field]: value.trim() };
+    const { firstName, lastName } = names.current;
+    onChange({ [field]: names.current[field], name: [firstName, lastName].filter(Boolean).join(" ") });
   }
 
   return (

@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 
 import { describe, expect, it, vi } from "vitest";
-import { createElement } from "react";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ContactListClient } from "@/app/dashboard/contacts/contact-list-client";
 import type { ContactDTO } from "@/lib/db/queries/contact-dto";
@@ -17,7 +18,8 @@ vi.mock("next/link", () => ({
 }));
 
 vi.mock("@/components/add-contact-dialog", () => ({
-  AddContactDialog: () => createElement("button", { type: "button" }, "Add Contact"),
+  AddContactDialog: ({ onOpenChange }: { onOpenChange?: (open: boolean) => void }) =>
+    createElement("form", { onReset: () => onOpenChange?.(true), onSubmit: () => onOpenChange?.(false) }, "Add Contact"),
 }));
 
 vi.mock("@/components/pagination-controls", () => ({
@@ -68,6 +70,24 @@ const listContact = {
 } as unknown as ContactDTO;
 
 describe("ContactListClient", () => {
+  it("keeps the form of the empty list while it is open, also when a contact arrives", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    const show = (contacts: ContactDTO[]) => act(async () => root.render(createElement(ContactListClient, {
+      contacts, total: contacts.length, page: 1, pageSize: 25, filters: {}, provenanceTemplates: [], provenanceWorkflowRuns: [],
+    })));
+    await show([]);
+    const form = container.querySelector("form")!;
+    await act(async () => form.dispatchEvent(new Event("reset", { bubbles: true })));
+    await show([listContact]);
+    expect([container.contains(form), container.textContent!.includes("Trung Le")]).toEqual([true, false]);
+    await act(async () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect([container.contains(form), container.textContent!.includes("Trung Le")]).toEqual([false, true]);
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  });
+
   it("renders platform marks instead of raw slugs and drops empty company dashes", () => {
     const html = renderToStaticMarkup(
       createElement(ContactListClient, {
