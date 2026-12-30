@@ -553,7 +553,7 @@ identity columns, a row can carry:
   - An empty line, or a CSV row in which every cell is empty, isn't a row and isn't reported.
 - **A bad value in a row with a name**, such as an email address without `@`, refuses the whole file with exit 2 before any call. The
   message starts with the place: `line 5: …` in a CSV file, `row 3: …` in a JSON file.
-- **When the import stops** because the run given with `--workflow-run-id` can't be updated (exit 5), the rows after that place
+- **When the import stops** because the run given with `--workflow-run-id` can't be updated, the rows after that place
   are in `rows` and `mapping` with `outcome: "not_reached"`. Nothing was sent for them.
 - **Size.** One invocation takes up to 5,000 rows (a CLI guardrail; the server has no matching
   limit) and sends them in `--batch-size` chunks of up to 50. Without `--dedupe`, rows report

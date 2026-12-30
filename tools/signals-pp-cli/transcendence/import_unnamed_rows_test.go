@@ -258,6 +258,10 @@ func TestImportNamesTheLineBehindOtherTextAndOnlyTwenty(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantStrings(t, "LinkedIn rows", report.lines(), []string{"1 Ann Hill new create line 6", "2  no_name skip line 8"})
+	// Such a file has the name in two other columns.
+	if reason := report.Rows[1]["reason"]; reason != "the row has no name" {
+		t.Fatalf("reason = %v", reason)
+	}
 
 	report, err = runOnFile(t, newFakeSignals(t), writeImportFile(t, "contacts.csv", "Notes: mine,name\n\"two\nlines\",Ann Hill\ncall,\n"))
 	if err != nil {
