@@ -11,7 +11,8 @@ export function listPrivateValues(reportedContactId: string): PrivateValues {
   const contactId = resolveSurvivingContactId(reportedContactId);
   return readPrivateValues([
     // A name can have numbers of another kind in it, such as years.
-    ...(getContactById(contactId)?.name ?? "").split(/\s+(?=\+)/).filter((part) => withoutPrivateIdentifiers(part) !== part),
+    ...[...new Set([reportedContactId, contactId])].flatMap((id) =>
+      (getContactById(id)?.name ?? "").split(/\s*(?<![\p{L}\p{N}._%-])(?=\+)/u).filter((part) => withoutPrivateIdentifiers(part) !== part)),
     ...listContactChannels(contactId).map((channel) => channel.value),
     ...listIdentitiesByContact(contactId).flatMap((identity) =>
       isResearchPlatform(identity.platform) ? [] : [identity.platformHandle, identity.platformUserId, identity.platformUrl]),

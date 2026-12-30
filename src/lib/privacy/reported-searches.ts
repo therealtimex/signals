@@ -14,7 +14,9 @@ const DIGITS = /\p{Nd}(?:[\s\p{Pd}.()+/]{0,4}\p{Nd})*/gu;
 /** A web address in a text ends at a space or a quote, and without the marks that close the sentence. */
 const ADDRESS = /https?:\/\/[^\s<>"]*[^\s<>":;,.!?)\]}'’]/giu;
 /** What is one address as a whole, also with spaces and quotes in it: an entry of these fields, and what stands behind these errors. */
-const ADDRESS_FIELDS = new Set(["visitedUrls", "blockedUrls", "emailPagesVisited", "verifiedProfileUrls", "url"]);
+const ADDRESS_FIELD = /urls?$|^emailPagesVisited$/i;
+/** Also with a label of the agent before it, such as "Google: ". */
+const ADDRESS_ENTRY = /^(\s*(?:[a-z][\w .-]*:\s*)?)(https?:.*)$/is;
 const ADDRESS_ERROR = /^((?:source_blocked|auth_state_lost):\s*)(https?:.*)$/is;
 /** What the agent reports as opened. A page that it only found is no search of its own. */
 const OPENED_FIELDS = new Set(["visitedUrls", "blockedUrls", "emailPagesVisited", "errors"]);
@@ -32,7 +34,7 @@ function plainDigits(text: string): string {
   });
 }
 
-/** The email addresses and numbers in stored details of a contact. A number counts by its last eight digits, so the country code doesn't matter. */
+/** The email addresses and numbers in stored details of a contact. A number counts by its last eight digits, so the country code normally doesn't matter. */
 export function readPrivateValues(details: readonly (string | null | undefined)[]): PrivateValues {
   const emails = new Set<string>();
   const numbers = new Set<string>();
@@ -89,7 +91,7 @@ const SEARCH_ENGINE = new RegExp(`^(?:${[
   String.raw`(?:[a-z0-9-]+\.)*(?:bing\.com|duckduckgo\.com|search\.brave\.com|search\.yahoo\.com|qwant\.com|search\.naver\.com)`,
   String.raw`(?:(?:www|m)\.)?baidu\.com`,
 ].join("|")})$`);
-const SEARCH_PAGE = /[/?&]search(?:_query)?(?:[/?=&#]|$)/i;
+const SEARCH_PAGE = /[/?&]search(?:_query|\.[a-z]+)?(?:[/?=&#]|$)/i;
 const MESSENGER_HOSTS = [...IDENTITY_PLATFORM_HOSTS.whatsapp, ...IDENTITY_PLATFORM_HOSTS.telegram];
 
 /** A search engine, the search of any site, a login or CAPTCHA page on the way to one, or a messenger's page for a number. */
@@ -135,9 +137,9 @@ export function cutPrivateSearches<T>(report: T, values: PrivateValues): { repor
       hasSearch ||= isOpened && isSearch(address);
       return cutAddress(address, values);
     };
-    if (OTHER_ADDRESS.test(text) || (isAddress && URL.canParse(text))) return cutOne(text);
-    const [, error, address] = ADDRESS_ERROR.exec(text) ?? [];
-    return error && address ? error + cutOne(address) : text.replace(ADDRESS, cutOne);
+    if (OTHER_ADDRESS.test(text) || (isAddress && !/https?:/i.test(text) && URL.canParse(text))) return cutOne(text);
+    const [, before = "", address] = (isAddress ? ADDRESS_ENTRY : ADDRESS_ERROR).exec(text) ?? [];
+    return address && URL.canParse(address) ? before + cutOne(address) : text.replace(ADDRESS, cutOne);
   };
   const cut = (value: unknown, isAddress: boolean, isOpened: boolean): unknown => {
     if (typeof value === "string") return cutText(value, isAddress, isOpened);
@@ -146,10 +148,13 @@ export function cutPrivateSearches<T>(report: T, values: PrivateValues): { repor
     const names = new Map<string, number>();
     return Object.fromEntries(Object.entries(value).map(([key, entry]) => {
       const name = cutText(key, /^https?:/i.test(key), false);
-      // Two names can become the same: the second one gets a number, which normally keeps both entries.
-      const count = (names.get(name) ?? 0) + 1;
+      // Two names can become the same: the second one gets a number, so that no entry is lost.
+      let count = (names.get(name) ?? 0) + 1;
+      while (count > 1 && names.has(`${name} (${count})`)) count++;
       names.set(name, count);
-      return [count === 1 ? name : `${name} (${count})`, cut(entry, ADDRESS_FIELDS.has(key), isOpened || OPENED_FIELDS.has(key))];
+      const own = count === 1 ? name : `${name} (${count})`;
+      names.set(own, names.get(own) ?? 1);
+      return [own, cut(entry, ADDRESS_FIELD.test(key), isOpened || OPENED_FIELDS.has(key))];
     }));
   };
   return { report: cut(report, false, false) as T, hasSearch };

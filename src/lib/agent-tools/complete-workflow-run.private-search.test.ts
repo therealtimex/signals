@@ -96,8 +96,18 @@ describe("a reported search with the contact's own number or address", () => {
     expect(everything).not.toMatch(VALUE);
   });
 
-  it("reads the number in a name that has years, too", async () => {
-    const { person, runId } = setup("Robin 2019-2024 +1 555 010 0222");
+  it("notices a number that stood in the name of the merged contact alone", async () => {
+    const { person, runId } = setup("+1 555 010 0222");
+    mergeContacts({ primaryContactId: createContact({ name: "Robin Sample" }).id, secondaryContactIds: [person.id] });
+
+    const { run, errors } = await report(runId, person.id, { visitedUrls: [search("15550100222")] });
+
+    expect(errors).toEqual([CODE]);
+    expect(run.result).not.toMatch(VALUE);
+  });
+
+  it.each(["Robin 2019-2024 +1 555 010 0222", "Robin 2019-2024 (+1 555 010 0222)"])("reads the number and not the years in the name %s", async (name) => {
+    const { person, runId } = setup(name);
     expect((await report(runId, person.id, { visitedUrls: ["https://www.google.com/search?q=2019-2024"] })).errors).toEqual([]);
     expect((await report(runId, person.id, { visitedUrls: [search("15550100222")] })).errors).toEqual([CODE]);
   });
@@ -109,6 +119,31 @@ describe("a reported search with the contact's own number or address", () => {
 
     expect(errors).toEqual([CODE]);
     expect(run.result).not.toContain("news");
+  });
+
+  it.each([
+    ["visitedUrls", "Google: ", "https://www.google.com/search?q=15550100222"],
+    ["blockedUrls", "captcha:", "https://www.google.com/search?q=15550100222"],
+    ["visitedUrls", "view-source:", "https://www.google.com/search?q=15550100222"],
+    ["visitedUrls", "", "https://acme.example/search.php?q=15550100222"],
+    ["visitedUrls", "", "https://acme.example/search#q=15550100222"],
+  ])("notices an entry of %s that begins with \"%s\": %s", async (field, label, address) => {
+    const { person, runId } = setup("+1 555 010 0222");
+
+    const { run, errors } = await report(runId, person.id, { visitedUrls: [PROFILE], [field]: [label + address] });
+
+    expect(errors).toContain(CODE);
+    expect(JSON.parse(run.result!)).toMatchObject({ partial: true, [field]: [label + address.replace("15550100222", "removed").replace("#q=removed", "")] });
+  });
+
+  it("takes the value out of every field for addresses, with quotes and spaces, too", async () => {
+    const { person, runId } = setup("+1 555 010 0222");
+    const address = 'https://www.google.com/search?q="+1 555 010 0222"', cut = "https://www.google.com/search?q=removed";
+
+    const { run, errors } = await report(runId, person.id, { visitedUrls: [PROFILE], evidenceUrl: address, items: [{ sourceUrl: address, searchUrls: [address] }] });
+
+    expect(errors).toEqual([]);
+    expect(JSON.parse(run.result!)).toMatchObject({ evidenceUrl: cut, items: [{ sourceUrl: cut, searchUrls: [cut] }] });
   });
 
   it("takes the value out of the names of the report's own entries", async () => {

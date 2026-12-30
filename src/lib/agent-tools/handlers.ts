@@ -3166,7 +3166,7 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
     : null;
   if (privateValues) {
     const reported = cutPrivateSearches({ result: callbackResult, errors: input.errors, summary: input.summary }, privateValues);
-    // A name can be an address, too, so the old names go first.
+    // The names of the result's own entries can have the value, too.
     for (const key of Object.keys(callbackResult)) delete callbackResult[key];
     Object.assign(callbackResult, reported.report.result);
     reportedSummary = reported.report.summary;

@@ -17,8 +17,8 @@ describe("cutPrivateSearches (#743)", () => {
     google("robin@example.com"), google('"Robin@Example.COM" linkedin'), google("15550100333"), google("+1 555 010 0444"),
     "https://www.google.com/search?q=+1+555+010+0222&hl=en", "https://www.google.com/search?q=+1 555 010 0222", 'https://www.google.com/search?q="Robin Sample" (555) 010-0222 "Acme"', "https://www.google.com/search?q=Robin Sample robin@example.com&hl=en", "https://google.co.uk/search?q=robin@example.com",
     "https://duckduckgo.com/?q=robin%40example.com", "https://www.bing.com/search?q=15550100222", "https://search.brave.com/search?q=15550100222",
-    "https://www.baidu.com/s?wd=15550100222", "https://www.qwant.com/?q=15550100222", "https://search.naver.com/search.naver?query=15550100222", "https://google.com/?q=15550100222", "https://news.google.com/?q=15550100222",
-    "https://acme.example/search#q=15550100222", "https://x.com/search?q=15550100222", "https://www.linkedin.com/search/results/people/?keywords=robin%40example.com",
+    "https://www.baidu.com/s?wd=15550100222", "https://www.qwant.com/?q=15550100222", "https://search.naver.com/search.naver?query=15550100222", "https://m.search.naver.com/?query=15550100222", "https://google.com/?q=15550100222", "https://news.google.com/?q=15550100222",
+    "https://acme.example/search#q=15550100222", "https://acme.example/search.php?q=15550100222", "https://acme.example/search.html?q=robin@example.com", "https://x.com/search?q=15550100222", "https://www.linkedin.com/search/results/people/?keywords=robin%40example.com",
     "https://www.youtube.com/results?search_query=15550100222", "https://wa.me/15550100222", "https://api.whatsapp.com/send?phone=15550100222",
     `https://www.google.com/sorry/index?continue=${encodeURIComponent(google("+1 555 010 0222"))}`,
     `https://consent.google.com/ml?continue=${encodeURIComponent(google("robin@example.com"))}`,
@@ -43,6 +43,7 @@ describe("cutPrivateSearches (#743)", () => {
     ["https://calendar.google.com/calendar/embed?src=robin@example.com", "https://calendar.google.com/calendar/embed?src=removed"],
     ["https://docs.google.com/forms/d/abc/viewform?entry.1=robin%40example.com", "https://docs.google.com/forms/d/abc/viewform?entry.1=removed"],
     ["https://sites.google.com/view/15550100222", "https://sites.google.com/view/removed"],
+    ["https://acme.example/search-results?q=15550100222", "https://acme.example/search-results?q=removed"],
     ["https://accounts.google.com/signin?Email=robin@example.com", "https://accounts.google.com/signin?Email=removed"],
     ["https://contacts.google.com/15550100222", "https://contacts.google.com/removed"],
     ["https://acme.example/?robin%40example.com=1&page=2", "https://acme.example/?removed=removed&page=2"],
@@ -71,13 +72,27 @@ describe("cutPrivateSearches (#743)", () => {
     }
   });
 
-  it.each(["visitedUrls", "blockedUrls", "emailPagesVisited", "verifiedProfileUrls", "url"])("reads an entry of %s as one address, with its spaces and quotes", (field) => {
+  it.each(["visitedUrls", "blockedUrls", "emailPagesVisited", "verifiedProfileUrls", "url", "evidenceUrl", "searchUrls"])("reads an entry of %s as one address, with its spaces and quotes", (field) => {
     const address = 'https://acme.example/people?name="Robin Sample" +1 555 010 0222';
     expect(cutPrivateSearches({ [field]: address }, values).report).toEqual({ [field]: "https://acme.example/people?name=removed" });
   });
 
   it("takes the value out of an entry that is a mail or phone link, in any field", () => {
     expect(cutPrivateSearches({ links: ["mailto:robin@example.com", "tel:+15550100222"] }, values)).toEqual({ report: { links: ["mailto:removed", "tel:removed"] }, hasSearch: false });
+  });
+
+  it.each([
+    ["Google: https://www.google.com/search?q=15550100222", "Google: https://www.google.com/search?q=removed"],
+    ["view-source:https://www.google.com/search?q=15550100222", "view-source:https://www.google.com/search?q=removed"],
+    ['Search 2: https://www.google.com/search?q="Robin" +1 555 010 0222', "Search 2: https://www.google.com/search?q=removed"],
+    ["Searched https://www.google.com/search?q=15550100222", "Searched https://www.google.com/search?q=removed"],
+  ])("notices the opened search %s, with the agent's label before it", (entry, cut) => {
+    expect(cutPrivateSearches({ visitedUrls: [entry] }, values)).toEqual({ report: { visitedUrls: [cut] }, hasSearch: true });
+  });
+
+  it("keeps the words of an entry that is a text, and takes the value out of an address of another kind", () => {
+    const visitedUrls = ["Phone on https://acme.example/contact +1 555 010 0222", "ftp://acme.example/15550100222"];
+    expect(cutPrivateSearches({ visitedUrls }, values)).toEqual({ report: { visitedUrls: [visitedUrls[0], "ftp://acme.example/removed"] }, hasSearch: false });
   });
 
   it("takes the whole address behind the error for a blocked page or a lost login", () => {
@@ -91,6 +106,10 @@ describe("cutPrivateSearches (#743)", () => {
     const counts = { [google("15550100222")]: 3, [google("Robin Sample")]: 4, [google("robin@example.com")]: 5, "https://www.google.com/search?q=Robin +1 555 010 0222": 6 };
     const cut = "https://www.google.com/search?q=removed";
     expect(cutPrivateSearches({ counts }, values).report.counts).toEqual({ [cut]: 3, [google("Robin Sample")]: 4, [`${cut} (2)`]: 5, [`${cut} (3)`]: 6 });
+
+    const again = { [google("15550100222")]: 1, [google("robin@example.com")]: 2, [`${cut} (2)`]: 3 };
+    const before = { [`${cut} (2)`]: 3, [google("15550100222")]: 1, [google("robin@example.com")]: 2 };
+    for (const names of [again, before]) expect(Object.values(cutPrivateSearches({ names }, values).report.names).sort()).toEqual([1, 2, 3]);
   });
 
   it("goes through a whole report, and keeps the words around an address", () => {
