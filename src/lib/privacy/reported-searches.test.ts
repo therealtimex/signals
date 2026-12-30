@@ -76,6 +76,10 @@ describe("cutPrivateSearches (#743)", () => {
     expect(cutPrivateSearches({ [field]: address }, values).report).toEqual({ [field]: "https://acme.example/people?name=removed" });
   });
 
+  it("takes the value out of an entry that is a mail or phone link, in any field", () => {
+    expect(cutPrivateSearches({ links: ["mailto:robin@example.com", "tel:+15550100222"] }, values)).toEqual({ report: { links: ["mailto:removed", "tel:removed"] }, hasSearch: false });
+  });
+
   it("takes the whole address behind the error for a blocked page or a lost login", () => {
     const errors = ['source_blocked:https://www.google.com/search?q="Robin" +1 555 010 0222', "auth_state_lost: https://www.linkedin.com/login?session=Robin robin@example.com"];
     expect(cutPrivateSearches({ errors }, values)).toEqual({
