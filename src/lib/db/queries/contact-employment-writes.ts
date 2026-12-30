@@ -532,9 +532,9 @@ type EarlierCard = { department: string; title?: string };
 
 /**
  * Corrects what an earlier version stored for these cards, before they are compared with the jobs. A title that is the department of
- * a card (`isTitleFromDepartment`) becomes the one on that card, or the last one there. The only job without a title gets the last one when no
- * job there is current; `importTitle` is for that one. Nothing is changed beside a job of the same scope that has the right title: there would be
- * two equal jobs then. So the current job comes first. Returns the jobs as they are now.
+ * a card (`isTitleFromDepartment`) becomes the one on that card. The only job of an import without a title gets the last one there when no
+ * job there is current; `importTitle` is for that one. Only jobs of the same scope count, and nothing is changed beside one that has the right
+ * title: there would be two equal jobs then. So the current job comes first. Returns the jobs as they are now.
  */
 function correctTitles(stored: ContactEmployment[], titlesByOrg: Map<string, string[]>, earlierByOrg: Map<string, EarlierCard[]>, source: string): ContactEmployment[] {
   let jobs = stored;
@@ -553,12 +553,16 @@ function correctTitles(stored: ContactEmployment[], titlesByOrg: Map<string, str
       jobs = jobs.map((other) => (other.id === job.id ? { ...other, title } : other));
     };
     for (const job of here.toSorted((a, b) => Number(b.isCurrent) - Number(a.isCurrent))) {
-      const card = cards.findLast(({ department }) => department && hasTitle(job, department));
+      const title = cards.findLast((card) => card.title && card.department && hasTitle(job, card.department))?.title;
       // What is a title on another card there is one.
-      if (card && !titles.some((title) => hasTitle(job, title)) && canCorrectTitle(job, source)) write(job, card.title ?? last);
+      if (title && !titles.some((one) => hasTitle(job, one)) && canCorrectTitle(job, source)) write(job, title);
     }
-    const untitled = atCompany.filter((job) => !job.title);
-    if (untitled.length === 1 && !atCompany.some((job) => job.isCurrent) && canImportTitle(untitled[0]!, importedFrom(source))) write(untitled[0]!, last);
+    if (atCompany.some((job) => job.isCurrent)) continue;
+    const untitled = atCompany.filter((job) => !job.title && importedFrom(job.source));
+    for (const job of untitled) {
+      const isOnly = untitled.every((other) => other === job || other.scope !== job.scope);
+      if (isOnly && canImportTitle(job, importedFrom(source))) write(job, last);
+    }
   }
   return jobs === stored ? stored : readEmploymentsAsStored([stored[0]!.contactId]);
 }

@@ -118,6 +118,8 @@ const withoutNotesAndChanged = () => {
 
 const ALDER = ["ORG:Alder;Sales", "TITLE:Baker"];
 const BIRCH = ["ORG:Birch;IT", "TITLE:Driver"];
+/** Two more departments at Alder; the first card has no title. */
+const [SALES, NORTH] = [["ORG:Alder;Sales"], ["ORG:Alder;North", "TITLE:Buyer"]];
 /** The same without a department: 0.2.47 stores no title. */
 const [ALDER_ONLY, BIRCH_ONLY] = [["ORG:Alder", "TITLE:Baker"], ["ORG:Birch", "TITLE:Driver"]];
 
@@ -199,22 +201,40 @@ describe.each<[string, () => void]>([
   });
 
   it("becomes the title on the card with that department when there are two", () => {
-    const north = ["ORG:Alder;North", "TITLE:Buyer"];
-    for (const card of [ALDER, BIRCH, north]) bringBefore(card);
+    for (const card of [ALDER, BIRCH, NORTH]) bringBefore(card);
     leave();
     for (let round = 1; round <= 2; round++) {
-      bring(ALDER, north);
+      bring(ALDER, NORTH);
       expect(jobs()).toEqual(["Alder, Baker", "Alder, Buyer *", "Birch, IT"]);
     }
   });
 
-  it("becomes the title on another card at the company when its own card has none", () => {
-    const cards = [ALDER_ONLY, ["ORG:Alder;Sales"], BIRCH];
+  it("stays on a former job when its own card has no title, and the title of another card isn't given to it", () => {
+    const cards = [ALDER_ONLY, SALES, BIRCH];
     bringBefore(...cards);
     leave();
     expect(jobs()).toEqual(["Alder, Sales", "Birch, IT *"]);
     for (let round = 1; round <= 2; round++) {
       bring(...cards);
+      expect(jobs()).toEqual(["Alder, Sales", "Birch, Driver *"]);
+    }
+  });
+
+  it("stays on the current job when its own card has no title, and the job of the other card gets the one there", () => {
+    for (const card of [NORTH, BIRCH, SALES]) bringBefore(card);
+    leave();
+    expect(jobs()).toEqual(["Alder, North", "Alder, Sales *", "Birch, IT"]);
+    for (const file of [[SALES, NORTH], [SALES, NORTH], [NORTH, SALES]]) {
+      bring(...file);
+      expect(jobs()).toEqual(["Alder, Buyer", "Alder, Sales *", "Birch, IT"]);
+    }
+  });
+
+  it("becomes the title on the card with that department, not of another one, also when a third card has no title", () => {
+    bringBefore(ALDER, SALES, BIRCH);
+    leave();
+    for (let round = 1; round <= 2; round++) {
+      bring(ALDER, SALES, NORTH, BIRCH);
       expect(jobs()).toEqual(["Alder, Baker", "Birch, Driver *"]);
     }
   });
@@ -400,6 +420,26 @@ describe("a job without a title at the company of the card", () => {
     withoutNotes();
     bring(ALDER_ONLY, BIRCH_ONLY);
     expect(jobs()).toEqual(["Alder, null", "Alder, null", "Birch, Driver *"]);
+  });
+
+  it("gets it beside one without a title in the other scope", () => {
+    bringBefore(ALDER_ONLY, BIRCH_ONLY);
+    createContactEmployment({ contactId: ida(), orgId: jobAt("Alder").orgId, title: null, isCurrent: false, scope: "local_only", source: "import:gmail_takeout" });
+    withoutNotes();
+    for (let round = 1; round <= 2; round++) {
+      bring(ALDER_ONLY, BIRCH_ONLY);
+      expect(jobs()).toEqual(["Alder, Baker", "Alder, Baker", "Birch, Driver *"]);
+    }
+  });
+
+  it.each(["manual:link_contact_to_org", "agent:enrich_contact"])("stays without one when %s stored it as a former one, and no second one is added", (source) => {
+    bringBefore(BIRCH_ONLY);
+    createContactEmployment({ contactId: ida(), orgId: ensureOrgByName("Alder").id, title: null, isCurrent: false, source });
+    withoutNotes();
+    for (let round = 1; round <= 2; round++) {
+      bring(ALDER_ONLY, BIRCH_ONLY);
+      expect(jobs()).toEqual(["Alder, null", "Birch, Driver *"]);
+    }
   });
 
   it("stays without one while a job with a title that was set here is the current one", () => {
