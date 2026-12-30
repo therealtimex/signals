@@ -144,6 +144,13 @@ describe.each([[false], [true]])("an entry without an id (beside a job of anothe
     expect(shared()).toMatchObject([{ id: chief, title: "Chief", startedAt: 100, isCurrent: true, endedAt: null }]);
   });
 
+  it.each([[null, ""], ["", null], ["", undefined]])("takes an empty title for none: stored %j, sent %j", async (stored, title) => {
+    updateContactEmployment(chief, { title: stored });
+    const entry = { orgName: "Acme", title, startedAt: 100 };
+    await send([entry], entry);
+    expect(shared()).toMatchObject([{ id: chief, startedAt: 100, isCurrent: true }]);
+  });
+
   it.each([
     ["no title and no start", { orgName: "Acme" }],
     ["no start", { orgName: "Acme", title: "Chief" }],

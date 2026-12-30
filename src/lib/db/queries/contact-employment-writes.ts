@@ -169,8 +169,9 @@ function updateEmploymentInPlace(
   });
 }
 
+/** An empty title counts as none. */
 const isSameJob = (job: EmploymentInput, { orgId, title, startedAt }: EmploymentInput) =>
-  job.orgId === orgId && (job.title ?? null) === (title ?? null) && (job.startedAt ?? null) === (startedAt ?? null);
+  job.orgId === orgId && (job.title || null) === (title || null) && (job.startedAt ?? null) === (startedAt ?? null);
 
 /** Current entries first, then by the end that they send, those without one last. */
 function compareEntries(a: EmploymentInput, b: EmploymentInput): number {
