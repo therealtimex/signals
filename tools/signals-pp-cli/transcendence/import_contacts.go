@@ -619,14 +619,14 @@ func readContactJSON(path string, limit int) ([]contactRow, error) {
 	}
 	rows := make([]contactRow, 0, len(raw))
 	named := 0
-	for _, item := range raw {
+	for index, item := range raw {
 		if rowNameOf(item) == "" {
 			rows = append(rows, rowWithoutName(item))
 			continue
 		}
 		row, err := mapContactRow(item)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("row %d: %w", index+1, err)
 		}
 		rows = append(rows, row)
 		named++
@@ -736,14 +736,14 @@ func readContactCSV(path string, limit int, warn io.Writer) ([]contactRow, error
 			row := rowWithoutName(item)
 			row.Line = line
 			if !hasNameColumn && !linkedinConnections {
-				row.WithoutName = `the file has no column "name"`
+				row.WithoutName = noNameColumn(header)
 			}
 			withoutName = append(withoutName, row)
 			continue
 		}
 		row, err := mapContactRow(item)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("line %d: %w", line, err)
 		}
 		row.Line = line
 		row.LinkedInConnection = linkedinConnections

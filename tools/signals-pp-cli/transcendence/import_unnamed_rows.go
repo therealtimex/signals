@@ -13,10 +13,27 @@ import (
 // maxLinesInNote bounds how many rows without a name the note lists; rows has all of them.
 const maxLinesInNote = 20
 
+const noName = "the row has no name"
+
+// noNameColumn is the reason of every row in a CSV file without that column. The headers show the typo.
+func noNameColumn(header []string) string {
+	names := []string{}
+	for _, name := range header {
+		if name = strings.TrimSpace(name); name != "" {
+			names = append(names, name)
+		}
+	}
+	more := ""
+	if len(names) > 10 {
+		names, more = names[:10], fmt.Sprintf(" and %d more", len(names)-10)
+	}
+	return fmt.Sprintf(`the file has no column "name"; its columns: %s%s`, strings.Join(names, ", "), more)
+}
+
 // rowWithoutName is what the report needs of such a row. Nothing else in it is read, so a bad value
 // there doesn't refuse the file.
 func rowWithoutName(item map[string]any) contactRow {
-	row := contactRow{WithoutName: "the row has no name"}
+	row := contactRow{WithoutName: noName}
 	if key, err := readRowKey(item); err == nil {
 		row.Key = key
 	}
@@ -45,7 +62,7 @@ func (summary *importContactsSummary) leaveOut(row contactRow, outcome, reason s
 // addWithoutNameNote says in one line how many rows have no name, and where they are.
 func addWithoutNameNote(notes []string, rows []contactRow) []string {
 	places := []string{}
-	place := "row"
+	place, cause := "row", ""
 	for index, row := range rows {
 		if row.WithoutName == "" {
 			continue
@@ -53,6 +70,9 @@ func addWithoutNameNote(notes []string, rows []contactRow) []string {
 		number := index + 1
 		if row.Line > 0 {
 			place, number = "line", row.Line
+			if row.WithoutName != noName {
+				cause = "; " + row.WithoutName
+			}
 		}
 		places = append(places, strconv.Itoa(number))
 	}
@@ -60,12 +80,12 @@ func addWithoutNameNote(notes []string, rows []contactRow) []string {
 	case count == 0:
 		return notes
 	case count == 1:
-		return append(notes, fmt.Sprintf("1 row has no name and isn't imported: %s %s", place, places[0]))
+		return append(notes, fmt.Sprintf("1 row has no name and isn't imported: %s %s%s", place, places[0], cause))
 	default:
 		more := ""
 		if count > maxLinesInNote {
 			places, more = places[:maxLinesInNote], fmt.Sprintf(" and %d more", count-maxLinesInNote)
 		}
-		return append(notes, fmt.Sprintf("%d rows have no name and aren't imported: %ss %s%s", count, place, strings.Join(places, ", "), more))
+		return append(notes, fmt.Sprintf("%d rows have no name and aren't imported: %ss %s%s%s", count, place, strings.Join(places, ", "), more, cause))
 	}
 }

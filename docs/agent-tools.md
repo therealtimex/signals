@@ -316,6 +316,7 @@ does. For the `email` of a row, neither counts. Signals compares the names, see 
 | `match` | Exactly one existing contact, and every claimed identity and the email agree on it | Updates it and attaches the row's identities, each with its provenance (`action: update`); an archived owner is skipped (`action: skip`) |
 | `conflict` | Claimed identities point at two or more contacts, an identity and the email disagree, the address and the name fit several contacts, or an org holds one of the accounts | Skips the row and never creates it (`action: skip`); counted in `conflicts` and explained in `notes` |
 | `possible_duplicate` | Nothing above matches, but an existing contact has the same name (`query_contacts.name`) (#582) | Skips the row (`action: skip`), unless `--allow-possible-duplicates` creates it (`action: create`); counted in `possibleDuplicates`, with the same-name contacts in `nameMatches[]` |
+| `no_name` | The row has no name (#743), see **Rows without a name** below | Skips the row without a lookup (`action: skip`); counted in `rowsWithoutName` |
 
 **A row's own `contactId`** (#582), e.g. copied from an earlier run's `mapping`, forces the match:
 the row is a `match` on that contact (`matchedByContactId: true`; `action: skip` when it is
@@ -545,9 +546,13 @@ identity columns, a row can carry:
   - **CSV:** they come behind the other rows, which are numbered without them. So count only the rows with a name when you look
     somebody up in `mapping` by number, or give the rows a `key`. `line` says for each row where it starts in the file.
   - **JSON:** the row number is the place in the array. A file in which no row has a name is refused with exit 2.
+  - If a CSV file has no column `name`, no row has a name: the import succeeds without a contact, and the reason names up to ten
+    of the columns that the file has.
   - In `mapping` they have `contactId: null`, under their `key`, else their number. If a row with a name has the same one,
     only that row is there.
   - An empty line, or a CSV row in which every cell is empty, isn't a row and isn't reported.
+- **A bad value in a row with a name**, such as an email address without `@`, refuses the whole file with exit 2 before any call. The
+  message starts with the place: `line 5: …` in a CSV file, `row 3: …` in a JSON file.
 - **When the import stops** because the run given with `--workflow-run-id` can't be updated (exit 5), the rows after that place
   are in `rows` and `mapping` with `outcome: "not_reached"`. Nothing was sent for them.
 - **Size.** One invocation takes up to 5,000 rows (a CLI guardrail; the server has no matching

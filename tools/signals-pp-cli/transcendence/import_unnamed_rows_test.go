@@ -212,15 +212,41 @@ func TestImportFileInWhichNoRowHasAName(t *testing.T) {
 	if err != nil || report.RowsWithoutName != 1 || report.Created != 0 {
 		t.Fatalf("report = %+v, error = %v", report, err)
 	}
-	if reason := report.Rows[0]["reason"]; reason != `the file has no column "name"` {
-		t.Fatalf("reason = %v", reason)
+	reason := `the file has no column "name"; its columns: Full Name, email`
+	if report.Rows[0]["reason"] != reason {
+		t.Fatalf("reason = %v", report.Rows[0]["reason"])
 	}
-	wantStrings(t, "notes", report.Notes, []string{"1 row has no name and isn't imported: line 2"})
+	wantStrings(t, "notes", report.Notes, []string{"1 row has no name and isn't imported: line 2; " + reason})
+
+	wide := "h1,h2,,h3,h4,h5,h6,h7,h8,h9,h10,h11,h12\nx,,,,,,,,,,,,\ny,,,,,,,,,,,,\n"
+	report, err = runOnFile(t, newFakeSignals(t), writeImportFile(t, "contacts.csv", wide))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantStrings(t, "notes of a wide file", report.Notes, []string{
+		`2 rows have no name and aren't imported: lines 2, 3; the file has no column "name"; its columns: h1, h2, h3, h4, h5, h6, h7, h8, h9, h10 and 2 more`,
+	})
 
 	f := newFakeSignals(t)
 	_, err = runOnFile(t, f, writeImportFile(t, "contacts.json", `[{"fullName": "Ann Hill"}, {"fullName": "Bob Reed"}]`))
 	if err == nil || ExitCode(err) != 2 || !strings.Contains(err.Error(), "each contact requires name") || len(f.calls) != 0 {
 		t.Fatalf("error = %v, calls = %v", err, f.calls)
+	}
+}
+
+// A bad value in a row with a name still refuses the file before any call. The message says where it is.
+func TestImportRefusalSaysWhichRow(t *testing.T) {
+	for _, tt := range []struct{ file, text, want string }{
+		{"contacts.csv", "name,email\nAnn Hill,\n,\n\nBob Reed,nowhere\n", `line 5: invalid email "nowhere"`},
+		{"contacts.json", `[{"name": "Ann Hill"}, {}, {"name": "Bob Reed", "tags": 7}]`, "row 3: tags must be an array of strings"},
+	} {
+		for _, command := range [][]string{{"--dedupe"}, {"reconcile"}} {
+			f := newFakeSignals(t)
+			_, err := runOnFile(t, f, writeImportFile(t, tt.file, tt.text), command...)
+			if err == nil || ExitCode(err) != 2 || err.Error() != tt.want || len(f.calls) != 0 {
+				t.Fatalf("%s %v: error = %v, calls = %v, want %s", tt.file, command, err, f.calls, tt.want)
+			}
+		}
 	}
 }
 
