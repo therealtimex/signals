@@ -1,5 +1,6 @@
 import { isRedundantHeadline } from "@/lib/contact-detail-format";
 import { formatPlatformHandle } from "@/lib/contact-identity-handle";
+import { isResearchHandle, withoutPrivateIdentifiers } from "@/lib/privacy/public-research";
 
 export type ContactWebResearchQueryIdentityInput = {
   platform: string;
@@ -17,7 +18,7 @@ export type ContactWebResearchQueryInput = {
 };
 
 function clean(value: string | null | undefined): string {
-  return value?.trim().replace(/\s+/g, " ") ?? "";
+  return withoutPrivateIdentifiers(value)?.trim().replace(/\s+/g, " ") ?? "";
 }
 
 function activeIdentityTerms(input: ContactWebResearchQueryInput): string[] {
@@ -26,8 +27,8 @@ function activeIdentityTerms(input: ContactWebResearchQueryInput): string[] {
 
   for (const identity of input.identities ?? []) {
     if (identity.isActive === false || identity.isActive === 0) continue;
-    const handle = clean(identity.platformHandle);
-    if (!handle) continue;
+    const handle = identity.platformHandle?.trim() ?? "";
+    if (!isResearchHandle(identity.platform, handle)) continue;
     const formatted = formatPlatformHandle(identity.platform, handle);
     const searchTerm =
       identity.platform === "linkedin" ? formatted.replace(/^\/?in\//i, "") : formatted;
@@ -40,6 +41,7 @@ function activeIdentityTerms(input: ContactWebResearchQueryInput): string[] {
   return terms;
 }
 
+/** Empty when there is no name, company or public handle: a place or a title alone finds nobody. */
 export function buildContactWebResearchQuery(input: ContactWebResearchQueryInput): string {
   const parts: string[] = [];
   const name = clean(input.name);
@@ -61,6 +63,7 @@ export function buildContactWebResearchQuery(input: ContactWebResearchQueryInput
   }
 
   const identityTerms = activeIdentityTerms(input);
+  if (!name && !company && identityTerms.length === 0) return "";
   if (identityTerms.length > 0) parts.push(identityTerms.join(" "));
 
   const location = clean(input.location);
@@ -69,11 +72,13 @@ export function buildContactWebResearchQuery(input: ContactWebResearchQueryInput
   return parts.join(" ").replace(/\s+/g, " ").trim();
 }
 
+/** Empty like the first query. */
 export function buildContactWebResearchRefinedQuery(
   input: ContactWebResearchQueryInput,
 ): string {
-  return [clean(input.name), clean(input.company), ...activeIdentityTerms(input)]
-    .filter(Boolean)
+  const terms = [clean(input.name), clean(input.company), ...activeIdentityTerms(input)].filter(Boolean);
+  if (terms.length === 0) return "";
+  return terms
     .map((part) => `"${part.replaceAll('"', "").trim()}"`)
     .concat("linkedin")
     .join(" ");

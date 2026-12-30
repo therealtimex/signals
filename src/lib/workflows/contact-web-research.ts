@@ -3,6 +3,14 @@ import { identityProfileHref } from "@/lib/contact-identity-handle";
 import { corporateEmailDomain } from "@/lib/contacts/corporate-domain";
 import { IDENTITY_PROVENANCE_KIND_ENUM } from "@/lib/identity-provenance";
 import type { ContactWithIdentities } from "@/lib/db/types";
+import { accountLabelForModel } from "@/lib/privacy/contact-labels";
+import {
+  isResearchHandle,
+  isResearchPage,
+  isResearchPlatform,
+  RESEARCH_PRIVACY_RULE,
+  withoutPrivateIdentifiers,
+} from "@/lib/privacy/public-research";
 import {
   buildContactWebResearchQuery,
   buildContactWebResearchRefinedQuery,
@@ -219,17 +227,15 @@ export function resolveContactWebResearchDirectProfileUrl(
   return resolveContactWebResearchKnownProfileCandidates(contact)[0]?.url ?? null;
 }
 
-function isHttpUrl(value: string): boolean {
-  return /^https?:\/\//i.test(value);
-}
-
 function candidateProfileHref(
   identity: ContactWebResearchBriefContact["identities"][number],
 ): string | null {
+  if (!isResearchPlatform(identity.platform)) return null;
   // identityProfileHref never uses platformUserId, which may be opaque, and rejects values
-  // that do not have a valid platform handle/vanity shape.
-  const href = identityProfileHref(identity);
-  return href && isHttpUrl(href) ? href : null;
+  // that do not have a valid platform handle/vanity shape. The handle's own page stands in for a
+  // stored address that research may not open.
+  const pages = [identityProfileHref(identity), identityProfileHref({ ...identity, platformUrl: null })];
+  return pages.find((page) => page !== null && isResearchPage(page)) ?? null;
 }
 
 export function resolveContactWebResearchKnownProfileCandidates(
@@ -259,8 +265,8 @@ export function resolveContactWebResearchKnownProfileCandidates(
     candidates.push({
       identityId: identity.id,
       platform: identity.platform,
-      platformUserId: identity.platformUserId,
-      platformHandle: identity.platformHandle,
+      platformUserId: accountLabelForModel(identity.platform, identity.platformUserId),
+      platformHandle: isResearchHandle(identity.platform, identity.platformHandle) ? identity.platformHandle : null,
       url,
       isPrimary: Boolean(identity.isPrimary),
       source: identity.platformUrl?.trim() === url ? "stored" : "derived",
@@ -269,7 +275,11 @@ export function resolveContactWebResearchKnownProfileCandidates(
 
   const contactUrl = contact.profileUrl?.trim() ?? "";
   const contactUrlKey = contactUrl.replace(/\/$/, "").toLowerCase();
-  if (isHttpUrl(contactUrl) && !seen.has(contactUrlKey)) {
+  // The contact's own page is that of its main account, which can be a private one.
+  const isPrivateAccount = contact.identities.some(
+    ({ platform, platformUrl }) => platformUrl?.trim() === contactUrl && !isResearchPlatform(platform),
+  );
+  if (isResearchPage(contactUrl) && !isPrivateAccount && !seen.has(contactUrlKey)) {
     candidates.push({
       identityId: null,
       platform: "unknown",
@@ -286,13 +296,13 @@ export function resolveContactWebResearchKnownProfileCandidates(
 
 /**
  * The identity whose provenance decides the research branch: the active identity marked
- * primary, otherwise the first active identity; none means `unknown`. Inactive identities are
- * skipped because the brief never sends the agent to them.
+ * primary, otherwise the first active identity; none means `unknown`. Inactive identities, and
+ * those that aren't public profiles, are skipped because the brief never sends the agent to them.
  */
 export function resolveContactWebResearchPrimaryIdentity(
   contact: Pick<ContactWebResearchBriefContact, "identities">,
 ): ContactWebResearchPrimaryIdentity {
-  const active = contact.identities.filter((identity) => identity.isActive);
+  const active = contact.identities.filter((identity) => identity.isActive && isResearchPlatform(identity.platform));
   const identity = active.find((candidate) => candidate.isPrimary) ?? active[0] ?? null;
   const kind = identity?.provenanceKind ?? null;
   return { identity, provenanceUsed: kind ?? "unknown" };
@@ -320,12 +330,14 @@ function buildIdentityProvenanceLines(
     ];
   }
 
-  const url = candidateProfileHref(identity) ?? identity.platformUrl ?? "no profile URL recorded";
-  const source = identity.provenanceSourceUrl
+  const url = candidateProfileHref(identity) ?? "no profile URL recorded";
+  const source = identity.provenanceSourceUrl && isResearchPage(identity.provenanceSourceUrl)
     ? `; declared on ${identity.provenanceSourceUrl}`
     : "";
-  const knownAliases = contact.aliases?.length
-    ? `Known aliases (already stored, do not resend): ${contact.aliases.map((alias) => JSON.stringify(alias)).join(", ")}.`
+  const aliases = (contact.aliases ?? []).flatMap((alias) => withoutPrivateIdentifiers(alias) ?? []);
+  const name = withoutPrivateIdentifiers(contact.name);
+  const knownAliases = aliases.length
+    ? `Known aliases (already stored, do not resend): ${aliases.map((alias) => JSON.stringify(alias)).join(", ")}.`
     : "No aliases are stored yet.";
   return [
     `### Primary identity provenance: ${provenanceUsed}`,
@@ -334,7 +346,7 @@ function buildIdentityProvenanceLines(
       ? "The person linked this account to a profile they control. It is their own account, which is stronger evidence than any name match."
       : "An agent already verified this account against corroborating evidence. Treat it as confirmed for identity purposes.",
     "- Skip the name-match and same-human check for this identity. Open it and mine it directly: company, title, headline, About, Contact info and Experience, under the mining gate below.",
-    `- A visible display name that differs from "${contact.name}" (a nickname, initials, another surname) is not ambiguity. Never complete with ambiguous=true because of it.`,
+    `- A visible display name that differs from ${name ? `"${name}"` : "the stored name"} (a nickname, initials, another surname) is not ambiguity. Never complete with ambiguous=true because of it.`,
     '- Record each different display name as an alias, in its own call: enrich_contact { "contactId": "<contact ID>", "aliases": ["<name exactly as shown>"] }. Duplicates are ignored by the server.',
     `  ${knownAliases}`,
     "- When writing this identity back with upsert_contact_identity, use its exact identity ID and omit provenance. Never send provenance kind self_declared; a weaker kind is ignored by the server (provenanceWrite: \"kept_existing\").",
@@ -400,8 +412,6 @@ export function buildContactWebResearchBriefSection(input: {
   const corporateDomain = corporateEmailDomain(contact.email);
   const query = buildContactWebResearchQuery(contact);
   const refinedQuery = buildContactWebResearchRefinedQuery(contact);
-  const googleUrl = buildGoogleSearchUrl(query);
-  const refinedGoogleUrl = buildGoogleSearchUrl(refinedQuery);
   const knownProfileCandidates = resolveContactWebResearchKnownProfileCandidates(contact);
   const primaryIdentity = resolveContactWebResearchPrimaryIdentity(contact);
   // Only a LinkedIn identity, or the contact's own profile URL, names a LinkedIn profile of this
@@ -480,9 +490,17 @@ export function buildContactWebResearchBriefSection(input: {
     "- Report the matching LinkedIn URL in verifiedProfileUrls, attempted sections in profileSectionsInspected, and the persisted enrich_contact counts in emailsObserved and experiencesUpserted.",
     "",
     "### Hop 0a — search",
-    `Query: \`${query}\``,
-    `URL: ${googleUrl}`,
-    `Open this in the attached ${researchTarget.sessionName} session via agent-browser. Do not use Signals in-process Serper or Tavily APIs.`,
+    ...(query
+      ? [
+          `Query: \`${query}\``,
+          `URL: ${buildGoogleSearchUrl(query)}`,
+          `Open this in the attached ${researchTarget.sessionName} session via agent-browser. Do not use Signals in-process Serper or Tavily APIs.`,
+        ]
+      : [
+          "No search is prepared: this contact has no name, company or public handle that may be searched for.",
+          "Search only if a known profile above showed the person's full name. Otherwise skip hop 0b and the refined search, and complete with partial=true and unresolvedFields including sameAs.",
+        ]),
+    RESEARCH_PRIVACY_RULE,
     "",
     "### Hop 0b — scored SERP triage (required before profile navigation)",
     `- Snapshot the SERP and write workflow-runs/${input.workflowRunId}/serp-candidates.json.`,
@@ -493,10 +511,11 @@ export function buildContactWebResearchBriefSection(input: {
     "- An LLM may rerank title and snippet only when the top two deterministic scores are within 15 points. Do not load pages for reranking.",
     "",
     "### Ambiguity and refined search",
-    `Baseline refined query: \`${refinedQuery}\``,
-    `Baseline refined URL: ${refinedGoogleUrl}`,
+    ...(refinedQuery
+      ? [`Baseline refined query: \`${refinedQuery}\``, `Baseline refined URL: ${buildGoogleSearchUrl(refinedQuery)}`]
+      : ["There is no baseline refined query or URL."]),
     `If no candidate clears 60, close profile candidates${primaryConfirmed ? " (other than the primary identity)" : ""} still look like different people, or a verified known profile reveals a likely missing LinkedIn identity, run one refined search and re-triage.`,
-    "Before opening the refined search, replace the baseline's weak/original name with the strongest full display name verified on a known profile and retain its known handle and company. Prefer `\"<verified full name>\" \"<company>\" linkedin`; if the company is absent, use `\"<verified handle>\" linkedin`. The baseline URL is only a fallback when direct-profile evidence adds nothing.",
+    "Before opening the refined search, replace the baseline's weak/original name with the strongest full display name verified on a known profile and retain its public handle and company. Prefer `\"<verified full name>\" \"<company>\" linkedin`; if the company is absent, use `\"<verified handle>\" linkedin`. The baseline URL is only a fallback when direct-profile evidence adds nothing.",
     primaryConfirmed
       ? `If ambiguity remains about another candidate, do not call upsert_contact_identity for it. The primary identity (${primaryIdentity.identity?.id}) stays confirmed: still mine it, and set ambiguous=true only if it could not be opened and no other candidate was verified.`
       : "If ambiguity remains, do not call upsert_contact_identity. Complete with ambiguous=true, partial=true, and unresolvedFields including sameAs.",
