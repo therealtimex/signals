@@ -300,7 +300,7 @@ export function applyRunbookDeltas(input: {
               ...(setsJob ? { title: live("title") } : {}),
               ...(toWrite.has("bio") ? { bio: live("bio") } : {}),
             },
-            "api:update_contact",
+            "manual:update_contact",
             // The person confirmed exactly this change, and it is stored or refused as a whole (#747).
             { isByHand: true },
           )!;

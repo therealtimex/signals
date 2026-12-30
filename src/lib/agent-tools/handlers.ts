@@ -1111,7 +1111,7 @@ type PossibleDuplicate = {
  * plus any same-name contacts at the same company (`personNameKey`, so also "Fan Linxi" for
  * "Linxi Fan"). Archived contacts are left out. A name alone never merges: these are only reported.
  */
-function possibleDuplicatesFor(name: string | undefined, sameNameAndCompany: ContactDTO[] = [], company?: string): PossibleDuplicate[] {
+function possibleDuplicatesFor(name: string | undefined, sameNameAndCompany: ContactDTO[] = [], companies: { orgId?: string; orgName?: string }[] = []): PossibleDuplicate[] {
   const nameKey = exactPersonNameKey(name ?? "");
   if (!nameKey) return [];
   const byId = new Map<string, ContactDTO>();
@@ -1119,9 +1119,10 @@ function possibleDuplicatesFor(name: string | undefined, sameNameAndCompany: Con
   for (const cand of listContacts({ nameKey, pageSize: POSSIBLE_DUPLICATE_LIMIT }).data) {
     if (!isContactArchived(cand)) byId.set(cand.id, cand);
   }
-  const orgId = company?.trim() ? findOrgByName(company)?.id : undefined;
+  const orgIds = new Set(companies.map(({ orgId, orgName }) =>
+    orgId?.trim() ? resolveSurvivingOrgId(orgId.trim()) : orgName?.trim() ? findOrgByName(orgName)?.id : undefined));
   return [...byId.values()].slice(0, POSSIBLE_DUPLICATE_LIMIT).map((cand) => {
-    const rejectedCompany = orgId && listRejectedCompanies(cand.id, { showPrivate: false }).find((one) => one.orgId === orgId);
+    const rejectedCompany = listRejectedCompanies(cand.id, { showPrivate: false }).find((one) => orgIds.has(one.orgId));
     return { id: cand.id, name: cand.name, company: shownContact(cand).company ?? null, ...(rejectedCompany ? { rejectedCompany } : {}) };
   });
 }
@@ -1477,7 +1478,7 @@ function createContactWithResolvedEvidence(
   }
 
   // Nothing chose an existing contact. Same-name contacts are reported, never merged into (#622).
-  const possibleDuplicates = possibleDuplicatesFor(rest.name, getSameNameAndCompany(), rest.company);
+  const possibleDuplicates = possibleDuplicatesFor(rest.name, getSameNameAndCompany(), [{ orgName: rest.company }, ...(rest.employments ?? [])]);
 
   const payload: Parameters<typeof createContact>[0] = {
     name: rest.name,

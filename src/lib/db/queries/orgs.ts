@@ -719,6 +719,16 @@ export function findOrgByName(name: string): Org | undefined {
   return existing;
 }
 
+/** `findOrgByName` for many names: reads the companies once, at the first name. One that is made later isn't found. */
+export function prepareOrgLookup(): (name: string) => string | undefined {
+  const ids = new Map<string, string>();
+  return (name) => {
+    if (ids.size === 0) for (const org of orgNames().all()) if (!ids.has(orgDedupeKey(org.name))) ids.set(orgDedupeKey(org.name), org.id);
+    const id = ids.get(orgDedupeKey(name));
+    return id && resolveSurvivingOrgId(id);
+  };
+}
+
 /** Find or create an org by normalized company name. */
 export function ensureOrgByName(
   name: string,

@@ -84,11 +84,28 @@ function isSource(value: Partial<StoredSource>): value is StoredSource {
   return typeof value.evidenceUrl === "string" && isEvidenceAddress(value.evidenceUrl.trim()) && typeof value.observedAt === "number";
 }
 
+/** In the metadata of a job: the pages of the jobs that became one with it. They stand for no value of it. */
+const FOLDED_PAGES_KEY = "foldedJobPages";
+
+function foldedPages(root: Record<string, unknown> | undefined): string[] {
+  const pages = root?.[FOLDED_PAGES_KEY];
+  return Array.isArray(pages) ? pages.filter((page) => typeof page === "string") : [];
+}
+
+/** The metadata of a job with the pages of another one that becomes one with it. */
+export function withFoldedPages(metadata: string | null, pages: string[]): string | null {
+  const root = parseContactMetadata(metadata);
+  const known = new Set(listJobPages(metadata));
+  const added = [...new Set(pages)].filter((page) => !known.has(page));
+  if (!root || added.length === 0) return metadata;
+  return JSON.stringify({ ...root, [FOLDED_PAGES_KEY]: [...foldedPages(root), ...added] });
+}
+
 /** Every page stored with a job, also for a company or title that it had before. */
 export function listJobPages(metadata: string | null): string[] {
   const root = parseContactMetadata(metadata);
   const own = [storedSource(root, "company"), storedSource(root, "title")].filter((source) => source !== undefined);
-  return [...own, ...observedSources(root)].map(({ evidenceUrl }) => evidenceUrl.trim());
+  return [...[...own, ...observedSources(root)].map(({ evidenceUrl }) => evidenceUrl.trim()), ...foldedPages(root)];
 }
 
 type JobValues = { metadata: string | null; orgId: string; title: string | null };

@@ -9,7 +9,8 @@
  *
  * Two invariants the tests pin down:
  *  - Lossless: no row that pointed at a secondary is left orphaned. It is either
- *    re-pointed at the primary or dropped *because the primary already had it*.
+ *    re-pointed at the primary or dropped *because the primary already had it*. A job at a company that
+ *    was rejected for the other contact goes, and its values stay with the rejection (#747).
  *  - Idempotent: re-running the same merge is a no-op that reports
  *    `already_merged`, which is what makes the CLI batch mode safe to retry.
  */
@@ -18,6 +19,7 @@ import { mergeAvatarNotes, readAvatarEnrich } from "@/lib/avatars/avatar-search-
 import { db } from "@/lib/db/client";
 import {
   employmentFoldUpdates,
+  normalizeEmploymentTitle,
   pickEmploymentFoldTarget,
 } from "@/lib/db/employment-fold";
 import {
@@ -42,7 +44,7 @@ import { listPrivateRows } from "@/lib/db/private-merge-rows";
 import { listPrivateIds } from "@/lib/db/queries/private-entries";
 import { assembleContactDto, loadContactAvatarUploadAssetId } from "@/lib/db/queries/contact-dto";
 import { getContactDtoById, readSharedScores } from "@/lib/db/queries/contact-read-model";
-import { isSharedEmployment } from "@/lib/db/queries/contact-employments";
+import { isSharedEmployment, listContactEmployments } from "@/lib/db/queries/contact-employments";
 import { foldGoalLink } from "@/lib/db/queries/goal-members";
 import type { ContactChannel } from "@/lib/db/types";
 import { supersedePersonaJobsForMergedContact } from "@/lib/db/queries/persona-jobs";
@@ -52,6 +54,7 @@ import {
   parseContactMetadata,
   readContactProfile,
 } from "@/lib/db/queries/resolve-contact-profile";
+import { leaveOutOfMerge, type LeftOutJob } from "@/lib/orgs/rejected-links";
 import { isRealName, type PersonName } from "@/lib/platforms/gmail/same-person";
 import {
   contactChannels,
@@ -230,6 +233,8 @@ export interface MergeContactsResult {
   moved: Record<string, number>;
   /** Rows dropped because the primary already held the same unique key. */
   dropped: Record<string, number>;
+  /** Jobs that went because the company was rejected for the other contact (#747). Only when there are some. */
+  leftOutJobs?: LeftOutJob[];
   enrichmentScore: number;
   dryRun: boolean;
 }
@@ -924,6 +929,8 @@ export function mergeContacts(input: MergeContactsInput, confirm?: () => void): 
 
   const counters: Counters = { moved: {}, dropped: {}, uncounted: new Set() };
   const merged: MergedMember[] = [];
+  const leftOutJobs: LeftOutJob[] = [];
+  const heldBy = new Map<string, string>();
 
   const run = (): typeof contacts.$inferSelect => {
     const primaryId = resolveSurvivingContactId(input.primaryContactId);
@@ -1004,6 +1011,10 @@ export function mergeContacts(input: MergeContactsInput, confirm?: () => void): 
       const lostLinkedIn = mergeIdentities(primaryId, secondary.id, counters);
       const replacedChannels = mergeChannels(primaryId, secondary.id, counters);
       mergeEmailCandidates(primaryId, secondary.id, replacedChannels, counters);
+      const leftOut = leaveOutOfMerge([primaryId, secondary.id], heldBy);
+      leftOutJobs.push(...leftOut.jobs);
+      bumpRows(counters, "dropped", "contactEmployments", leftOut.removed);
+      for (const { id } of listContactEmployments(secondary.id)) heldBy.set(id, secondary.id);
       mergeEmployments(primaryId, secondary.id, counters);
       mergePersonas(primaryId, secondary.id, counters);
       mergeRunbooks(primaryId, secondary.id, counters);
@@ -1048,6 +1059,12 @@ export function mergeContacts(input: MergeContactsInput, confirm?: () => void): 
     if (autoRecalculateScore) recalcContactEnrichment(primaryId);
   }
 
+  // With several contacts, a later one can bring the same job with a proof.
+  const stored = leftOutJobs.length > 0 ? listContactEmployments(primaryId).filter(isSharedEmployment) : [];
+  const notStored = leftOutJobs.filter((left) => !stored.some((job) =>
+    job.orgId === left.rejectedCompany.orgId && job.startedAt === left.startedAt && job.endedAt === left.endedAt
+    && normalizeEmploymentTitle(job.title) === normalizeEmploymentTitle(left.title)));
+
   const finalScore =
     db.select({ score: contacts.enrichmentScore }).from(contacts).where(eq(contacts.id, primaryId)).get()
       ?.score ?? primary.enrichmentScore;
@@ -1058,6 +1075,7 @@ export function mergeContacts(input: MergeContactsInput, confirm?: () => void): 
     merged,
     moved: counters.moved,
     dropped: counters.dropped,
+    ...(notStored.length > 0 ? { leftOutJobs: notStored } : {}),
     enrichmentScore: finalScore,
     dryRun,
   };

@@ -21,6 +21,7 @@ import {
 import { orgDedupeKey } from "@/lib/db/backfills/org-names";
 import { normalizeEmploymentTitle } from "@/lib/db/employment-fold";
 import { contactEmployments } from "@/lib/db/schema";
+import { resolveSurvivingOrgId } from "@/lib/orgs/tombstone";
 import type { ContactEmployment } from "@/lib/db/types";
 import type { CreationProvenance } from "@/lib/db/creation-provenance-input";
 
@@ -111,6 +112,12 @@ export function validateEmploymentSync(contactId: string, employments: Employmen
   }
 }
 
+/** A person who names the company of a job that is stored already entered it, too. */
+function markEntered(job: ContactEmployment, source: string): void {
+  if (!source.startsWith("manual:") || job.source.startsWith("manual:")) return;
+  db.update(contactEmployments).set({ source }).where(eq(contactEmployments.id, job.id)).run();
+}
+
 export function ensureContactEmployment(
   input: CreateContactEmploymentInput,
 ): ContactEmployment {
@@ -129,6 +136,8 @@ export function ensureContactEmployment(
   if (input.endedAt !== undefined) updates.endedAt = input.endedAt;
   if (input.isCurrent !== undefined) updates.isCurrent = input.isCurrent;
   if (input.scope !== undefined) updates.scope = input.scope;
+
+  markEntered(existing, input.source);
 
   if (Object.keys(updates).length === 0) {
     return existing;
@@ -170,6 +179,10 @@ function updateEmploymentInPlace(
     isCurrent: employment.isCurrent,
     scope: employment.scope,
   });
+  // Whoever names another company entered the job there. A company that was merged into this one is no other.
+  if (resolveSurvivingOrgId(existing.orgId) !== resolveSurvivingOrgId(orgId)) {
+    db.update(contactEmployments).set({ source }).where(eq(contactEmployments.id, existing.id)).run();
+  }
 }
 
 /** An empty title counts as none. */
@@ -296,8 +309,9 @@ function applyEmploymentInputs(
     // An entry without an id is left here when no job is free for it. One that equals a job of the list changes nothing. With
     // `keepPrivate`, a private job counts only at a private company, where every job is private.
     const isAnyScope = !keepPrivate || listPrivateIds("org", [orgId]).size > 0;
-    const isStored = listContactEmployments(contactId).some((row) => isSameJob(row, job) && (isAnyScope || row.scope === "shared"));
-    if (!isStored) createContactEmployment(job);
+    const stored = listContactEmployments(contactId).find((row) => isSameJob(row, job) && (isAnyScope || row.scope === "shared"));
+    if (stored) markEntered(stored, source);
+    else createContactEmployment(job);
   }
 }
 
@@ -329,8 +343,11 @@ export function syncEmploymentInputs(
       keepPrivate,
     );
     const namedIds = new Set(entries.map(({ id }) => id));
+    const sentIds = new Set(active.map(({ id }) => id));
     for (const row of existing) {
       if (!namedIds.has(row.id) && !keptIds.has(row.id)) deleteContactEmployment(row.id);
+      // Named by an entry without an id, which enters the job once more.
+      if (namedIds.has(row.id) && !sentIds.has(row.id)) markEntered(row, source);
     }
 
     applyEmploymentInputs(contactId, entries, source, provenance, keepPrivate);
@@ -372,6 +389,7 @@ function syncLegacySingleEmployment(
         updateContactEmployment(currentAtOrg.id, { title: normalizeLegacyTitle(title) ?? null });
       }
       // The company was named here, also when it is the one an import brought.
+      markEntered(currentAtOrg, source);
       const stored = getContactEmploymentById(currentAtOrg.id)!;
       setMetadata(stored, noteAfterWrite(stored.metadata, undefined, { isPicked: true }, source));
       return;

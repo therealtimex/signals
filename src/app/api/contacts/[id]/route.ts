@@ -97,7 +97,9 @@ async function updateContactHandler(
       updates.orgId = resolvedCompany.orgId;
     }
 
-    const result = updateContactWithProfile(id, updates, "api:update_contact", { isByHand: updatedVia === "manual" });
+    const result = updateContactWithProfile(id, updates, updatedVia === "manual" ? "manual:update_contact" : "api:update_contact", {
+      isByHand: updatedVia === "manual",
+    });
 
     if (!result) {
       return NextResponse.json({ error: "Contact not found" }, { status: 404 });
