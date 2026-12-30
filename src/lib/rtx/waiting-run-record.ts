@@ -75,12 +75,36 @@ export function readRunAhead(
   return { behindRunId: readWaitingRunRecord(run.config)?.behindRunId ?? null };
 }
 
+/** What the caller sent, for the run that may continue this one (#850). Only runs that can be continued have it. */
+export const RUN_START_CONFIG_KEY = "_start";
+/** The run that this one continues. */
+export const CONTINUES_CONFIG_KEY = "_continues";
+
+/** Only Signals writes these two. */
+export function withoutContinuationRecords(config: Record<string, unknown>): Record<string, unknown> {
+  const { [RUN_START_CONFIG_KEY]: _start, [CONTINUES_CONFIG_KEY]: _continues, ...rest } = config;
+  return rest;
+}
+
+export function readRunStart(config: unknown): { config: Record<string, unknown> } | null {
+  const start = z.object({ config: z.record(z.string(), z.unknown()) })
+    .safeParse(parseWorkflowRunConfig(config)[RUN_START_CONFIG_KEY]);
+  return start.success ? start.data : null;
+}
+
+export function readContinuedRunId(config: unknown): string | null {
+  const record = z.object({ runId: z.string() }).safeParse(parseWorkflowRunConfig(config)[CONTINUES_CONFIG_KEY]);
+  return record.success ? record.data.runId : null;
+}
+
 /** The run for a page or an answer: what it was started with stays in Signals. */
 export function withoutWaitingStart<T extends { config: string | null }>(run: T): T {
-  if (!run.config?.includes(WAITING_RUN_CONFIG_KEY)) return run;
-  const config = parseWorkflowRunConfig(run.config);
+  if (!run.config?.includes(WAITING_RUN_CONFIG_KEY) && !run.config?.includes(RUN_START_CONFIG_KEY)) return run;
+  const { [RUN_START_CONFIG_KEY]: ownStart, ...config } = parseWorkflowRunConfig(run.config);
   const record = config[WAITING_RUN_CONFIG_KEY];
-  if (!record || typeof record !== "object") return run;
+  if (!record || typeof record !== "object") {
+    return ownStart === undefined ? run : { ...run, config: JSON.stringify(config) };
+  }
   const { start: _start, ...shown } = record as Record<string, unknown>;
   return { ...run, config: JSON.stringify({ ...config, [WAITING_RUN_CONFIG_KEY]: { ...shown, start: {} } }) };
 }

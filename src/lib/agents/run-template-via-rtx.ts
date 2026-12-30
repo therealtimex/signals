@@ -47,12 +47,18 @@ import {
   withCallTimeout,
 } from "@/lib/rtx/run-thread";
 import {
+  CONTINUES_CONFIG_KEY,
+  RUN_START_CONFIG_KEY,
   WAITING_RUN_CONFIG_KEY,
   isWaitingRun,
+  readContinuedRunId,
   readWaitingRunRecord,
+  withoutContinuationRecords,
   withoutWaitingStart,
   type WaitingRunStart,
 } from "@/lib/rtx/waiting-run-record";
+import { canKindBeContinued } from "@/lib/workflows/continuation";
+import { buildContinuedRunSection } from "@/lib/workflows/continued-run-brief";
 import { RUN_THREAD_CONFIG_KEY, type RunThreadRecord } from "@/lib/rtx/run-thread-record";
 import { buildSeparateThreadName, describeRunScope } from "@/lib/workflows/run-scope";
 import type { TemplateThreadLiveness } from "@/lib/rtx/template-thread-liveness";
@@ -511,6 +517,15 @@ export async function runTemplateViaRtx(
   if (waitedRecord) mergedConfig[WAITING_RUN_CONFIG_KEY] = waitedRecord;
   const checkedReplyThread = waitedRecord ? readReplyThread(getWorkflowRun(input.existingRunId!)?.config) : null;
   if (checkedReplyThread) mergedConfig[REPLY_THREAD_CONFIG_KEY] = checkedReplyThread;
+  // What this run was started with, and which run it continues (#850), are Signals' own records as well.
+  mergedConfig = withoutContinuationRecords(mergedConfig);
+  const continuedRunId = input.existingRunId
+    ? readContinuedRunId(getWorkflowRun(input.existingRunId)?.config)
+    : null;
+  if (continuedRunId) mergedConfig[CONTINUES_CONFIG_KEY] = { runId: continuedRunId };
+  if (canKindBeContinued(template, mergedConfig) && !input.systemPrompt && !input.freshThread) {
+    mergedConfig[RUN_START_CONFIG_KEY] = { config: input.config ?? {} };
+  }
   // The browser session a nurture run may use is the one Signals checks at dispatch (#645). The key
   // is reserved only for nurture: other templates' configs pass it through unchanged.
   if (isContactNurture) delete mergedConfig[CONTACT_NURTURE_BROWSER_TARGET_CONFIG_KEY];
@@ -1221,6 +1236,7 @@ export async function runTemplateViaRtx(
     const dispatchConfig = runtimeConfig;
     const composeBrief = (contactRunbook: ContactRunbookView | null) => buildAgentWorkflowBrief({
       contactRunbook,
+      continuedRunSection: buildContinuedRunSection(template.name, getWorkflowRun(run.id)?.config),
       template,
       workflowRunId: run.id,
       config: dispatchConfig,
@@ -1384,7 +1400,7 @@ export async function runTemplateViaRtx(
         threadSlug,
         threadPath: `/workspace/${workspaceSlug}/t/${threadSlug}`,
         threadResolution,
-        workflowRun: updatedRun ?? run,
+        workflowRun: withoutWaitingStart(updatedRun ?? run),
         dispatchState: "uncertain",
         dispatchMessage: UNCERTAIN_DISPATCH_MESSAGE,
         ...(runbookHandOff ? { contactRunbook: runbookHandOff.use } : {}),
@@ -1558,7 +1574,7 @@ export async function runTemplateViaRtx(
       threadSlug: resolvedThread,
       threadPath: `/workspace/${resolvedWorkspace}/t/${resolvedThread}`,
       threadResolution,
-      workflowRun: updatedRun ?? run,
+      workflowRun: withoutWaitingStart(updatedRun ?? run),
       ...(runbookHandOff ? { contactRunbook: runbookHandOff.use } : {}),
       ...(reply ? { replyThread: reply.choice } : {}),
       ...(sourcePreparation?.eventReportCapability

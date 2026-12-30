@@ -7,6 +7,7 @@ import { getTemplate } from "@/lib/db/queries/workflow-templates";
 import type { AgentRunConfig } from "@/lib/agents/types";
 import { DEFAULT_AGENT_MODEL } from "@/lib/agents/types";
 import { REPLY_THREAD_CONFIG_KEY } from "@/lib/rtx/reply-thread";
+import { withoutContinuationRecords } from "@/lib/rtx/waiting-run-record";
 import type { WorkflowRun } from "@/lib/db/types";
 
 export const AGENT_ORCHESTRATION_UNAVAILABLE_CODE = "AGENT_ORCHESTRATION_UNAVAILABLE";
@@ -24,7 +25,7 @@ export function startAgentWorkflow(config: AgentRunConfig): WorkflowRun {
   const template = config.templateId ? getTemplate(config.templateId) : null;
 
   const runConfig = {
-    ...config.config,
+    ...withoutContinuationRecords(config.config ?? {}),
     // This run is never handed to RealTimeX, so it has no thread for a report (#556), whatever its config says.
     rtxWorkspaceSlug: undefined,
     rtxThreadSlug: undefined,

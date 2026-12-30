@@ -4,7 +4,7 @@ import { db } from "@/lib/db/client";
 import { workflowRuns, workflowTemplates } from "@/lib/db/schema";
 import { createWorkflowRun } from "@/lib/db/queries/workflows";
 import type { WorkflowRun, WorkflowTemplate } from "@/lib/db/types";
-import { isWaitingRun } from "@/lib/rtx/waiting-run-record";
+import { isWaitingRun, withoutContinuationRecords } from "@/lib/rtx/waiting-run-record";
 import { parseTemplateConfig } from "@/lib/workflows/template-config";
 import { PROFILE_PIPELINE_MAX_BATCH } from "@/lib/workflows/pipeline/types";
 import type { WorkflowType } from "@/lib/workflows/types";
@@ -296,7 +296,7 @@ export function dispatchWorkflowCascade(input: DispatchCascadeInput): DispatchCa
     const passedOn = contactsForOneRun(action, createdContactIds);
     const templateConfig = JSON.parse(targetTemplate.config ?? "{}") as Record<string, unknown>;
     const childConfig = {
-      ...templateConfig,
+      ...withoutContinuationRecords(templateConfig),
       parentWorkflowId: parentRun.id,
       targetContactIds: passedOn,
       [CASCADE_CONFIG_KEY]: {

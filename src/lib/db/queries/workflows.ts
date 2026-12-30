@@ -17,7 +17,7 @@ import {
   UNCERTAIN_DISPATCH_CLEANUP_REASON,
 } from "@/lib/rtx/workflow-terminal-lifecycle";
 import { RUN_THREAD_CONFIG_KEY } from "@/lib/rtx/run-thread-record";
-import { WAITING_RUN_CONFIG_KEY } from "@/lib/rtx/waiting-run-record";
+import { WAITING_RUN_CONFIG_KEY, readContinuedRunId } from "@/lib/rtx/waiting-run-record";
 import { resultKeepingNurtureDecisions } from "@/lib/db/queries/nurture-decision-result";
 import { CANCEL_RUN_TOOL } from "@/lib/rtx/cancelled-agent";
 import { COMPLETION_CARD_TOOL } from "@/lib/workflows/completion-card-step";
@@ -32,6 +32,19 @@ export function createWorkflowRun(
   const { id: _ignored, ...rest } = data;
   db.insert(workflowRuns).values({ ...rest, id }).run();
   return db.select().from(workflowRuns).where(eq(workflowRuns.id, id)).get()!;
+}
+
+/** The runs that this one continues (#850), the nearest first. */
+export function listEarlierRuns(config: string | null | undefined): WorkflowRun[] {
+  const earlier = new Map<string, WorkflowRun>();
+  let id = readContinuedRunId(config);
+  while (id && !earlier.has(id)) {
+    const run = db.select().from(workflowRuns).where(eq(workflowRuns.id, id)).get();
+    if (!run) break;
+    earlier.set(id, run);
+    id = readContinuedRunId(run.config);
+  }
+  return [...earlier.values()];
 }
 
 /**

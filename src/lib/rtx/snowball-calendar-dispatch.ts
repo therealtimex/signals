@@ -3,6 +3,7 @@ import { getSystemTemplateByName } from "@/lib/db/queries/workflow-templates";
 import type { WorkflowRun } from "@/lib/db/types";
 import { runTemplateViaRtx } from "@/lib/agents/run-template-via-rtx";
 import { type EnvLike } from "@/lib/rtx/env";
+import { withoutContinuationRecords } from "@/lib/rtx/waiting-run-record";
 import { parseWorkflowRunConfig, readWorkflowTerminalLifecycle } from "@/lib/rtx/workflow-terminal-lifecycle";
 import {
   NETWORK_SNOWBALL_TEMPLATE_NAME,
@@ -82,7 +83,7 @@ function reserveCalendarWorkflowRun(
   if (existing) return { run: existing, duplicate: true };
 
   const config = {
-    ...sanitizeNetworkSnowballConfigRecord(context.workflowRunConfig),
+    ...withoutContinuationRecords(sanitizeNetworkSnowballConfigRecord(context.workflowRunConfig)),
     [SNOWBALL_CALENDAR_DISPATCH_CONFIG_KEY]: {
       version: 1,
       taskUuid: context.taskUuid,

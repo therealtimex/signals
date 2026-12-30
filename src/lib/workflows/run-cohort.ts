@@ -5,6 +5,9 @@ import { getWorkflowRun, updateWorkflowRun } from "@/lib/db/queries/workflows";
 import { getTemplate } from "@/lib/db/queries/workflow-templates";
 import type { WorkflowRun } from "@/lib/db/types";
 
+/** The number of items that the agent itself reported (#850). The run's own number can be the length of a list. */
+export const REPORTED_ITEMS_RESULT_KEY = "_reportedItems";
+
 export type RunCohortSource = "explicit" | "stored" | "birth" | "config";
 
 export type RunCohortErrorCode =
