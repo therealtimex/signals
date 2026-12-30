@@ -4541,7 +4541,7 @@
                           },
                           "includeLocalOnly": {
                             "type": "boolean",
-                            "description": "Default false. With archived: true, people whose job or link there is private count and are named, too."
+                            "description": "Default false. With archived: true, people whose job there is private count and are named, too."
                           }
                         },
                         "required": [

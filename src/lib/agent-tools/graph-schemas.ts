@@ -136,7 +136,7 @@ export const updateOrgSchema = orgUpdateFieldsSchema.extend({
   fieldSources: z
     .record(z.object({ evidenceUrl: z.string().url().optional() }))
     .optional(),
-  includeLocalOnly: namedWhenDropped(privateFlag("Default false. With archived: true, people whose job or link there is private count and are named, too.")),
+  includeLocalOnly: namedWhenDropped(privateFlag("Default false. With archived: true, people whose job there is private count and are named, too.")),
 });
 
 export const getOrgRelationshipsSchema = z.object({

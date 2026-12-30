@@ -14,8 +14,6 @@ import { mergedIntoOrgId } from "@/lib/orgs/tombstone";
  */
 
 export type LinkedPerson = { contactId: string; name: string };
-/** `"jobs"`: private jobs, but no private links without a job. The pages show none of those. */
-type ShowPrivate = boolean | "jobs";
 type By = { source: string; workflowRunId?: string };
 
 const readOrg = (orgId: string) => db.select().from(orgs).where(eq(orgs.id, orgId)).get();
@@ -39,11 +37,11 @@ function write(org: Org, archive: { reason?: string } | null, by: By, summary?: 
   });
 }
 
-/** Everybody whom `list_org_contacts` lists there for the caller, past jobs too. */
-function listLinkedPeople(org: Org, showPrivate: ShowPrivate): LinkedPerson[] {
+/** Everybody whom `list_org_contacts` lists there for the caller, past jobs too, but no private link without a job: no tool removes one. */
+function listLinkedPeople(org: Org, showPrivate: boolean): LinkedPerson[] {
   if (!showPrivate && org.scope !== "shared") return [];
-  const rows = listOrgEmployments(org.id, { includeLocalOnly: showPrivate !== false })
-    .filter((row) => showPrivate !== "jobs" || row.scope === "shared" || !isLinkWithoutJob(row));
+  const rows = listOrgEmployments(org.id, { includeLocalOnly: showPrivate })
+    .filter((row) => row.scope === "shared" || !isLinkWithoutJob(row));
   return db.select({ contactId: contacts.id, name: contacts.name }).from(contacts)
     .where(inArray(contacts.id, rows.map((row) => row.contactId)))
     .orderBy(contacts.name, contacts.id)
@@ -51,7 +49,7 @@ function listLinkedPeople(org: Org, showPrivate: ShowPrivate): LinkedPerson[] {
 }
 
 /** `archived`: how the company is afterwards. It isn't archived while people are linked, and a merged one isn't restored. */
-export function setOrgArchived(orgId: string, sent: { archived: boolean; reason?: string; showPrivate: ShowPrivate }, by: By):
+export function setOrgArchived(orgId: string, sent: { archived: boolean; reason?: string; showPrivate: boolean }, by: By):
   { archived: boolean; linkedPeople: LinkedPerson[]; mergedInto: string | null } {
   const org = readOrg(orgId)!;
   const mergedInto = mergedIntoOrgId(org.metadata);

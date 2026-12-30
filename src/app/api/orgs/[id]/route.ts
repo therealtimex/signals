@@ -38,7 +38,7 @@ export async function PATCH(
     const tag = updatedVia === "manual" ? "manual:update_org" : "api:update_org";
     const [updated, archive] = db.transaction(() => {
       const org = updateOrg(id, patch, { source, tag });
-      return [org, org && archived !== undefined ? setOrgArchived(id, { archived, reason, showPrivate: updatedVia === "manual" ? "jobs" : false }, { source: tag }) : undefined] as const;
+      return [org, org && archived !== undefined ? setOrgArchived(id, { archived, reason, showPrivate: updatedVia === "manual" }, { source: tag }) : undefined] as const;
     });
     if (!updated) return notFoundResponse("Company not found");
     return NextResponse.json({ ...getOrgDTO(id), ...(archive ? { archived: archive.archived, linkedPeople: archive.linkedPeople } : {}) });
