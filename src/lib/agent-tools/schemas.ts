@@ -390,7 +390,7 @@ export const updateContactSchema = z.object({
     ),
   is_self: z.boolean().optional(),
   includeLocalOnly: privateFlag(
-    "Default false: private channels and employments that are missing from channels[] and employments[] are kept, and a private employment that the list names by id, with a company, gets from the list only the title and startedAt that it lacks; a warning names what the list left. An entry without an id never changes a private employment. true: both lists replace everything, private rows included, and the answer shows private values.",
+    "Default false: private channels and employments that are missing from channels[] and employments[] are kept, and a private employment that the list names by id, with a company, gets from the list only the title and startedAt that it lacks; a warning names what the list left. An entry without an id never changes a private employment, and company and title act on shared employments only. true: both lists replace everything, private rows included, and the answer shows private values.",
   ),
 });
 
