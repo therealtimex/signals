@@ -9,6 +9,17 @@ import { dismissLateNotice, useLateNotices } from "@/lib/late-notices";
 /** More of them would cover a phone. The oldest come first, so that each is read out once, when it is shown. */
 const MOST_SHOWN = 3;
 
+/** The page can hold the focus only now, until it is left or clicked. Otherwise a click on its text would give it the focus, and Tab would go on from its start. */
+function focusPage() {
+  const page = document.getElementById("page-content");
+  if (!page) return;
+  const release = () => page.removeAttribute("tabindex");
+  page.tabIndex = -1;
+  for (const event of ["blur", "pointerdown"]) page.addEventListener(event, release, { once: true });
+  page.focus();
+  if (document.activeElement !== page) release();
+}
+
 /**
  * The one place that says what became of a save after its form was closed. The live region is always there: a screen reader reads
  * what is added to it, and an open dialog hides everything else from it.
@@ -25,7 +36,9 @@ export function LateNotices() {
     if (index === null) return;
     dismissedAt.current = null;
     const buttons = region.current?.querySelectorAll<HTMLElement>("button") ?? [];
-    (buttons[index] ?? buttons[index - 1] ?? document.getElementById("page-content"))?.focus();
+    const next = buttons[index] ?? buttons[index - 1];
+    if (next) next.focus();
+    else focusPage();
   }, [notices]);
 
   function dismiss(id: number, index: number) {

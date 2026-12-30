@@ -33,7 +33,7 @@ import {
 import { normalizeChannelValue, type ChannelType } from "@/lib/db/channel-types";
 import type { ContactChannel } from "@/lib/db/types";
 import { isGatewayError } from "@/lib/is-signals-there";
-import { addLateNotice, settleLateNotices } from "@/lib/late-notices";
+import { addLateNotice, settleLateNotices, startSave } from "@/lib/late-notices";
 import { SIGNALS_UNREACHABLE } from "@/lib/save-error-message";
 
 const NO_LABEL = "none";
@@ -134,10 +134,10 @@ export function ContactChannelDialog({
       return;
     }
 
-    const of = `channel ${contactId} ${channelType} ${value.trim()}`;
+    const save = startSave(channel ? `channel ${channel.id}` : `new channel ${contactId} ${channelType} ${value.trim()}`, Object.keys(body));
     const say = (text: string) => {
       if (isShown.current) setError(text);
-      else addLateNotice({ about: `${typeLabel} ${value.trim()}${contactName ? ` for ${contactName}` : ""}`, text, of });
+      else addLateNotice({ about: `${typeLabel} ${value.trim()}${contactName ? ` for ${contactName}` : ""}`, text, save });
     };
     setSaving(true);
     setError(null);
@@ -168,7 +168,7 @@ export function ContactChannelDialog({
         );
         return;
       }
-      settleLateNotices(of);
+      settleLateNotices(save);
       onSaved(isShown.current);
     } catch {
       say(SIGNALS_UNREACHABLE);

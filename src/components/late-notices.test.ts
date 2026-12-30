@@ -8,8 +8,10 @@ import DashboardLayout from "@/app/dashboard/layout";
 import { AddContactDialog } from "@/components/add-contact-dialog";
 import { ContactChannelsSection } from "@/components/contact-channels-section";
 import { IdentitiesSection } from "@/components/identities-section";
+import { createContactChannel, listContactChannels } from "@/lib/db/queries/contact-channels";
 import { getContactExploreCard } from "@/lib/db/queries/contact-explore";
 import { createContact, getContactById } from "@/lib/db/queries/contacts";
+import type { ContactChannel } from "@/lib/db/types";
 
 const refresh = vi.fn();
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh, push: vi.fn() }), usePathname: () => "/dashboard/contacts" }));
@@ -27,6 +29,7 @@ describe("a save whose form was closed before the answer came", () => {
   let root: Root;
   const fetchMock = vi.fn();
   let settle: ((reply: () => unknown) => void)[] = [];
+  let contactPage: ReactNode;
 
   beforeEach(() => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -48,14 +51,15 @@ describe("a save whose form was closed before the answer came", () => {
 
   const notices = () => [...document.querySelectorAll('[data-slot="late-notice"]')].map((one) => one.querySelector("p")!.textContent);
   const show = (page: ReactNode) => act(async () => root.render(DashboardLayout({ children: page })));
-  const reply = (how: () => unknown) => act(async () => settle.at(-1)!(how));
+  /** Answers the last save, or an earlier one: -2 is the one before it. */
+  const reply = (how: () => unknown, which = -1) => act(async () => settle.at(which)!(how));
   const click = (label: string) => act(async () => {
     const isIt = (one: Element) => one.textContent?.trim() === label || one.getAttribute("aria-label")?.split(":")[0] === label;
     [...document.querySelectorAll("button")].filter(isIt).at(-1)!.click();
   });
   const type = (selector: string, value: string) => act(async () => {
-    const input = document.querySelector<HTMLInputElement>(selector)!;
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    const input = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")!.set!.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
   const choosePicture = () => act(async () => {
@@ -69,6 +73,11 @@ describe("a save whose form was closed before the answer came", () => {
     await type("#firstName", "Ida");
     if (withPicture) await choosePicture();
     await click("Save Contact");
+  }
+  async function changeAgain(selector: string, value: string) {
+    await click("Edit");
+    await type(selector, value);
+    await click("Save changes");
   }
   async function sendAccount() {
     await show(createElement(IdentitiesSection, { contactId: "ida", contactName: "Ida Reed", identities: [] }));
@@ -84,7 +93,8 @@ describe("a save whose form was closed before the answer came", () => {
   }
   async function saveEdit() {
     const { id } = createContact({ name: "Ida Reed" });
-    await show(createElement(ContactDetailClient, { contact: getContactById(id)!, tasks: [], explore: getContactExploreCard(id)! }));
+    contactPage = createElement(ContactDetailClient, { contact: getContactById(id)!, tasks: [], explore: getContactExploreCard(id)! });
+    await show(contactPage);
     await click("Edit");
     await type("#lastName", "King");
     await click("Save changes");
@@ -225,6 +235,298 @@ describe("a save whose form was closed before the answer came", () => {
     expect(notices()).toEqual([first]);
   });
 
+  it("a change: only a later one with every field of it takes the notice away", async () => {
+    await saveEdit();
+    await click("Close");
+    await reply(() => answer(400, { error: "Too long" }));
+    const [first] = notices();
+    await changeAgain("#location", "Oslo");
+    await reply(() => answer(200, {}));
+    expect(notices()).toEqual([first]);
+    // Sent, but not stored.
+    await changeAgain("#lastName", "King");
+    await click("Close");
+    await reply(() => answer(200, { notStored: [{ field: "lastName" }] }));
+    expect(notices()).toEqual([first, expect.stringContaining("Not saved: lastName")]);
+    await changeAgain("#lastName", "Queen");
+    await reply(() => answer(200, {}));
+    expect(notices()).toEqual([]);
+  });
+
+  it("an address: a change of another field leaves the notice, and one of the same field takes it away", async () => {
+    const channel = { id: "channel-1", contactId: "ida", channelType: "email", value: "ida@example.com", valueNormalized: "ida@example.com", label: null, isPrimary: false, isVerified: false } as ContactChannel;
+    await show(createElement(ContactChannelsSection, { contactId: "ida", contactName: "Ida Reed", channels: [channel] }));
+    const toggle = async (index: number) => {
+      await click("Edit ida@example.com");
+      await act(async () => document.querySelectorAll<HTMLButtonElement>('[role="dialog"] [role="switch"]')[index]!.click());
+      await act(async () => document.querySelector("form")!.requestSubmit());
+    };
+    await toggle(0);
+    await click("Cancel");
+    await reply(() => answer(400, { error: "Too long" }));
+    const [first] = notices();
+    await toggle(1);
+    await reply(() => answer(200, {}));
+    expect([first, notices()]).toEqual([expect.stringContaining("Too long"), [first]]);
+    await toggle(0);
+    await reply(() => answer(200, {}));
+    expect(notices()).toEqual([]);
+  });
+
+  it("a new contact: one of the same name with other data, or with another picture, leaves the notice", async () => {
+    await saveContact();
+    await click("Cancel");
+    await reply(() => answer(400, { error: "Too long" }));
+    const [first] = notices();
+    await click("Add Contact");
+    await type("#firstName", "Ida");
+    await type("#location", "Oslo");
+    await click("Save Contact");
+    await reply(() => answer(201, { id: "contact-2" }));
+    await saveContact(true);
+    await reply(() => answer(201, { id: "contact-3" }));
+    await reply(() => answer(201, { id: "asset-3" }));
+    await reply(() => answer(201, {}));
+    expect([first, notices()]).toEqual([expect.stringContaining("Too long"), [first]]);
+  });
+
+  it.each<[string, () => Promise<void>, string]>([
+    ["a contact", saveContact, "Cancel"], ["an account", sendAccount, "Close"], ["an address", sendChannel, "Cancel"],
+  ])("%s: the order of the two answers doesn't matter", async (_what, send, close) => {
+    for (const isLaterFirst of [true, false]) {
+      await send();
+      await click(close);
+      await send();
+      await click(close);
+      const answers = [() => settle.at(-1)!(() => answer(201, { id: "contact-2" })), () => settle.at(-2)!(() => answer(400, { error: "Too long" }))];
+      for (const give of isLaterFirst ? answers : answers.reverse()) await act(async () => give());
+      expect(notices()).toEqual([]);
+      // The refused one is the later one now: its notice stays, whatever comes first.
+      await send();
+      await click(close);
+      await send();
+      await click(close);
+      const others = [() => settle.at(-2)!(() => answer(201, { id: "contact-3" })), () => settle.at(-1)!(() => answer(400, { error: "Too long" }))];
+      for (const give of isLaterFirst ? others : others.reverse()) await act(async () => give());
+      expect(notices()).toEqual([expect.stringContaining("Too long")]);
+      await click("Dismiss");
+    }
+  });
+
+  it("a change of a contact: the order of the two answers doesn't matter", async () => {
+    await saveEdit();
+    // On the same page a second save has to wait for the first answer. Another page and back is a new one.
+    await show(createElement("p", null, "Another page"));
+    await show(contactPage);
+    await changeAgain("#lastName", "Queen");
+    expect(settle.length).toBe(2);
+    await reply(() => answer(200, {}));
+    await act(async () => settle.at(-2)!(() => answer(400, { error: "Too long" })));
+    expect(notices()).toEqual([]);
+  });
+
+  const TOO_LONG = () => answer(400, { error: "Too long" });
+  const SAVED = () => answer(200, {});
+  /** Opens the edit form of the contact on the page, types these fields, sends them and closes the form or leaves the page. */
+  async function change(fields: Record<string, string>, then: "Close" | "leave" | "stay" = "Close") {
+    const sent = settle.length;
+    await click("Edit");
+    for (const [field, value] of Object.entries(fields)) await type(`#${field}`, value);
+    await click("Save changes");
+    expect(settle.length).toBe(sent + 1);
+    if (then === "Close") await click("Close");
+    // On the same page a second save has to wait for the first answer. Another page and back is a new one.
+    if (then === "leave") for (const page of [createElement("p", null, "Another page"), contactPage]) await show(page);
+  }
+  async function showIda() {
+    const { id } = createContact({ name: "Ida Reed", company: "Acme", title: "CEO" });
+    contactPage = createElement(ContactDetailClient, { contact: getContactById(id)!, tasks: [], explore: getContactExploreCard(id)! });
+    await show(contactPage);
+  }
+
+  it("a refused change stays named until a later save stored every field of it", async () => {
+    await showIda();
+    await change({ lastName: "King", tags: "a" });
+    await reply(TOO_LONG);
+    const refused = notices();
+    expect(refused).toHaveLength(1);
+    for (const fields of [{ tags: "b" }, { lastName: "King" }, { firstName: "Ada", tags: "b" }] as Record<string, string>[]) {
+      await change(fields);
+      await reply(SAVED);
+      expect(notices(), Object.keys(fields).join()).toEqual(refused);
+    }
+    await change({ tags: "c", website: "example.com", lastName: "Queen" });
+    await reply(SAVED);
+    expect(notices()).toEqual([]);
+  });
+
+  it("the roles are a field of a change, too", async () => {
+    await showIda();
+    const sendRole = async (title: string) => {
+      await click("Edit");
+      await type('input[id$="-title"]', title);
+      await click("Save changes");
+      await click("Close");
+    };
+    await sendRole("CTO");
+    await reply(TOO_LONG);
+    await change({ lastName: "King" });
+    await reply(SAVED);
+    expect(notices()).toHaveLength(1);
+    await sendRole("Chair");
+    await reply(SAVED);
+    expect(notices()).toEqual([]);
+  });
+
+  it("a field that a later save couldn't store either is still missing", async () => {
+    const NO_BIO = () => answer(200, { notStored: [{ field: "bio" }] });
+    await showIda();
+    await change({ bio: "Writes", tags: "a" });
+    await reply(TOO_LONG);
+    await change({ bio: "Writes", tags: "a" });
+    await reply(NO_BIO);
+    expect(notices()).toEqual([expect.stringContaining("Too long"), expect.stringContaining("Not saved: bio.")]);
+    await change({ tags: "b" });
+    await reply(SAVED);
+    expect(notices()).toHaveLength(2);
+    // The second notice is only about the bio.
+    await change({ bio: "Writes" });
+    await reply(SAVED);
+    expect(notices()).toEqual([expect.stringContaining("Too long")]);
+    // The same when the later save is answered first.
+    await click("Dismiss");
+    await change({ bio: "Writes", tags: "a" }, "leave");
+    await change({ bio: "Reads" });
+    await reply(SAVED);
+    await reply(NO_BIO, -2);
+    expect(notices()).toEqual([]);
+  });
+
+  it("only a save that was sent later counts, whichever is answered first", async () => {
+    await showIda();
+    await change({ lastName: "King" }, "leave");
+    await change({ tags: "a" }, "leave");
+    await change({ lastName: "Queen" }, "leave");
+    await change({ website: "example.com" });
+    for (const which of [-2, -1]) await reply(SAVED, which);
+    await reply(TOO_LONG, -4);
+    expect(notices()).toEqual([]);
+    await reply(TOO_LONG, -3);
+    expect(notices()).toHaveLength(1);
+    await click("Dismiss");
+    // The first one is saved, and the later one, with another name, isn't.
+    for (const isFirstAnsweredFirst of [true, false]) {
+      await change({ lastName: "King" }, "leave");
+      await change({ lastName: "Queen" });
+      if (isFirstAnsweredFirst) await reply(SAVED, -2);
+      await reply(TOO_LONG);
+      if (!isFirstAnsweredFirst) await reply(SAVED, -2);
+      expect(notices(), `${isFirstAnsweredFirst}`).toHaveLength(1);
+      await click("Dismiss");
+    }
+  });
+
+  it("a save that was refused in its open form leaves nothing behind", async () => {
+    await showIda();
+    await change({ lastName: "King" }, "stay");
+    await reply(TOO_LONG);
+    await click("Close");
+    await change({ tags: "a" });
+    await reply(SAVED);
+    expect(notices()).toEqual([]);
+  });
+
+  async function sendNew(fields: [string, string][]) {
+    await click("Add Contact");
+    for (const [field, value] of fields) await type(`#${field}`, value);
+    await click("Save Contact");
+    await click("Cancel");
+  }
+  const IDA: [string, string][] = [["firstName", "Ida"], ["location", "Rome"]];
+
+  it("a refused new contact stays named until the same is saved, not one with the same name", async () => {
+    await show(createElement(AddContactDialog));
+    await sendNew(IDA);
+    await reply(TOO_LONG);
+    const refused = notices();
+    expect(refused).toHaveLength(1);
+    for (const other of [[["firstName", "Ida"], ["location", "Oslo"]], [["firstName", "Ida"]], [...IDA, ["website", "example.com"]]] as [string, string][][]) {
+      await sendNew(other);
+      await reply(() => answer(201, { id: "contact-123" }));
+      expect(notices()).toEqual(refused);
+    }
+    // In another order, and with a field that was typed and taken out again.
+    await sendNew([["location", "Rome"], ["website", "x"], ["website", ""], ["firstName", "Ida"]]);
+    await reply(() => answer(201, { id: "contact-456" }));
+    expect(notices()).toEqual([]);
+  });
+
+  it("a refused new contact isn't named when the same was sent again and saved before the refusal came", async () => {
+    await show(createElement(AddContactDialog));
+    await sendNew(IDA);
+    await sendNew(IDA);
+    await reply(() => answer(201, { id: "contact-123" }));
+    await reply(TOO_LONG, -2);
+    expect(notices()).toEqual([]);
+    // Without an answer it can be there twice.
+    await sendNew(IDA);
+    await sendNew(IDA);
+    await reply(() => answer(201, { id: "contact-456" }));
+    await reply(lost, -2);
+    expect(notices()).toEqual([`New contact Ida: ${NO_ANSWER}`]);
+  });
+
+  it("the saved change of another address, or another new address or account, leaves the notice", async () => {
+    const { id } = createContact({ name: "Ida Reed", email: "ida@example.com" });
+    createContactChannel({ contactId: id, channelType: "email", value: "home@example.com", source: "test" });
+    await show(createElement(ContactChannelsSection, { contactId: id, contactName: "Ida Reed", channels: listContactChannels(id) }));
+    const edit = async (from: string, value: string) => {
+      await click(`Edit ${from}`);
+      await type('input[id$="-value"]', value);
+      await act(async () => document.querySelector("form")!.requestSubmit());
+      await click("Cancel");
+    };
+    await edit("ida@example.com", "ida@example.org");
+    await reply(TOO_LONG);
+    await edit("home@example.com", "home@example.org");
+    await reply(SAVED);
+    expect(notices()).toHaveLength(1);
+    await edit("ida@example.com", "ida@example.net");
+    await reply(SAVED);
+    expect(notices()).toEqual([]);
+
+    await sendChannel("a@example.com");
+    await click("Cancel");
+    await reply(TOO_LONG);
+    await sendChannel("b@example.com");
+    await reply(() => answer(201, {}));
+    const sendAccountOf = async (user: string) => {
+      await show(createElement(IdentitiesSection, { contactId: "ida", contactName: "Ida Reed", identities: [] }));
+      await click("Add identity");
+      await type('input[placeholder="Platform user ID"]', user);
+      await click("Add Identity");
+    };
+    await sendAccountOf("ida-reed");
+    await click("Close");
+    await reply(TOO_LONG);
+    await sendAccountOf("ida-king");
+    await reply(() => answer(201, {}));
+    expect(notices()).toEqual([expect.stringContaining("a@example.com"), expect.stringContaining("ida-reed")]);
+  });
+
+  it.each(["blur", "pointerdown"])("the page can hold the focus only after the last notice, until the next %s", async (event) => {
+    await sendChannel();
+    await click("Cancel");
+    const page = document.getElementById("page-content")!;
+    await reply(() => answer(409, {}));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(page.hasAttribute("tabindex")).toBe(false);
+    await click("Dismiss");
+    expect([document.activeElement, page.getAttribute("tabindex")]).toEqual([page, "-1"]);
+    await act(async () => { page.dispatchEvent(new Event(event)); });
+    expect(page.hasAttribute("tabindex")).toBe(false);
+  });
+
   it("a contact that may be there twice stays named after a second save", async () => {
     await saveContact();
     await click("Cancel");
@@ -254,8 +556,13 @@ describe("a save whose form was closed before the answer came", () => {
     expect(await dismiss(0)).toEqual(["cde", undefined, 0]);
     expect(await dismiss(2)).toEqual(["cd", undefined, 1]);
     expect(await dismiss(1)).toEqual(["c", undefined, 0]);
+    const page = document.getElementById("page-content")!;
+    expect(page.hasAttribute("tabindex")).toBe(false);
     expect(await dismiss(0)).toEqual(["", undefined, -1]);
-    expect(document.activeElement?.id).toBe("page-content");
+    expect(document.activeElement).toBe(page);
+    // Only while it has the focus: a click on its text would take it, too.
+    await act(async () => page.blur());
+    expect(page.hasAttribute("tabindex")).toBe(false);
   });
 
   it("an address that is stored after its dialog was closed leaves the next dialog open", async () => {

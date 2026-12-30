@@ -20,7 +20,7 @@ import type { DraftContactChannel } from "@/lib/contact-channel-draft";
 import { draftsWithCompany, type DraftContactEmployment } from "@/lib/contact-employment-draft";
 import { uploadAndAttachContactAvatar } from "@/lib/contact-avatar-client";
 import { isGatewayError, isSignalsThere } from "@/lib/is-signals-there";
-import { addLateNotice, settleLateNotices } from "@/lib/late-notices";
+import { addLateNotice, settleLateNotices, startSave } from "@/lib/late-notices";
 import { NAME_MISSING, saveErrorMessage, withoutOldRows } from "@/lib/save-error-message";
 import { Plus } from "lucide-react";
 
@@ -155,17 +155,21 @@ export function AddContactDialog({
     );
     const channels = channelsData.current.filter((channel) => channel.value.trim().length > 0);
     const employments = draftsWithCompany(employmentsData.current);
-    const { id, refusal } = await sendContact({
+    const contact = {
       ...data,
       createdVia: "manual",
       ...payloadExtras,
       ...(identities.length > 0 ? { identities } : {}),
       ...(channels.length > 0 ? { channels } : {}),
       ...(employments.length > 0 ? { employments } : {}),
-    });
+    };
+    // Two people can have one name, so only a contact with the same data is the same one. What was typed and taken out again doesn't count.
+    const typed = Object.entries(contact).filter(([, value]) => value !== "").sort();
+    const picture = pendingAvatar && [pendingAvatar.name, pendingAvatar.size, pendingAvatar.lastModified];
+    const save = startSave(`new contact ${JSON.stringify([typed, picture])}`);
+    const { id, refusal } = await sendContact(contact);
     if (refusal === undefined) news.current = id === undefined ? "unsure" : "created";
-    const savedAs = `new contact ${data.name}`;
-    if (id !== undefined) settleLateNotices(savedAs);
+    if (id !== undefined) settleLateNotices(save);
     let pictureError: string | undefined;
     if (id !== undefined && pendingAvatar) {
       pictureError = await storePicture(id, pendingAvatar);
@@ -174,7 +178,7 @@ export function AddContactDialog({
     }
     if (formNumber.current !== savedForm) {
       const about = `New contact ${data.name}`;
-      if (id === undefined) addLateNotice({ about, text: refusal ?? NO_ANSWER, of: refusal && savedAs });
+      if (id === undefined) addLateNotice({ about, text: refusal ?? NO_ANSWER, save: refusal ? save : undefined });
       else if (pictureError !== undefined) addLateNotice({ about, text: pictureError, contactId: id });
       void announceNews();
       return;

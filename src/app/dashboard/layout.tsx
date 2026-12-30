@@ -21,7 +21,7 @@ export default function DashboardLayout({
         <DashboardHeader />
         <LateNotices />
         {/* `LateNotices` gives this part the focus once its last notice is dismissed. */}
-        <main id="page-content" tabIndex={-1} className="flex-1 overflow-auto p-6 min-w-0 outline-none">{children}</main>
+        <main id="page-content" className="flex-1 overflow-auto p-6 min-w-0 outline-none">{children}</main>
         <PersonalityOnboardingDialog />
       </SidebarInset>
     </SidebarProvider>

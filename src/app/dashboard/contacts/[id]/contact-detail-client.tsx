@@ -74,7 +74,7 @@ import { shouldRunWebResearch } from "@/lib/contacts/web-research-router";
 import { EnrichContactButton } from "./enrich-contact-button";
 import { EnrichIdentitiesPrompt } from "./enrich-identities-prompt";
 import { isGatewayError } from "@/lib/is-signals-there";
-import { addLateNotice, settleLateNotices } from "@/lib/late-notices";
+import { addLateNotice, settleLateNotices, startSave } from "@/lib/late-notices";
 import { NAME_MISSING, SIGNALS_UNREACHABLE, saveErrorMessage, withoutOldRows } from "@/lib/save-error-message";
 
 const platformLabels: Record<string, string> = {
@@ -186,10 +186,10 @@ export function ContactDetailClient({
     // Once the form was closed, the answer to this save must leave the next one alone.
     const savedForm = formNumber.current;
     const isStillOpen = () => formNumber.current === savedForm;
-    const of = `changes to ${contact.id}`;
-    const say = (text: string) => {
+    const save = startSave(`changes to ${contact.id}`, [...Object.keys(data), ...(hasEmploymentChanges ? ["employments"] : [])]);
+    const say = (text: string, missing = save.fields) => {
       if (isStillOpen()) setSaveError(text);
-      else addLateNotice({ about: `Changes to ${contact.name}`, text, of });
+      else addLateNotice({ about: `Changes to ${contact.name}`, text, save: { ...save, fields: missing } });
     };
     setSaving(true);
     setSaveError(null);
@@ -204,12 +204,12 @@ export function ContactDetailClient({
       });
       if (isGatewayError(res.status)) throw new Error("No answer from Signals");
       if (res.ok) {
-        settleLateNotices(of);
         const saved = (await res.json()) as { notStored?: { field: string }[] };
         const notStored = new Set(saved.notStored?.map(({ field }) => field));
+        settleLateNotices({ ...save, fields: save.fields.filter((field) => !notStored.has(field)) });
         if (!isStillOpen()) {
           // The page behind the form has to follow. The notes under the fields are gone with the form.
-          if (notStored.size > 0) say(`Not saved: ${[...notStored].join(", ")}. This contact has no account to keep it on. Add one under Identities & Channels.`);
+          if (notStored.size > 0) say(`Not saved: ${[...notStored].join(", ")}. This contact has no account to keep it on. Add one under Identities & Channels.`, [...notStored]);
         } else if (notStored.size > 0) {
           // The rest is saved. Stay open, holding only what is not, or was typed since.
           formChanges.current = Object.fromEntries(

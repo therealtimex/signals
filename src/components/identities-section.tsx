@@ -28,7 +28,7 @@ import { PlatformMark } from "@/components/platform-mark";
 import { CRM_IDENTITY_PLATFORMS, platformLabels } from "@/lib/contact-identity-draft";
 import type { Platform } from "@/lib/db/platforms";
 import { isGatewayError, isSignalsThere } from "@/lib/is-signals-there";
-import { addLateNotice, settleLateNotices } from "@/lib/late-notices";
+import { addLateNotice, settleLateNotices, startSave } from "@/lib/late-notices";
 import { SIGNALS_UNREACHABLE, saveErrorMessage } from "@/lib/save-error-message";
 
 const emptyForm = { platform: "x" as Platform, platformUserId: "", platformHandle: "", platformUrl: "" };
@@ -79,10 +79,10 @@ export function IdentitiesSection({
     if (!form.platformUserId) return;
     const sentForm = formNumber.current;
     const isStillOpen = () => formNumber.current === sentForm;
-    const of = `account ${contactId} ${form.platform} ${form.platformUserId}`;
+    const save = startSave(`account ${contactId} ${form.platform} ${form.platformUserId}`);
     const say = (text: string) => {
       if (isStillOpen()) setError(text);
-      else addLateNotice({ about: `Account ${form.platformUserId}${contactName ? ` for ${contactName}` : ""}`, text, of });
+      else addLateNotice({ about: `Account ${form.platformUserId}${contactName ? ` for ${contactName}` : ""}`, text, save });
     };
     setAdding(true);
     setError(null);
@@ -95,7 +95,7 @@ export function IdentitiesSection({
       if (isGatewayError(res.status)) throw new Error("No answer from Signals");
       if (res.ok) {
         isUnanswered.current = false;
-        settleLateNotices(of);
+        settleLateNotices(save);
         if (isStillOpen()) handleOpenChange(false);
         // The account that was sent goes, not one that was typed since.
         setForm((shown) => (shown === form ? emptyForm : shown));
