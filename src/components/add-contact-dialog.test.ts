@@ -268,6 +268,7 @@ describe("AddContactDialog", () => {
     }, "The contact is saved, but the picture is not: Failed to attach avatar. You can add a picture on the contact's page."],
     ["answered with an empty ID", async () => answer(201, { id: "" }), "The contact is saved, but its picture may not be: Signals didn’t answer. Look on the contact's page."],
     ["answered without an ID", async () => answer(201, null), "The contact is saved, but its picture may not be: Signals didn’t answer. Look on the contact's page."],
+    ["answered with something else than JSON", async () => new Response("<html>"), "The contact is saved, but its picture may not be: Signals didn’t answer. Look on the contact's page."],
     ["not answered", async () => { throw new TypeError("fetch failed"); }, "The contact is saved, but its picture may not be: Signals didn’t answer. Look on the contact's page."],
     ["answered with status 502", async () => answer(502, null), "The contact is saved, but its picture may not be: Signals didn’t answer. Look on the contact's page."],
     ["stored, and then answered with status 502 for the contact", async () => {

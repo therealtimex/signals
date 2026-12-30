@@ -1596,6 +1596,23 @@ describe("a LinkedIn connection request with no note (#644)", () => {
     expect(await readNoNote(item)).toEqual({ item: undefined, context: true });
   });
 
+  it("doesn't tell it when the draft has a text by now, or when the item also names a private launch", async () => {
+    const item = await approvedItem("connect", "");
+    const { id, metadata } = db.select().from(variants).where(eq(variants.launchId, item.launchId)).get()!;
+    const draft = JSON.parse(metadata!);
+    draft.writing.units = { texts: ["Hello"], count: 1, chars: [5] };
+    db.update(variants).set({ metadata: JSON.stringify(draft) }).where(eq(variants.id, id)).run();
+    expect(await readNoNote(item)).toEqual({ item: undefined, context: undefined });
+    db.update(variants).set({ metadata }).where(eq(variants.id, id)).run();
+
+    const { id: hidden } = await invokeAgentTool("upsert_launch", { name: "Quiet", scope: "local_only" }) as { id: string };
+    const platformData = JSON.parse(getContentItem(item.contentItemId)!.platformData!);
+    platformData.writing.origin = { launchId: hidden };
+    db.update(contentItems).set({ platformData: JSON.stringify(platformData) }).where(eq(contentItems.id, item.contentItemId)).run();
+    expect(await readNoNote(item)).toEqual({ item: undefined, context: true });
+    expect(await readNoNote(item, { includeLocalOnly: true })).toEqual({ item: true, context: true });
+  });
+
   describe("on the page of the item", () => {
     const SEND = "Signals doesn’t send it. Once you have approved it, you send the request on LinkedIn yourself, without a note.";
     const show = async (goal: "connect" | "warm_conversation", body: string) => {
