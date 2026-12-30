@@ -91,18 +91,27 @@ describe("a company that is archived by hand (#747)", () => {
     expect(isArchived(orgId)).toBe(false);
   });
 
-  it("counts whom list_org_contacts lists for the caller, also without a job", async () => {
+  it("counts whom list_org_contacts lists for the caller, but no private link without a job", async () => {
     const orgId = newOrg();
     await link(orgId, "Lea");
     await link(orgId, "Mia", { scope: "local_only" });
     job(orgId, "Pat", "local_only");
     job(orgId, "Zoe", undefined, false);
-    for (const [flag, all] of [[{}, ["Lea", "Zoe"]], [{ includeLocalOnly: true }, ["Lea", "Mia", "Pat", "Zoe"]]] as const) {
-      expect(await listed(orgId, flag)).toEqual(all);
-      expect(names(await update(orgId, { archived: true, ...flag }))).toEqual(all);
+    expect(await listed(orgId)).toEqual(["Lea", "Zoe"]);
+    expect(names(await update(orgId, { archived: true }))).toEqual(["Lea", "Zoe"]);
+    expect(await listed(orgId, { includeLocalOnly: true })).toEqual(["Lea", "Mia", "Pat", "Zoe"]);
+    expect(names(await update(orgId, { archived: true, includeLocalOnly: true }))).toEqual(["Lea", "Pat", "Zoe"]);
+    expect(names(await patch(orgId, { archived: true }))).toEqual(["Lea", "Pat", "Zoe"]);
+  });
+
+  it("is archived while only a private link without a job is there", async () => {
+    for (const archive of [(id: string) => update(id, { archived: true, includeLocalOnly: true }), (id: string) => patch(id, { archived: true })]) {
+      const orgId = newOrg();
+      await link(orgId, "Mia", { scope: "local_only" });
+      expect(names(await archive(orgId)) ?? []).toEqual([]);
+      expect(isArchived(orgId)).toBe(true);
+      await update(orgId, { archived: false });
     }
-    // The page shows no private link without a job.
-    expect(((await patch(orgId, { archived: true })) as Answer).linkedPeople!.map(({ name }) => name)).toEqual(["Lea", "Pat", "Zoe"]);
   });
 
   it("isn't restored by a link that is private, or that the call doesn't change", async () => {
