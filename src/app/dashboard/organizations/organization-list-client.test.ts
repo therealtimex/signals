@@ -1,0 +1,163 @@
+// @vitest-environment happy-dom
+
+import { act, createElement, Fragment, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { OrganizationListClient } from "@/app/dashboard/organizations/organization-list-client";
+import type { OrgListRow } from "@/lib/db/queries/orgs";
+import { parseOrgListFilters, type OrgListParams } from "@/lib/orgs/org-list-filters";
+
+const nav = vi.hoisted(() => ({ push: vi.fn(), address: "" }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: nav.push, refresh: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(nav.address),
+}));
+// The Radix select can't be driven in happy-dom. In this native one, the placeholder is the entry without a value.
+vi.mock("@/components/ui/select", () => {
+  const Children = ({ children }: { children?: ReactNode }) => createElement(Fragment, null, children);
+  return {
+    Select: ({ value, onValueChange, children }: { value: string; onValueChange: (value: string) => void; children: ReactNode }) =>
+      createElement("select", { value, onChange: (event: { target: { value: string } }) => onValueChange(event.target.value) }, children),
+    SelectTrigger: Children,
+    SelectContent: Children,
+    SelectValue: ({ placeholder }: { placeholder: string }) => createElement("option", { value: "" }, placeholder),
+    SelectItem: ({ value, children }: { value: string; children: ReactNode }) => createElement("option", { value }, children),
+  };
+});
+vi.mock("@/components/add-organization-dialog", () => ({ AddOrganizationDialog: () => null }));
+
+const acme = { id: "o1", name: "Acme", domain: null, contactCount: 0, linkedContactNames: [], updatedAt: 1_700_000_000 } as unknown as OrgListRow;
+
+describe("the filters above the companies (#864)", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    nav.push.mockClear();
+    container = document.body.appendChild(document.createElement("div"));
+    root = createRoot(container);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  });
+
+  async function show(address: string, orgs = [acme], nicheName?: string) {
+    nav.address = address;
+    const query = new URLSearchParams(address);
+    const params: OrgListParams = Object.fromEntries([...new Set(query.keys())].map((key) => [key, query.getAll(key)]));
+    await act(async () => root.render(createElement(OrganizationListClient, {
+      orgs, total: orgs.length, page: 1, pageSize: 25, filters: parseOrgListFilters(params), nicheName,
+      tagOptions: [" b ", "a", "b", "c, d"], nicheOptions: [{ id: "n1", name: "Tea fair" }],
+    })));
+  }
+  const button = (text: string) => [...container.querySelectorAll("button")].find((one) => (one.getAttribute("aria-label") ?? one.textContent) === text)!;
+  const click = (element: HTMLElement) => act(async () => element.click());
+  const openMenu = (text: string) => act(async () => {
+    button(text).dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }));
+  });
+  const boxes = () => [...document.body.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')];
+  const nicheField = () => [...container.querySelectorAll("select")].find((one) => one.textContent!.includes("Any niche"));
+  const nicheShown = () => nicheField()!.options[nicheField()!.selectedIndex]!.textContent;
+  const closeMenu = () => act(async () => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  });
+
+  it("applies several tags once, when the menu closes, from the first page", async () => {
+    await show("search=x&tags=a&page=3");
+    await openMenu("Tags (1)");
+    expect(boxes().map((box) => [box.textContent, box.ariaChecked ?? box.getAttribute("aria-checked")])).toEqual([["a", "true"], [" b ", "false"], ["b", "false"], ["c, d", "false"]]);
+    await click(boxes()[0]!);
+    await click(boxes()[1]!);
+    await click(boxes()[3]!);
+    expect(nav.push).not.toHaveBeenCalled();
+    await closeMenu();
+    expect(nav.push.mock.calls).toEqual([["/dashboard/organizations?search=x&tags=+b+&tags=c%2C+d"]]);
+  });
+
+  it("goes nowhere when nothing was changed, and offers a tag to leave out without its spaces", async () => {
+    await show("");
+    await openMenu("Without tags");
+    expect(boxes().map((box) => box.textContent)).toEqual(["b", "a", "c, d"]);
+    await click(boxes()[0]!);
+    await click(boxes()[0]!);
+    await closeMenu();
+    expect(nav.push).not.toHaveBeenCalled();
+  });
+
+  it("applies one tag instead of another", async () => {
+    await show("tags=a");
+    await openMenu("Tags (1)");
+    await click(boxes()[0]!);
+    await click(boxes()[2]!);
+    await closeMenu();
+    expect(nav.push.mock.calls).toEqual([["/dashboard/organizations?tags=b"]]);
+  });
+
+  it("takes at most 20 tags", async () => {
+    await show(Array.from({ length: 22 }, (_, index) => `excludeTags=t${index}`).join("&"));
+    await openMenu("Without tags (20)");
+    expect(boxes().filter((box) => box.getAttribute("aria-disabled") !== "true")).toHaveLength(20);
+  });
+
+  it("shows a chip for each tag and the niche, and takes off one or all", async () => {
+    await show("tags=a&tags=b&excludeTags=c&niche=n1&sort=name&people=multiple", [acme], "Tea fair");
+    expect(container.textContent).toMatch(/Tag: aTag: bWithout tag: cNiche: Tea fair/);
+    await click(button("Remove Tag: a"));
+    await click(button("Remove Without tag: c"));
+    await click(button("Remove Niche: Tea fair"));
+    await click(button("Clear filters"));
+    expect(nav.push.mock.calls.map(([address]) => address.split("?")[1])).toEqual([
+      "excludeTags=c&niche=n1&sort=name&people=multiple&tags=b",
+      "tags=a&tags=b&niche=n1&sort=name&people=multiple",
+      "tags=a&tags=b&excludeTags=c&sort=name&people=multiple",
+      "sort=name",
+    ]);
+  });
+
+  it("says that nothing matches with any filter, and that there are no companies without one", async () => {
+    for (const address of ["tags=a", "excludeTags=a", "niche=gone", "people=unlinked", "source=import", "search=x"]) {
+      await show(address, []);
+      expect(container.textContent, address).toContain("No companies match your filters.");
+    }
+    await show("niche=gone", []);
+    expect(container.textContent).toContain("Niche: not found");
+    await show("sort=name&people=nonsense&tags=+", []);
+    expect(container.textContent).toContain("No companies yet");
+  });
+
+  it("applies the tags to leave out, clears from the first page, and keeps the filters in the page links", async () => {
+    await show("tags=a&page=2&search=x");
+    const field = container.querySelector("input")!;
+    expect(field.value).toBe("x");
+    await openMenu("Without tags");
+    await click(boxes()[0]!);
+    await closeMenu();
+    await click(button("Clear filters"));
+    expect(nav.push.mock.calls).toEqual([["/dashboard/organizations?tags=a&search=x&excludeTags=b"], ["/dashboard/organizations?"]]);
+    expect(field.value).toBe("");
+    await act(async () => root.render(createElement(OrganizationListClient, {
+      orgs: [acme], total: 60, page: 1, pageSize: 25, filters: parseOrgListFilters({ tags: "a" }), tagOptions: [], nicheOptions: [],
+    })));
+    expect([...container.querySelectorAll("a")].find((one) => one.textContent === "Next")!.getAttribute("href")).toContain("tags=a&page=2");
+    expect(button("Without tags")).toBeUndefined();
+    expect(nicheField()).toBeUndefined();
+  });
+
+  it("chooses a niche and takes it off, and names one that isn't offered", async () => {
+    const choose = (value: string) => act(async () => {
+      nicheField()!.value = value;
+      nicheField()!.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await show("niche=gone");
+    expect(nicheShown()).toBe("Another niche");
+    await show("tags=a&page=2");
+    await choose("n1");
+    await show("tags=a&niche=n1");
+    expect(nicheShown()).toBe("Tea fair");
+    await choose("any");
+    expect(nav.push.mock.calls).toEqual([["/dashboard/organizations?tags=a&niche=n1"], ["/dashboard/organizations?tags=a"]]);
+  });
+});

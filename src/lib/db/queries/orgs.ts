@@ -207,6 +207,14 @@ export function listOrgs(opts?: {
   return { data, total };
 }
 
+/** Every tag of the companies that the Companies page lists, as it is stored, each once and by name. */
+export function listOrgTags(): string[] {
+  return db.all<{ tag: string }>(sql`
+    SELECT DISTINCT stored.value AS tag FROM ${orgs}, json_each(${orgTagsSql}) AS stored
+    WHERE ${orgs.scope} = 'shared' AND json_extract(${orgs.metadata}, '$.archived') IS NOT 1 AND stored.type = 'text'`)
+    .flatMap(({ tag }) => (tag.trim() ? [tag] : [])).sort((a, b) => a.localeCompare(b, "en"));
+}
+
 const orgById = prepareOnce(() => db.select().from(orgs).where(eq(orgs.id, sql.placeholder("id"))).prepare());
 
 export function getOrgById(id: string): Org | undefined {

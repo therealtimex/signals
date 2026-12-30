@@ -78,6 +78,13 @@ export function listNiches(opts?: {
   return { data, total };
 }
 
+/** The active shared niches by name, to choose one. */
+export function listNicheChoices(): { id: string; name: string }[] {
+  return db.select({ id: niches.id, name: niches.name }).from(niches)
+    .where(and(eq(niches.scope, "shared"), eq(niches.status, "active"))).all()
+    .sort((a, b) => a.name.localeCompare(b.name, "en"));
+}
+
 export function getNicheById(id: string): Niche | undefined {
   return db.select().from(niches).where(eq(niches.id, id)).get();
 }

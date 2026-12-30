@@ -1,0 +1,124 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createElement, type ReactElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { invokeAgentTool } from "@/lib/agent-tools/invoke";
+import { db, sqlite } from "@/lib/db/client";
+import { createContact } from "@/lib/db/queries/contacts";
+import { upsertGraphEdge } from "@/lib/db/queries/graph";
+import { upsertNiche } from "@/lib/db/queries/niches";
+import { createOrg } from "@/lib/db/queries/orgs";
+import { contactEmployments } from "@/lib/db/schema";
+import { mergeOrgs } from "@/lib/orgs/dedupe/merge";
+import type { OrgListParams } from "@/lib/orgs/org-list-filters";
+import { resetCoreTables } from "@/test/db";
+
+const shown = vi.hoisted(() => ({ props: undefined as unknown }));
+vi.mock("./organization-list-client", () => ({
+  OrganizationListClient: (props: unknown) => {
+    shown.props = props;
+    return createElement("div");
+  },
+}));
+const { default: OrganizationsPage } = await import("@/app/dashboard/organizations/page");
+
+type Props = {
+  orgs: { id: string; name: string }[]; total: number; nicheName?: string; tagOptions: string[]; nicheOptions: { name: string }[];
+};
+async function open(params: OrgListParams = {}) {
+  renderToStaticMarkup((await OrganizationsPage({ searchParams: Promise.resolve(params) })) as ReactElement);
+  const props = shown.props as Props;
+  expect(props.orgs).toHaveLength(Math.min(props.total, 25));
+  return { ...props, names: props.orgs.map(({ name }) => name).sort() };
+}
+const join = (srcType: "org" | "contact", srcId: string, dstId: string) =>
+  upsertGraphEdge({ srcType, srcId, dstType: "niche", dstId, edgeType: "belongs_to_niche" });
+const hide = (table: "orgs" | "niches", id: string) => sqlite.prepare(`update ${table} set scope = 'local_only' where id = ?`).run(id);
+
+describe("filters of the Companies page (#864)", () => {
+  let fair: string;
+  let quiet: string;
+
+  beforeEach(() => {
+    resetCoreTables();
+    fair = upsertNiche({ name: "Tea fair" }).id;
+    quiet = upsertNiche({ name: "Quiet fair" }).id;
+    hide("niches", quiet);
+    const company = (name: string, tags: string[]) => createOrg({ name, tags }).id;
+    const open = company("Open", ["checked", "tea"]);
+    for (const id of [open, company("Written to", ["checked", "contacted"]), company("Unchecked", ["tea", " "])]) join("org", id, fair);
+    company("Elsewhere", ["checked", " contacted "]);
+    const employer = company("Employer", ["checked"]);
+    const ann = createContact({ name: "Ann" }).id;
+    join("contact", ann, fair);
+    db.insert(contactEmployments).values({ id: "job", contactId: ann, orgId: employer, isCurrent: true, source: "test" }).run();
+    join("org", open, quiet);
+    const secret = company("Secret", ["checked", "hidden-tag"]);
+    hide("orgs", secret);
+    join("org", secret, fair);
+    const merged = company("Merged away", ["checked"]);
+    mergeOrgs({ primaryOrgId: open, secondaryOrgIds: [merged] });
+    sqlite.prepare("update orgs set tags = ? where id = ?").run('["checked","merged-tag"]', merged);
+    sqlite.prepare("update niches set status = 'archived' where id = ?").run(upsertNiche({ name: "Old fair" }).id);
+  });
+
+  it("lists by several tags, tags left out and a niche, together and with the search", async () => {
+    expect((await open()).names).toEqual(["Elsewhere", "Employer", "Open", "Unchecked", "Written to"]);
+    expect((await open({ tags: "checked" })).names).toEqual(["Elsewhere", "Employer", "Open", "Written to"]);
+    expect((await open({ tags: ["checked", "tea"] })).names).toEqual(["Open"]);
+    expect((await open({ excludeTags: "contacted" })).names).toEqual(["Employer", "Open", "Unchecked"]);
+    expect((await open({ niche: fair })).names).toEqual(["Employer", "Open", "Unchecked", "Written to"]);
+    const call = { niche: fair, tags: "checked", excludeTags: ["contacted", "nobody has this"] };
+    expect((await open(call)).names).toEqual(["Employer", "Open"]);
+    expect((await open({ ...call, search: "Emp" })).names).toEqual(["Employer"]);
+  });
+
+  it("lists the same companies as query_orgs", async () => {
+    for (const [params, input] of [
+      [{ tags: "checked", excludeTags: "contacted" }, { tags: ["checked"], excludeTags: ["contacted"] }],
+      [{ niche: fair, tags: "checked" }, { nicheId: fair, tags: ["checked"] }],
+      [{ niche: quiet }, { nicheId: quiet }],
+    ] as const) {
+      const answer = (await invokeAgentTool("query_orgs", input)) as { orgs: { id: string }[]; total: number };
+      const page = await open(params);
+      expect([page.total, page.orgs.map(({ id }) => id)]).toEqual([answer.total, answer.orgs.map(({ id }) => id)]);
+    }
+  });
+
+  it("offers the tags and niches of what it shows, and a tag as it is stored finds its company", async () => {
+    upsertNiche({ name: "Apple fair" });
+    const { tagOptions, nicheOptions } = await open();
+    expect(tagOptions).toEqual([" contacted ", "checked", "contacted", "tea"]);
+    expect(nicheOptions.map(({ name }) => name)).toEqual(["Apple fair", "Tea fair"]);
+    expect((await open({ tags: " contacted " })).names).toEqual(["Elsewhere"]);
+    expect((await open({ excludeTags: " contacted " })).names).toEqual(["Employer", "Open", "Unchecked"]);
+  });
+
+  it("shows a private niche like an unknown one", async () => {
+    const [secret, unknown] = [await open({ niche: quiet }), await open({ niche: "no-such-id" })];
+    expect([secret.total, secret.nicheName]).toEqual([0, undefined]);
+    expect([unknown.total, unknown.nicheName]).toEqual([0, undefined]);
+    expect((await open({ niche: fair })).nicheName).toBe("Tea fair");
+  });
+
+  it("shows each page of a filtered list, and the last one for a page after it", async () => {
+    for (let i = 0; i < 27; i++) createOrg({ name: `Row ${String(i).padStart(2, "0")}`, tags: ["row"] });
+    const pageOf = async (params: OrgListParams) => {
+      renderToStaticMarkup((await OrganizationsPage({ searchParams: Promise.resolve({ tags: "row", sort: "name", ...params }) })) as ReactElement);
+      const { orgs, total, page } = shown.props as Props & { page: number };
+      return [page, total, orgs.length, orgs[0]?.name];
+    };
+    expect(await pageOf({})).toEqual([1, 27, 25, "Row 00"]);
+    for (const page of ["2", ["2", "1"], "9"]) expect(await pageOf({ page })).toEqual([2, 27, 2, "Row 25"]);
+    expect(await pageOf({ page: "9", tags: "nobody" })).toEqual([1, 0, 0, undefined]);
+  });
+
+  it("keeps the filters for people and source and the sorting", async () => {
+    createOrg({ name: "By agent" });
+    sqlite.prepare("update orgs set created_source_detail = 'agent:test' where name = 'By agent'").run();
+    sqlite.prepare("update orgs set created_source_detail = 'import:test' where name = 'Open'").run();
+    expect((await open({ source: "agent" })).names).toEqual(["By agent"]);
+    expect((await open({ source: "import" })).names).toEqual(["Open"]);
+    expect((await open({ people: "multiple" })).names).toEqual([]);
+    expect((await open({ sort: "name" })).orgs.map(({ name }) => name)).toEqual(["By agent", "Elsewhere", "Employer", "Open", "Unchecked", "Written to"]);
+  });
+});
