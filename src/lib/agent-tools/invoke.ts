@@ -1,5 +1,6 @@
 import { ContactGoalStatusError } from "@/lib/db/queries/contacts";
 import { describeExecutionError } from "@/lib/agent-tools/private-data";
+import { ignoredKeysOf, withIgnoredKeys } from "@/lib/agent-tools/ignored-keys";
 import { AGENT_TOOLS } from "@/lib/agent-tools/registry";
 import { AgentToolError, type AgentToolContext } from "@/lib/agent-tools/types";
 import { ExternalEffectDeniedError } from "@/lib/instance/guard";
@@ -76,7 +77,7 @@ export async function invokeAgentTool(tool: string, input: unknown, context?: Ag
           : `${tool} returned an invalid legacy error result`;
       throw new AgentToolError("EXECUTION_ERROR", message, { tool });
     }
-    return result;
+    return withIgnoredKeys(result, ignoredKeysOf(definition.schema, input));
   } catch (error) {
     if (error instanceof ContactGoalStatusError) {
       throw new AgentToolError("VALIDATION_ERROR", error.message);
