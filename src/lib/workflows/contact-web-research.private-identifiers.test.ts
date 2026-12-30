@@ -163,6 +163,28 @@ describe("the brief of Contact Web Research", () => {
     expect(resolveContactWebResearchPrimaryIdentity(person)).toMatchObject({ identity: { id: x.id }, provenanceUsed: "self_declared" });
   });
 
+  it("cuts a number and an address out of the known aliases of a confirmed public account", () => {
+    const confirmed = { ...x, isPrimary: 1, provenanceKind: "self_declared" as const };
+    const text = brief(contact({ identities: [confirmed], aliases: [`Bob ${PHONE}`, PHONE, EMAIL, "Robbie"] }));
+    expect(text).toContain('Known aliases (already stored, do not resend): "Bob", "Robbie".');
+    expectNothingPrivate(text);
+  });
+
+  it("names the page that declared a public account only when research may open it", () => {
+    const declaredOn = (provenanceSourceUrl: string) =>
+      brief(contact({ identities: [{ ...x, isPrimary: 1, provenanceKind: "self_declared", provenanceSourceUrl }] }));
+    expect(declaredOn("https://robin.example/about")).toContain("declared on https://robin.example/about");
+    for (const page of [`https://wa.me/${DIGITS}`, "https://t.me/robin_private", `https://robin.example/${DIGITS}`]) {
+      expect(declaredOn(page)).not.toContain("declared on");
+      expectNothingPrivate(declaredOn(page));
+    }
+  });
+
+  it("falls back to the handle's own page when the stored address of a public account is private", () => {
+    const person = contact({ identities: [{ ...x, platformUrl: `https://x.com/search?q=${DIGITS}` }] });
+    expect(resolveContactWebResearchKnownProfileCandidates(person).map(({ url }) => url)).toEqual(["https://x.com/RobinSample"]);
+  });
+
   it("says in one sentence why there is no search", () => {
     const text = brief(contact({ name: PHONE, company: null, identities: [whatsApp] }));
     expect(text).toContain(NO_SEARCH);

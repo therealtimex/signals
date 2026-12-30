@@ -29,22 +29,24 @@ export function isResearchPlatform(platform: string): boolean {
 }
 
 const MASK = "•∙●·*＊";
-const BETWEEN = String.raw`[\s\p{Pd}.．()（）[\]_]`;
+// U+2212 is the minus sign, which is no dash for Unicode.
+const DASH = String.raw`\p{Pd}−`;
+const BETWEEN = String.raw`[\s${DASH}.．()（）[\]_]`;
 // A mask character counts beside a digit or another one. A single "•" between spaces separates words.
 const DIGIT = String.raw`(?:\p{Nd}|[${MASK}](?=[${MASK}\p{Nd}])|(?<=[${MASK}\p{Nd}])[${MASK}])`;
 const LABEL = String.raw`(?:\b(?:tel|phone|mobile|whatsapp)\b[\s:.]*)?`;
-/** Digits and masks with nothing but separators between them, or an area code, a slash and a number. */
+/** Digits and masks with nothing but separators between them. A slash is one behind a plus sign or an area code. */
 const NUMBER = new RegExp(
-  String.raw`${LABEL}(?:(?<!\p{Nd})0\p{Nd}{1,4}\s?/(?:[\s\p{Pd}]?\p{Nd}){5,12}|(?:[+＋][\s(（[]{0,2})?${DIGIT}(?:${BETWEEN}{0,4}${DIGIT})*)`,
+  String.raw`${LABEL}(?:(?<!\p{Nd})0\p{Nd}{1,4}\s?/(?:[\s${DASH}]?\p{Nd}){5,12}|[+＋][\s(（[]{0,2}\p{Nd}(?:(?:${BETWEEN}|/){0,4}${DIGIT})*|(?:[+＋][\s(（[]{0,2})?${DIGIT}(?:${BETWEEN}{0,4}${DIGIT})*)`,
   "giu",
 );
 const LABEL_IN_FRONT = new RegExp(`^${LABEL}`, "iu");
 const YEAR = String.raw`(?:19|20)\d\d`;
-/** Years, also with a short number before them ("Top 100 2024"), dates, and round numbers ("10.000.000"). */
+/** Years, also with a short number before them ("Top 100 2024", "Studio 54 (2019–2024)"), dates, and round numbers ("10.000.000"). */
 const NO_PHONE_NUMBER = [
-  new RegExp(String.raw`^(?:[1-9]\d{0,2}[\s_]+)?${YEAR}(?:[\s\p{Pd}_.]+${YEAR})*$`, "u"),
-  new RegExp(String.raw`^${YEAR}[-._]\d{1,2}[-._]\d{1,2}$`),
-  new RegExp(String.raw`^\d{1,2}[-._]\d{1,2}[-._]${YEAR}$`),
+  new RegExp(String.raw`^(?:[1-9]\d{0,2}[\s_]+[(（[]?)?${YEAR}(?:[\s${DASH}_.()（）[\]]+${YEAR})*$`, "u"),
+  new RegExp(String.raw`^${YEAR}[${DASH}._]\d{1,2}[${DASH}._]\d{1,2}$`, "u"),
+  new RegExp(String.raw`^\d{1,2}[${DASH}._]\d{1,2}[${DASH}._]${YEAR}$`, "u"),
   /^\d{1,3}(?:[.\s]000)+$/,
 ];
 // The limits keep a long row of masks fast.
@@ -76,6 +78,22 @@ function findNumbers(text: string): Found[] {
   });
 }
 
+const CLOSING: Record<string, string> = { "(": ")", "（": "）", "[": "]" };
+
+/** Where the brackets stand that have no partner. */
+function unmatchedBrackets(text: string): number[] {
+  const open: number[] = [];
+  const unmatched: number[] = [];
+  for (let at = 0; at < text.length; at++) {
+    if (CLOSING[text[at]!]) open.push(at);
+    else if (Object.values(CLOSING).includes(text[at]!)) {
+      if (open.length > 0 && CLOSING[text[open.at(-1)!]!] === text[at]) open.pop();
+      else unmatched.push(at);
+    }
+  }
+  return [...unmatched, ...open];
+}
+
 const visible = (text: string) => text.replace(/\p{Cf}/gu, "");
 
 /**
@@ -92,8 +110,13 @@ export function withoutPrivateIdentifiers(text: string | null | undefined): stri
     rest = `${rest.slice(0, start)} ${rest.slice(end)}`;
   }
   if (rest === shown) return text;
+  // A cut can take one bracket of a pair along: "Robin Sample (555) 010-0222".
+  const unmatched = unmatchedBrackets(rest);
+  if (unmatched.length > unmatchedBrackets(shown).length) {
+    rest = Array.from({ length: rest.length }, (_, at) => (unmatched.includes(at) ? " " : rest[at])).join("");
+  }
   rest = rest
-    .replace(/<\s*>|\(\s*\)|\[\s*\]/g, " ")
+    .replace(/<\s*>|\(\s*\)|（\s*）|\[\s*\]/g, " ")
     .replace(/\s+/g, " ")
     .replace(/^[\s"',;:|/<>@+~–—-]+|[\s"',;:|/<>@+~–—-]+$/g, "");
   return /[\p{L}\p{N}]/u.test(rest) ? rest : null;
@@ -128,7 +151,7 @@ export function isResearchHandle(platform: string, handle: string | null | undef
 
 /** Pages that X and Facebook address by the account's own ID, which can have as many digits as a phone number. */
 const ACCOUNT_ID_PAGE =
-  /^https?:\/\/(?:(?:www\.|mobile\.)?(?:x|twitter)\.com\/i\/user\/\d+|(?:[a-z-]+\.)?facebook\.com\/(?:profile\.php\?id=\d+|1000\d{11}))\/?$/i;
+  /^https?:\/\/(?:(?:www\.|mobile\.)?(?:x|twitter)\.com\/i\/user\/\d+|(?:[a-z-]+\.)?facebook\.com\/(?:profile\.php\?id=\d+|(?:people\/[^/\d]+\/)?1000\d{11}))\/?$/i;
 
 /** Whether research may open this page: none of a platform that is left out, and no number or address in it. */
 export function isResearchPage(address: string): boolean {

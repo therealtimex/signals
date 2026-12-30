@@ -20,6 +20,18 @@ describe("other prompts that lead to a search", () => {
     expect(text).toContain(RULE);
   });
 
+  it.each([[`Robin Sample ${PHONE}`, "Robin Sample"], [EMAIL, "(name not known)"], ["Robin Sample", "Robin Sample"]])(
+    "the brief of a goal run shows the contact's name %s as %s", (targetContactName, shown) => {
+      const config = { targetContactId: "contact-robin", targetContactName };
+      const text = buildAgentWorkflowBrief({
+        template: { id: "t", name: "Nurture", description: null, templateType: "nurture", platform: null, systemPrompt: null, targetPersona: null },
+        workflowRunId: "run-743", config, signalsBaseUrl: "http://127.0.0.1:3010",
+      });
+      expect(text).toContain(`"targetContactName": "${shown}"`);
+      expect(config.targetContactName).toBe(targetContactName);
+    },
+  );
+
   it.each(["Contact Web Research", "Enrich Low-Score Contacts", "Fill Email Gaps"])("the built-in prompt of %s says so, too", (name) => {
     expect(SEED_TEMPLATES.find((seed) => seed.name === name)?.systemPrompt).toMatch(/never (search )?(for|with) a phone number or an email address/i);
   });
@@ -43,10 +55,10 @@ describe("other prompts that lead to a search", () => {
 
   it("a relationship goal's prompt names public handles only", () => {
     const data = (platform: string, platformHandle: string) => {
-      const prompt = generateGoalTactic({ id: "c", name: `Robin ${PHONE}`, platform, platformHandle }, { interests: ["Baking"] }, "follow_back")!.agentPrompt;
+      const prompt = generateGoalTactic({ id: "c", name: `Robin ${PHONE}`, company: `Acme ${EMAIL}`, platform, platformHandle }, { interests: ["Baking"] }, "follow_back")!.agentPrompt;
       return JSON.parse(prompt.split(`<${CONTACT_DATA_TAG}>`)[1]!.split(`</${CONTACT_DATA_TAG}>`)[0]!) as Record<string, unknown>;
     };
-    expect(data("x", "RobinSample")).toMatchObject({ name: "Robin", handle: "@RobinSample" });
+    expect(data("x", "RobinSample")).toMatchObject({ name: "Robin", handle: "@RobinSample", company: "Acme" });
     for (const [platform, handle] of [["whatsapp", PHONE], ["gmail", EMAIL], ["telegram", "robin_private"], ["x", DIGITS]]) {
       expect(data(platform!, handle!), platform).not.toHaveProperty("handle");
     }
