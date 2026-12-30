@@ -27,7 +27,7 @@ import {
 import { ComposeDialog } from "@/components/compose-dialog";
 import { ContentStatusBadge } from "@/components/content-status-badge";
 import { EmptyState } from "@/components/empty-state";
-import { EngagementMetrics } from "@/components/engagement-metrics";
+import { EngagementMetrics, NotRead } from "@/components/engagement-metrics";
 import { FeedbackBanner } from "@/components/feedback-banner";
 import { PageHeader } from "@/components/page-header";
 import { PaginationControls } from "@/components/pagination-controls";
@@ -53,6 +53,7 @@ import {
 import { PLATFORM_SHORT_LABELS } from "@/lib/platforms/capabilities";
 import {
   getEngagementMetrics,
+  getPlatformLabel,
   resolveContentPlatform,
   resolveContentPostUrl,
   resolveEngagementSnapshot,
@@ -139,12 +140,21 @@ function truncate(text: string | null | undefined, length: number): string {
 
 function renderEngagement(item: ContentItemWithPost) {
   const snapshot = resolveEngagementSnapshot(item);
-  const platform = resolveContentPlatform(item);
-  if (getEngagementMetrics(platform, snapshot).length === 0) {
+  const platform = item.postPlatform ?? resolveContentPlatform(item);
+  const metrics = getEngagementMetrics(platform, snapshot);
+  if (metrics.length === 0) {
     return <span className="text-xs text-muted-foreground">—</span>;
   }
 
-  return <EngagementMetrics snapshot={snapshot} platform={platform} />;
+  return (
+    <div className="space-y-1 text-xs text-muted-foreground">
+      {/* With several posts, these are the numbers of one of them. */}
+      {item.postPlatform && <p>{getPlatformLabel(item.postPlatform)}</p>}
+      {metrics.every(({ value }) => value === null)
+        ? <NotRead />
+        : <EngagementMetrics snapshot={snapshot} platform={platform} />}
+    </div>
+  );
 }
 
 function TargetStatusBadge({ target }: { target: PublishJobTarget }) {

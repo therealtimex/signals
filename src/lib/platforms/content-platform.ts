@@ -197,11 +197,33 @@ export type EngagementMetricKey =
   | "quotes"
   | "shares";
 
+/** Views are stored as impressions. No platform declares them; they are shown where they are known. */
+type ShownCounterKey = EngagementMetricKey | "impressions";
+
 export interface EngagementMetric {
-  key: EngagementMetricKey;
+  key: ShownCounterKey;
   label: string;
-  value: number;
+  /** null: no reading of it is stored. */
+  value: number | null;
 }
+
+/** The columns of a snapshot row that hold a counter. */
+type StoredCounter =
+  | "likes" | "comments" | "shares" | "impressions" | "clicks" | "bookmarks" | "quotes" | "retweets";
+
+/**
+ * When the counters of a snapshot row were read: a time in Unix seconds, null for a value stored
+ * without one, and no key for a counter without a stored reading, whose 0 says nothing.
+ */
+export type CounterTimes = Partial<Record<StoredCounter, number | null>>;
+
+interface StoredNumbers {
+  comments: number;
+  /** null or missing: nothing is known about the times of this row. */
+  readAt?: CounterTimes | null;
+}
+
+const columnOf = (key: ShownCounterKey): StoredCounter => (key === "replies" ? "comments" : key);
 
 const METRIC_LABELS: Record<EngagementMetricKey, string> = {
   likes: "Likes",
@@ -274,36 +296,93 @@ export function parseEngagementSnapshot(
 }
 
 /**
+ * The numbers stored with a post itself. Zeros and nothing else on a post published here are a
+ * placeholder from the moment it was published, so they count as none.
+ */
+export function readNumbersOfPost(post: {
+  engagementSnapshot?: string | null;
+  status?: string | null;
+}): Record<string, unknown> {
+  const stored = parseEngagementSnapshot(post.engagementSnapshot) ?? {};
+  const isPlaceholder = post.status === "published" && !Object.values(stored).some((value) => typeof value === "number" && value !== 0);
+  return isPlaceholder ? {} : stored;
+}
+
+/**
  * The counters to show for a content item: its newest snapshot or, for a post without one, the
- * numbers stored with the post. Replies are stored in the `comments` column.
+ * numbers stored with the post. A counter without a stored reading is left out. Replies are stored in the
+ * `comments` column.
  */
 export function resolveEngagementSnapshot(item: {
-  post?: { engagementSnapshot?: string | null } | null;
-  metrics?: { comments: number } | null;
+  post?: { engagementSnapshot?: string | null; status?: string | null } | null;
+  metrics?: StoredNumbers | null;
 }): Record<string, unknown> | null {
-  if (item.metrics) return { ...item.metrics, replies: item.metrics.comments };
-  return parseEngagementSnapshot(item.post?.engagementSnapshot);
+  if (!item.metrics) return item.post ? readNumbersOfPost(item.post) : null;
+  const { readAt, ...row } = item.metrics;
+  const shown: Record<string, unknown> = { ...row, replies: row.comments };
+  if (readAt) {
+    for (const key of [...METRIC_ORDER, "impressions"] as const) {
+      if (readAt[columnOf(key)] === undefined) delete shown[key];
+    }
+  }
+  // Rows always hold a number of views. Without a time of reading, 0 is more likely none.
+  if (shown.impressions === 0 && typeof readAt?.impressions !== "number") delete shown.impressions;
+  return shown;
 }
 
 /**
  * Engagement counters worth rendering for a platform.
  *
- * Known platforms get their own counters (zero-filled, so a fresh post still shows the
- * shape of its metrics). Unknown platforms fall back to whatever the snapshot actually
- * carries rather than inventing X-shaped zeros.
+ * Known platforms get their own counters, with null for one without a stored reading, so a fresh
+ * post still shows the shape of its metrics. Unknown platforms fall back to whatever the
+ * snapshot actually carries. With `views`, the views follow where they are known.
  */
 export function getEngagementMetrics(
   platform: string | null | undefined,
-  snapshot: Record<string, unknown> | null | undefined
+  snapshot: Record<string, unknown> | null | undefined,
+  { views = false } = {}
 ): EngagementMetric[] {
   if (!snapshot) return [];
 
   const declared = platform && isPlatform(platform) ? PLATFORM_METRICS[platform] : undefined;
   const keys = declared ?? METRIC_ORDER.filter((key) => typeof snapshot[key] === "number");
 
-  return keys.map((key) => ({
+  const metrics: EngagementMetric[] = keys.map((key) => ({
     key,
     label: METRIC_LABELS[key],
-    value: typeof snapshot[key] === "number" ? (snapshot[key] as number) : 0,
+    value: typeof snapshot[key] === "number" ? snapshot[key] : null,
   }));
+  if (views && metrics.length > 0 && typeof snapshot.impressions === "number") {
+    metrics.push({ key: "impressions", label: "Views", value: snapshot.impressions });
+  }
+  return metrics;
+}
+
+const UNKNOWN_TIME = "no time of reading known";
+
+/**
+ * Says when the shown counters were read, the ones that differ from the newest by name. Without a
+ * time for any of them, it says when they were saved.
+ */
+export function describeReading(
+  shown: EngagementMetric[],
+  row: { snapshotAt: number; readAt?: CounterTimes | null } | null | undefined,
+  formatDate: (unix: number) => string
+): string | null {
+  const known = shown.filter(({ value }) => value !== null);
+  if (!row || known.length === 0) return null;
+  const timed = known
+    .map(({ key, label }) => ({ label, at: row.readAt?.[columnOf(key)] ?? null }))
+    .sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
+  if (timed[0].at === null) return `Numbers saved ${formatDate(row.snapshotAt)}`;
+  const groups = new Map<string, string[]>();
+  for (const { label, at } of timed) {
+    const when = at === null ? UNKNOWN_TIME : formatDate(at);
+    groups.set(when, [...(groups.get(when) ?? []), label]);
+  }
+  return [...groups]
+    .map(([when, labels], index) =>
+      when === UNKNOWN_TIME ? `${labels.join(", ")}: ${when}` : `${index === 0 ? "Numbers" : labels.join(", ")} read ${when}`
+    )
+    .join(" · ");
 }

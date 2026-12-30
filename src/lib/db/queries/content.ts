@@ -13,12 +13,17 @@ import {
   publishJobs,
   simulationCalibrations,
 } from "@/lib/db/schema";
-import type { ContentItem, NewContentItem, ContentPost, NewContentPost, ContentItemWithPost, EngagementMetric, PaginatedResult } from "@/lib/db/types";
+import type { ContentItem, NewContentItem, ContentPost, NewContentPost, ContentItemWithPost, EngagementMetricWithTimes, PaginatedResult } from "@/lib/db/types";
 import { launches, variants, graphEdges } from "@/lib/db/schema";
 import { POST_CHECK_ACTIVITY } from "@/lib/db/queries/content-activities";
 import { ENGAGEMENT_METRIC_KEYS } from "@/lib/db/simulation-validation";
 import type { EngagementMetricsRecord } from "@/lib/db/simulation-scoring";
-import { parseEngagementSnapshot } from "@/lib/platforms/content-platform";
+import {
+  parseEngagementSnapshot,
+  readNumbersOfPost,
+  resolveContentPlatform,
+  type CounterTimes,
+} from "@/lib/platforms/content-platform";
 import { readVariantWritingProjection } from "@/lib/writing/variant-writing-projection";
 
 export class ContentItemLinkedError extends Error {
@@ -38,10 +43,17 @@ export type ContentItemMediaDetail = {
   filename: string;
 };
 
+export type PostWithNumbers = {
+  post: ContentPost;
+  platform: string | null;
+  metrics: EngagementMetricWithTimes | null;
+};
+
 export type ContentItemDetail = {
   item: ContentItem;
   post: ContentPost | null;
-  latestMetrics: EngagementMetric | null;
+  latestMetrics: EngagementMetricWithTimes | null;
+  posts: PostWithNumbers[];
   media: ContentItemMediaDetail[];
 };
 
@@ -49,26 +61,51 @@ export type ContentItemDetail = {
 function attachPostsAndMetrics(items: ContentItem[]): ContentItemWithPost[] {
   if (items.length === 0) return [];
 
-  // Fetch all posts for these content items
+  // Of several posts of an item, the last one published counts.
   const allPosts = db
     .select()
     .from(contentPosts)
+    .orderBy(contentPosts.publishedAt, contentPosts.id)
     .all();
 
   const postMap = new Map<string, ContentPost>();
+  const withSeveral = new Set<string>();
   for (const post of allPosts) {
+    if (postMap.has(post.contentItemId)) withSeveral.add(post.contentItemId);
     postMap.set(post.contentItemId, post);
   }
 
   const metricsMap = latestEngagementMetricsByPost(
-    items.flatMap((item) => postMap.get(item.id)?.id ?? [])
+    items.flatMap((item) => postMap.get(item.id) ?? [])
   );
 
   return items.map((item) => {
     const post = postMap.get(item.id) ?? null;
     const metrics = post ? (metricsMap.get(post.id) ?? null) : null;
-    return { ...item, post, metrics };
+    if (!post || !withSeveral.has(item.id)) return { ...item, post, metrics };
+    return { ...item, post, metrics, postPlatform: platformOfPost(post) };
   });
+}
+
+function platformOfPost(post: ContentPost): string | null {
+  const account = db
+    .select({ platform: platformAccounts.platform })
+    .from(platformAccounts)
+    .where(eq(platformAccounts.id, post.platformAccountId))
+    .get();
+  return resolveContentPlatform({ post }, account?.platform);
+}
+
+/** All posts of a content item with their newest numbers, the latest post first. */
+export function listPostsWithNumbers(contentItemId: string): PostWithNumbers[] {
+  const posts = db
+    .select()
+    .from(contentPosts)
+    .where(eq(contentPosts.contentItemId, contentItemId))
+    .orderBy(desc(contentPosts.publishedAt), desc(contentPosts.id))
+    .all();
+  const metrics = latestEngagementMetricsByPost(posts);
+  return posts.map((post) => ({ post, platform: platformOfPost(post), metrics: metrics.get(post.id) ?? null }));
 }
 
 export function listContentItems(opts?: {
@@ -183,14 +220,8 @@ export function getContentItemDetail(id: string): ContentItemDetail | undefined 
   const item = db.select().from(contentItems).where(eq(contentItems.id, id)).get();
   if (!item) return undefined;
 
-  const post =
-    db
-      .select()
-      .from(contentPosts)
-      .where(eq(contentPosts.contentItemId, id))
-      .orderBy(desc(contentPosts.publishedAt), desc(contentPosts.id))
-      .get() ?? null;
-  const latestMetrics = post ? getLatestEngagementMetrics(post.id) : null;
+  const posts = listPostsWithNumbers(id);
+  const { post = null, metrics: latestMetrics = null } = posts[0] ?? {};
   const media = db
     .select({
       id: mediaAttachments.id,
@@ -212,7 +243,7 @@ export function getContentItemDetail(id: string): ContentItemDetail | undefined 
     .orderBy(mediaAttachments.sortOrder, mediaAttachments.createdAt)
     .all();
 
-  return { item, post, latestMetrics, media };
+  return { item, post, latestMetrics, posts, media };
 }
 
 export function findContentItemByWritingIdempotencyKey(
@@ -433,19 +464,40 @@ export const newestSnapshotFirst = [
 ];
 
 /** The newest engagement snapshot of a content post. */
-export function getLatestEngagementMetrics(contentPostId: string): EngagementMetric | null {
-  return (
-    db
-      .select()
-      .from(engagementMetrics)
-      .where(eq(engagementMetrics.contentPostId, contentPostId))
-      .orderBy(...newestSnapshotFirst)
-      .get() ?? null
-  );
+export function getLatestEngagementMetrics(contentPostId: string): EngagementMetricWithTimes | null {
+  const row = db
+    .select()
+    .from(engagementMetrics)
+    .where(eq(engagementMetrics.contentPostId, contentPostId))
+    .orderBy(...newestSnapshotFirst)
+    .get();
+  if (!row) return null;
+  const post = db
+    .select({ engagementSnapshot: contentPosts.engagementSnapshot })
+    .from(contentPosts)
+    .where(eq(contentPosts.id, contentPostId))
+    .get();
+  return { ...row, readAt: readTimesOf(row.id, post?.engagementSnapshot) };
+}
+
+/**
+ * When the counters of this row were read, as kept in the JSON of its post under `readAt`. That names
+ * the row it is about. An earlier version of Signals adds rows without it, and then it is about an
+ * older row and says nothing of this one.
+ */
+function readTimesOf(rowId: string, engagementSnapshot: string | null | undefined): CounterTimes | null {
+  const kept = parseEngagementSnapshot(engagementSnapshot)?.readAt as Record<string, unknown> | null | undefined;
+  if (!kept || typeof kept !== "object" || kept.row !== rowId) return null;
+  const times: CounterTimes = {};
+  for (const key of ENGAGEMENT_METRIC_KEYS) {
+    const at = kept[key];
+    if (at === null || typeof at === "number") times[key] = at;
+  }
+  return times;
 }
 
 /** The newest engagement snapshot of each of these content posts, read with one query. */
-function latestEngagementMetricsByPost(contentPostIds: string[]): Map<string, EngagementMetric> {
+function latestEngagementMetricsByPost(posts: ContentPost[]): Map<string, EngagementMetricWithTimes> {
   const newest = db
     .select({ rowid: sql`${engagementMetrics}.rowid` })
     .from(engagementMetrics)
@@ -456,10 +508,13 @@ function latestEngagementMetricsByPost(contentPostIds: string[]): Map<string, En
     .select()
     .from(engagementMetrics)
     .where(
-      sql`${engagementMetrics}.rowid IN (SELECT ${newest} FROM json_each(${JSON.stringify(contentPostIds)}) AS posts)`
+      sql`${engagementMetrics}.rowid IN (SELECT ${newest} FROM json_each(${JSON.stringify(posts.map((post) => post.id))}) AS posts)`
     )
     .all();
-  return new Map(rows.map((row) => [row.contentPostId, row]));
+  const kept = new Map(posts.map((post) => [post.id, post.engagementSnapshot]));
+  return new Map(
+    rows.map((row) => [row.contentPostId, { ...row, readAt: readTimesOf(row.id, kept.get(row.contentPostId)) }])
+  );
 }
 
 /**
@@ -468,11 +523,11 @@ function latestEngagementMetricsByPost(contentPostIds: string[]): Map<string, En
  */
 function countersStoredWithPost(contentPostId: string): Partial<EngagementMetricsRecord> {
   const post = db
-    .select({ engagementSnapshot: contentPosts.engagementSnapshot })
+    .select({ engagementSnapshot: contentPosts.engagementSnapshot, status: contentPosts.status })
     .from(contentPosts)
     .where(eq(contentPosts.id, contentPostId))
     .get();
-  const stored = parseEngagementSnapshot(post?.engagementSnapshot) ?? {};
+  const stored = post ? readNumbersOfPost(post) : {};
   const counter = (...names: string[]) =>
     names.map((name) => stored[name]).find((value): value is number => typeof value === "number");
   return {
@@ -490,14 +545,39 @@ function countersStoredWithPost(contentPostId: string): Partial<EngagementMetric
 /**
  * Add an engagement snapshot to a content post. A counter that wasn't reported is unknown, not
  * zero: it keeps the value of the post's last snapshot or, for its first one, the value stored with
- * the post.
+ * the post, and with the value the time it was read.
+ *
+ * `readNow` says that the reported numbers were read from the platform just now. Without it they are
+ * stored without a time of reading. If the post's JSON can't be read or has no keys, it stays as it is: the snapshot
+ * is stored all the same, and nothing is known about its times.
  */
 export function upsertEngagementMetrics(
   contentPostId: string,
-  reported: Partial<EngagementMetricsRecord>
+  reported: Partial<EngagementMetricsRecord>,
+  { readNow = false } = {}
 ): void {
-  const last = getLatestEngagementMetrics(contentPostId) ?? countersStoredWithPost(contentPostId);
-  const counters: Partial<EngagementMetricsRecord> = {};
-  for (const key of ENGAGEMENT_METRIC_KEYS) counters[key] = reported[key] ?? last[key];
-  db.insert(engagementMetrics).values({ id: nanoid(), contentPostId, ...counters }).run();
+  db.transaction(() => {
+    const lastRow = getLatestEngagementMetrics(contentPostId);
+    const last: Partial<EngagementMetricsRecord> = lastRow ?? countersStoredWithPost(contentPostId);
+    const counters: Partial<EngagementMetricsRecord> = {};
+    for (const key of ENGAGEMENT_METRIC_KEYS) counters[key] = reported[key] ?? last[key];
+    const now = Math.floor(Date.now() / 1000);
+    // The new row is the newest one, also when the computer's clock was set back.
+    const row = { id: nanoid(), snapshotAt: Math.max(now, lastRow?.snapshotAt ?? 0) };
+    db.insert(engagementMetrics).values({ ...row, contentPostId, ...counters }).run();
+
+    const times: CounterTimes = {};
+    for (const key of ENGAGEMENT_METRIC_KEYS) {
+      const isReported = typeof reported[key] === "number";
+      if (isReported) times[key] = readNow ? now : null;
+      else if (lastRow?.readAt) times[key] = lastRow.readAt[key];
+      else if (last[key] !== undefined) times[key] = null;
+    }
+    // SQLite changes this one key and leaves the text of all others as it is, and JSON that has no keys.
+    const json = sql`coalesce(nullif(${contentPosts.engagementSnapshot}, ''), '{}')`;
+    db.update(contentPosts)
+      .set({ engagementSnapshot: sql`json_set(${json}, '$.readAt', json(${JSON.stringify({ row: row.id, ...times })}))` })
+      .where(and(eq(contentPosts.id, contentPostId), sql`json_valid(${json})`))
+      .run();
+  }, { behavior: "immediate" });
 }

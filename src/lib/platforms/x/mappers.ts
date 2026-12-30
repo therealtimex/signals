@@ -238,12 +238,8 @@ export function archiveTweetToXTweet(
     text: row.fullText,
     created_at: row.createdAt ?? undefined,
     author_id: authorId ?? undefined,
-    public_metrics: {
-      like_count: row.favoriteCount,
-      retweet_count: row.retweetCount,
-      reply_count: 0,
-      quote_count: 0,
-    },
+    // An archive has no replies and no quotes: they stay unknown.
+    public_metrics: { like_count: row.favoriteCount, retweet_count: row.retweetCount },
   };
 }
 

@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import { getContentItem, getThreadItems } from "@/lib/db/queries/content";
+import { getContentItem, getThreadItems, listPostsWithNumbers } from "@/lib/db/queries/content";
 import { getContentGtmContext } from "@/lib/db/queries/content-gtm-context";
 import { getLatestPublishJobForContentItem } from "@/lib/db/queries/publish-jobs";
 import { RepostSourceCard } from "@/components/repost-source-card";
@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { ArrowLeft, ExternalLink } from "lucide-react";
 import { EngagementMetrics } from "@/components/engagement-metrics";
 import {
+  describeReading,
   extractPlatformPostId,
   getEngagementMetrics,
   getPlatformLabel,
@@ -65,8 +66,6 @@ export default async function ContentDetailPage({
     notFound();
   }
 
-  const snapshot = resolveEngagementSnapshot(item);
-
   // Which platform this content actually lives on — drives labels, metrics and actions
   const postAccount = item.post ? getPlatformAccountById(item.post.platformAccountId) : undefined;
   const platform = resolveContentPlatform(item, postAccount?.platform);
@@ -76,10 +75,7 @@ export default async function ContentDetailPage({
   // Engagement actions are X-only for now (see /api/platforms/x/engage)
   const xAccount = isX ? getPlatformAccountByPlatform("x") : undefined;
   const platformPostId = item.post?.platformPostId ?? extractPlatformPostId(item);
-  // Without stored numbers a post shows zeros. After a check that read it, they would look like its result.
-  const isWithoutNumbers =
-    !item.metrics && !!platformPostId && Object.keys(snapshot ?? {}).length === 0 &&
-    listPostChecks(id, platformPostId).some((check) => check.read);
+  const posts = listPostsWithNumbers(id);
   const canEngage = !!xAccount?.credentialsEncrypted && xAccount.status === "active" && !!platformPostId;
 
   // Get engagement history for this post
@@ -165,17 +161,28 @@ export default async function ContentDetailPage({
           </p>
 
           {/* Engagement metrics */}
-          <EngagementMetrics
-            snapshot={isWithoutNumbers ? null : snapshot}
-            platform={platform}
-            size="md"
-            className="pt-2 border-t"
-          />
-          {item.metrics && getEngagementMetrics(platform, snapshot).length > 0 && (
-            <p className="text-xs text-muted-foreground">
-              Numbers read {formatDate(item.metrics.snapshotAt)}
-            </p>
-          )}
+          {posts.map(({ post, platform: ofPost, metrics }) => {
+            const postPlatform = posts.length > 1 ? ofPost : platform;
+            const snapshot = resolveEngagementSnapshot({ post, metrics });
+            const shown = getEngagementMetrics(postPlatform, snapshot, { views: true });
+            const reading = describeReading(shown, metrics, formatDate);
+            if (shown.length === 0) return null;
+            const label = getPlatformLabel(postPlatform);
+            const address = resolveContentPostUrl(postPlatform, post);
+            return (
+              <div key={post.id} className="space-y-2 border-t pt-2">
+                {posts.length > 1 && (
+                  <p className="text-sm font-medium">
+                    {address ? (
+                      <a href={address} target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">{label}</a>
+                    ) : label}
+                  </p>
+                )}
+                <EngagementMetrics snapshot={snapshot} platform={postPlatform} size="md" />
+                {reading && <p className="text-xs text-muted-foreground">{reading}</p>}
+              </div>
+            );
+          })}
         </CardContent>
       </Card>
 

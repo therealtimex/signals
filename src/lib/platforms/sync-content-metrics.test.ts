@@ -198,12 +198,13 @@ describe("numbers of a post Signals already knows", () => {
 
   it("tells on the content page when the numbers were read", async () => {
     answer(post("456", numbers(5)));
-    await syncTweetsFromX(account);
-    await syncTweetsFromX(account);
-    const [first, second] = snapshots("456");
     const at = 1_768_200_000;
-    db.update(engagementMetrics).set({ snapshotAt: at - 86_400 }).where(eq(engagementMetrics.id, first.id)).run();
-    db.update(engagementMetrics).set({ snapshotAt: at }).where(eq(engagementMetrics.id, second.id)).run();
+    const clock = vi.spyOn(Date, "now");
+    for (const now of [at - 86_400, at]) {
+      clock.mockReturnValue(now * 1000);
+      await syncTweetsFromX(account);
+    }
+    clock.mockRestore();
     const read = new Date(at * 1000).toLocaleDateString("en-US", {
       weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit",
     });
@@ -213,8 +214,8 @@ describe("numbers of a post Signals already knows", () => {
   it("claims no reading time for a post whose numbers were never read", async () => {
     publish({ engagementSnapshot: JSON.stringify({ likes: 0, replies: 0, retweets: 0, quotes: 0 }) });
     const html = await contentPage(db.select().from(contentItems).get()!.id);
-    expect(likesIn(html)).toBe("0");
-    expect(html).not.toContain("Numbers read");
+    expect(html).toContain('aria-label="Likes: not read"');
+    expect(html).not.toMatch(/Numbers (read|saved)/);
   });
 
   it("keeps showing the numbers stored with a post until its first snapshot", async () => {

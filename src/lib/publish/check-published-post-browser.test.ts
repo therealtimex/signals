@@ -227,11 +227,11 @@ describe("a post check without X API access", () => {
     const id = await publish();
     const page = async () => renderToStaticMarkup(await ContentDetailPage({ params: Promise.resolve({ id }) }));
     const rows = () => db.select().from(engagementMetrics).all().map((row) => row.likes);
-    expect(await page()).toContain('aria-label="Likes: 0"');
+    expect(await page()).toContain('aria-label="Likes: not read"');
 
     expect(await check(id)).toMatchObject({ read: true, numbers: { likes: null, replies: 2 } });
     expect(rows()).toEqual([]);
-    expect(await page()).not.toMatch(/aria-label="Likes:|Numbers read/);
+    expect(await page()).not.toMatch(/aria-label="Likes: \d|Numbers read/);
 
     labels = LABELS;
     await check(id);

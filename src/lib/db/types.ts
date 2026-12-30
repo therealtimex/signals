@@ -1,3 +1,4 @@
+import type { CounterTimes } from "@/lib/platforms/content-platform";
 import type { InferSelectModel, InferInsertModel } from "drizzle-orm";
 import {
   contacts,
@@ -118,7 +119,9 @@ export type NewContentPost = InferInsertModel<typeof contentPosts>;
 // Content with post — joined content_item + content_post
 export type ContentItemWithPost = ContentItem & {
   post: ContentPost | null;
-  metrics: EngagementMetric | null;
+  metrics: EngagementMetricWithTimes | null;
+  /** The platform of `post`, given when the item has several posts: `metrics` are the numbers of this one. */
+  postPlatform?: string | null;
 };
 
 // Sync cursor types
@@ -127,6 +130,8 @@ export type NewSyncCursor = InferInsertModel<typeof syncCursors>;
 
 // Engagement metric types
 export type EngagementMetric = InferSelectModel<typeof engagementMetrics>;
+/** `readAt` is null when nothing is known about when the counters of this row were read. */
+export type EngagementMetricWithTimes = EngagementMetric & { readAt: CounterTimes | null };
 export type NewEngagementMetric = InferInsertModel<typeof engagementMetrics>;
 
 // Engagement types
