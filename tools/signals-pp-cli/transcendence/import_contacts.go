@@ -52,6 +52,8 @@ type contactRow struct {
 	Line int
 	// WithoutName says why the row names nobody. Such a row is only reported (import_unnamed_rows.go).
 	WithoutName string
+	// FileColumns names columns of a CSV file that has none called name, for the note.
+	FileColumns string
 	// ContactID, when the row carries one (e.g. from an earlier run's mapping), forces the
 	// match to that contact (#582).
 	ContactID             string
@@ -132,7 +134,8 @@ type importContactsSummary struct {
 	// their values (#569). Each also has a note and sits on its row's rejectedIdentities.
 	IdentitiesRejected int `json:"identitiesRejected,omitempty"`
 	// Rows has one line per row, in file order, for real and dry runs alike; in a CSV file the rows
-	// without a name come last. Without --dedupe the outcome is "unchecked".
+	// without a name come last. Without --dedupe, the rows with a name have the outcome "unchecked",
+	// unless the import stopped before them.
 	Rows []rowReport `json:"rows,omitempty"`
 	// Mapping has one entry per row, keyed by rowKey (the row's `key`, else its row number):
 	// the contact it created or matched, or null when the row was skipped or failed (#567).
@@ -336,11 +339,14 @@ its row number): the contact it created or matched, or null when skipped.
 
 A row without a name isn't imported and doesn't stop the others: "rows" has
 it with the outcome no_name and a reason, and "rowsWithoutName" counts these
-rows. When its key or number belongs to a row with a name, it has no entry in
-"mapping". In a CSV file these rows come behind the others, which keep their
-numbers, and "line" says where each row starts in the file. Empty lines and
-rows with only empty cells don't count. A JSON file in which no row has a
+rows. When another row already has its key or number, it has no entry of its
+own in "mapping". In a CSV file these rows come behind the others, which keep
+their numbers, and "line" says where each row starts in the file. Empty lines
+and rows with only empty cells don't count. A JSON file in which no row has a
 name is refused.
+
+If the import stops because the run can't record its contacts, the rows after
+that have the outcome not_reached.
 
 One invocation takes up to 5000 rows and sends them in --batch-size chunks.
 
@@ -691,6 +697,7 @@ func readContactCSV(path string, limit int, warn io.Writer) ([]contactRow, error
 	}
 
 	_, hasNameColumn := colIndex["name"]
+	columnsForNote := firstColumns(header)
 	var rows, withoutName []contactRow
 	for {
 		record, err := reader.Read()
@@ -736,7 +743,7 @@ func readContactCSV(path string, limit int, warn io.Writer) ([]contactRow, error
 			row := rowWithoutName(item)
 			row.Line = line
 			if !hasNameColumn && !linkedinConnections {
-				row.WithoutName = noNameColumn(header)
+				row.WithoutName, row.FileColumns = noNameColumn, columnsForNote
 			}
 			withoutName = append(withoutName, row)
 			continue
@@ -1228,7 +1235,7 @@ func (summary *importContactsSummary) addMapping(row contactRow, report rowRepor
 	}
 	key := row.RowKey
 	if key == "" && row.WithoutName != "" {
-		return // the key belongs to a row with a name
+		return // another row has the key
 	}
 	if key == "" {
 		key = fmt.Sprintf("%d", report.Row)

@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -212,11 +213,11 @@ func TestImportFileInWhichNoRowHasAName(t *testing.T) {
 	if err != nil || report.RowsWithoutName != 1 || report.Created != 0 {
 		t.Fatalf("report = %+v, error = %v", report, err)
 	}
-	reason := `the file has no column "name"; its columns: Full Name, email`
+	reason := `the file has no column "name"`
 	if report.Rows[0]["reason"] != reason {
 		t.Fatalf("reason = %v", report.Rows[0]["reason"])
 	}
-	wantStrings(t, "notes", report.Notes, []string{"1 row has no name and isn't imported: line 2; " + reason})
+	wantStrings(t, "notes", report.Notes, []string{"1 row has no name and isn't imported: line 2; " + reason + "; its columns: Full Name, email"})
 
 	wide := "h1,h2,,h3,h4,h5,h6,h7,h8,h9,h10,h11,h12\nx,,,,,,,,,,,,\ny,,,,,,,,,,,,\n"
 	report, err = runOnFile(t, newFakeSignals(t), writeImportFile(t, "contacts.csv", wide))
@@ -234,7 +235,16 @@ func TestImportFileInWhichNoRowHasAName(t *testing.T) {
 	}
 }
 
-// A bad value in a row with a name still refuses the file before any call. The message says where it is.
+// The limit is for the rows with a name, as before: the others never refuse a file.
+func TestImportLimitCountsOnlyTheRowsWithAName(t *testing.T) {
+	text := "name,email\n,x@example.com\nAnn Hill,\n\" \",\" \"\nBob Reed,\n,y@example.com\n"
+	rows, err := readContactCSV(writeImportFile(t, "contacts.csv", text), 2, io.Discard)
+	if err != nil || len(rows) != 4 {
+		t.Fatalf("rows = %+v, error = %v; want two with a name and two without", rows, err)
+	}
+}
+
+// A value that can't be read in a row with a name still refuses the file before any call. The message says where it is.
 func TestImportRefusalSaysWhichRow(t *testing.T) {
 	for _, tt := range []struct{ file, text, want string }{
 		{"contacts.csv", "name,email\nAnn Hill,\n,\n\nBob Reed,nowhere\n", `line 5: invalid email "nowhere"`},

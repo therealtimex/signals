@@ -13,10 +13,13 @@ import (
 // maxLinesInNote bounds how many rows without a name the note lists; rows has all of them.
 const maxLinesInNote = 20
 
-const noName = "the row has no name"
+const (
+	noName       = "the row has no name"
+	noNameColumn = `the file has no column "name"`
+)
 
-// noNameColumn is the reason of every row in a CSV file without that column. The headers show the typo.
-func noNameColumn(header []string) string {
+// firstColumns names up to ten columns of the file; they show a typo in the header.
+func firstColumns(header []string) string {
 	names := []string{}
 	for _, name := range header {
 		if name = strings.TrimSpace(name); name != "" {
@@ -27,7 +30,7 @@ func noNameColumn(header []string) string {
 	if len(names) > 10 {
 		names, more = names[:10], fmt.Sprintf(" and %d more", len(names)-10)
 	}
-	return fmt.Sprintf(`the file has no column "name"; its columns: %s%s`, strings.Join(names, ", "), more)
+	return strings.Join(names, ", ") + more
 }
 
 // rowWithoutName is what the report needs of such a row. Nothing else in it is read, so a bad value
@@ -70,8 +73,8 @@ func addWithoutNameNote(notes []string, rows []contactRow) []string {
 		number := index + 1
 		if row.Line > 0 {
 			place, number = "line", row.Line
-			if row.WithoutName != noName {
-				cause = "; " + row.WithoutName
+			if row.FileColumns != "" {
+				cause = "; " + noNameColumn + "; its columns: " + row.FileColumns
 			}
 		}
 		places = append(places, strconv.Itoa(number))
