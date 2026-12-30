@@ -5,7 +5,7 @@ import { prepareCardCheck } from "@/lib/orgs/rejected-links";
 import type { SyncResult } from "@/lib/platforms/adapter";
 
 type Card = { company?: string | null; title?: string | null; earlier?: CardJob["earlier"]; email?: string | null; phone?: string | null };
-type Collected = { label: string; jobs: CardJob[]; titles: string[]; emails: string[]; phones: string[] };
+type Collected = { label: string; jobs: CardJob[]; titles: string[]; departments: string[]; emails: string[]; phones: string[] };
 
 /**
  * Collects the jobs on the cards of one import or sync, and the main address and number of each. Somebody can have several
@@ -42,11 +42,14 @@ export function createCardJobs(tag: CreationTag, workflowRunId?: string) {
     /** `label` is how an error names the card. */
     add(contactId: string, label: string, { company, title, earlier, email, phone }: Card): void {
       placed = undefined;
-      const all = byContact.get(contactId) ?? { label, jobs: [], titles: [], emails: [], phones: [] };
+      const all = byContact.get(contactId) ?? { label, jobs: [], titles: [], departments: [], emails: [], phones: [] };
       if (company?.trim() || title) all.label = label;
       if (company?.trim()) all.jobs.push({ company, title, earlier });
       // A title without a company is the one of the current job, when no other card has a title.
-      else if (title) all.titles.push(title);
+      else if (title) {
+        all.titles.push(title);
+        if (earlier?.title) all.departments.push(earlier.title);
+      }
       if (email?.trim()) all.emails.push(email);
       if (phone?.trim()) all.phones.push(phone);
       byContact.set(contactId, all);
@@ -58,7 +61,7 @@ export function createCardJobs(tag: CreationTag, workflowRunId?: string) {
      */
     write(result: SyncResult, rest?: "unread" | "failed"): void {
       const leaveOut = prepareCardCheck();
-      for (const [contactId, { label, jobs, titles, emails, phones }] of byContact) {
+      for (const [contactId, { label, jobs, titles, departments, emails, phones }] of byContact) {
         const isPartial = rest !== undefined || isAllPartial;
         try {
           if (rest !== "failed" && !isAllPartial && !missingCards.has(contactId)) {
@@ -69,7 +72,7 @@ export function createCardJobs(tag: CreationTag, workflowRunId?: string) {
           if (left > 0) result.rejectedCompanies = (result.rejectedCompanies ?? 0) + left;
           if (cards.length > 0) applyCardJobs(contactId, cards, tag, { tag, workflowRunId }, isPartial || missingJobs.has(contactId));
           // Beside a company that was left out, the title can be the one of the job there.
-          if (titles.length > 0 && cards.length === jobs.length && !jobs.some((job) => job.title)) applyCardTitles(contactId, titles, tag);
+          if (titles.length > 0 && cards.length === jobs.length && !jobs.some((job) => job.title)) applyCardTitles(contactId, titles, tag, departments);
         } catch (err) {
           result.errors.push(`Failed to process ${label}: ${err instanceof Error ? err.message : String(err)}`);
         }

@@ -16,7 +16,7 @@ import { ensureOrgByName, findOrgByName, getOrgById } from "@/lib/db/queries/org
 import { fillPrivateEntry, listPrivateIds } from "@/lib/db/queries/private-entries";
 import { readJobValuePage } from "@/lib/contacts/field-evidence";
 import {
-  canImportTitle, canReplace, companyNamedOnCard, hasCompanyByOtherName, hasFixedTitle, importedFrom, isTitleFromDepartment, noteAfterWrite, noteOfCompanyName, noteOfSameValue, wasAtCompany,
+  canImportTitle, canReplace, companyNamedOnCard, hasCompanyByOtherName, hasFixedTitle, hasUnknownTitle, importedFrom, isTitleFromDepartment, noteAfterWrite, noteOfCompanyName, noteOfSameValue, wasAtCompany,
 } from "@/lib/db/import-notes";
 import { orgDedupeKey } from "@/lib/db/backfills/org-names";
 import { normalizeEmploymentTitle } from "@/lib/db/employment-fold";
@@ -464,7 +464,7 @@ function normalizeLegacyTitle(title: string | null | undefined): string | null |
 export type CardJob = {
   company: string;
   title?: string | null;
-  /** What an earlier version read from the same card, when it is something else. Jobs are stored with it. */
+  /** Only on a vCard: what an earlier version read from it, and stored. "" is nothing. */
   earlier?: { company: string; title: string };
 };
 
@@ -519,31 +519,58 @@ export function findCompanyOfCard(
   jobs: ContactEmployment[],
   findOrgId?: (name: string) => string | undefined,
 ): string | undefined {
-  return findCompanyOfJobs(company, jobs, findOrgId) ?? (earlier?.company ? findCompanyOfJobs(earlier.company, jobs, findOrgId) : undefined);
+  return findCompanyOfJobs(company, jobs, findOrgId) ?? (earlier?.company && earlier.company !== company ? findCompanyOfJobs(earlier.company, jobs, findOrgId) : undefined);
 }
 
-type CardTitle = { orgId: string; title: string; department: string };
 const hasTitle = (job: ContactEmployment, title: string) => normalizeEmploymentTitle(job.title) === normalizeEmploymentTitle(title);
 
+/** Whether a title that is the department of a card is corrected. One with a page stays. */
+const canCorrectTitle = (job: ContactEmployment, source: string) => isTitleFromDepartment(job, importedFrom(source)) && !readJobValuePage(job, "title");
+
+/** A card at a company as an earlier version read it: the department was the title there, and "" was none. */
+type EarlierCard = { department: string; title?: string };
+
 /**
- * Corrects the titles that an earlier version took from the department on these cards (`isTitleFromDepartment`). One with a page stays, and
- * one beside a job that has the right title: there would be two equal jobs then. Returns whether there was one.
+ * Corrects what an earlier version stored for these cards, before they are compared with the jobs. A title that is the department of
+ * a card (`isTitleFromDepartment`) becomes the one on that card, or the last one there. The only job without a title gets the last one when no
+ * job there is current; `importTitle` is for that one. Nothing is changed beside a job of the same scope that has the right title: there would be
+ * two equal jobs then. So the current job comes first. Returns the jobs as they are now.
  */
-function correctTitles(stored: ContactEmployment[], cards: CardTitle[], source: string): boolean {
-  let isChanged = false;
-  for (const { orgId, title, department } of cards) {
-    const atCompany = stored.filter((job) => job.orgId === orgId);
-    const here = atCompany.length > 0 ? atCompany : stored.filter((job) => wasAtCompany(job, orgId));
-    if (here.some((job) => hasTitle(job, title))) continue;
-    for (const job of here) {
-      if (!hasTitle(job, department) || !isTitleFromDepartment(job, importedFrom(source)) || readJobValuePage(job, "title")) continue;
+function correctTitles(stored: ContactEmployment[], titlesByOrg: Map<string, string[]>, earlierByOrg: Map<string, EarlierCard[]>, source: string): ContactEmployment[] {
+  let jobs = stored;
+  for (const [orgId, cards] of earlierByOrg) {
+    const titles = titlesByOrg.get(orgId)!;
+    const last = titles.at(-1);
+    if (!last) continue;
+    const atCompany = jobs.filter((job) => job.orgId === orgId);
+    const here = atCompany.length > 0 ? atCompany : jobs.filter((job) => wasAtCompany(job, orgId));
+    const ids = new Set(here.map(({ id }) => id));
+    const write = (job: ContactEmployment, title: string) => {
+      if (jobs.some((other) => ids.has(other.id) && other.scope === job.scope && hasTitle(other, title))) return;
       updateContactEmployment(job.id, { title, source });
       // The time of the last change says whether the end of a former job was recorded (`canResume`).
       if (!job.isCurrent) db.update(contactEmployments).set({ updatedAt: job.updatedAt }).where(eq(contactEmployments.id, job.id)).run();
-      isChanged = true;
+      jobs = jobs.map((other) => (other.id === job.id ? { ...other, title } : other));
+    };
+    for (const job of here.toSorted((a, b) => Number(b.isCurrent) - Number(a.isCurrent))) {
+      const card = cards.findLast(({ department }) => department && hasTitle(job, department));
+      // What is a title on another card there is one.
+      if (card && !titles.some((title) => hasTitle(job, title)) && canCorrectTitle(job, source)) write(job, card.title ?? last);
     }
+    const untitled = atCompany.filter((job) => !job.title);
+    if (untitled.length === 1 && !atCompany.some((job) => job.isCurrent) && canImportTitle(untitled[0]!, importedFrom(source))) write(untitled[0]!, last);
   }
-  return isChanged;
+  return jobs === stored ? stored : readEmploymentsAsStored([stored[0]!.contactId]);
+}
+
+/**
+ * Whether these cards meant a former job in an earlier version. Then they still do, and none is added beside it: one without a title, one with
+ * the department of a card as its title, or, when no card had a department, any one that this version hasn't noted a title for.
+ */
+function wasMeantBefore(job: ContactEmployment, cards: EarlierCard[]): boolean {
+  if (cards.length === 0) return false;
+  if (!job.title || cards.some(({ department }) => department && hasTitle(job, department))) return true;
+  return cards.every(({ department }) => !department) && hasUnknownTitle(job);
 }
 
 /**
@@ -568,8 +595,8 @@ function correctTitles(stored: ContactEmployment[], cards: CardTitle[], source: 
  *
  * With `isPartial`, a card can be missing here: then no former job becomes current again.
  *
- * Before all that, titles that an earlier version took from a department are corrected (`correctTitles`). A job that still has the department of
- * a card as its title is the one that the card means.
+ * Before all that, what an earlier version read wrongly from a vCard is corrected (`correctTitles`). A former job that the card meant
+ * in that version is still the one it means (`wasMeantBefore`).
  */
 export function applyCardJobs(
   contactId: string,
@@ -583,7 +610,7 @@ export function applyCardJobs(
     let stored = readEmploymentsAsStored([contactId]);
     const titlesByOrg = new Map<string, string[]>();
     const named: [name: string, orgId: string, namedNow: string | undefined][] = [];
-    const withDepartment: CardTitle[] = [];
+    const earlierByOrg = new Map<string, EarlierCard[]>();
     for (const card of cards) {
       const { company, title, earlier } = card;
       const orgId = findCompanyOfCard(card, stored) ?? ensureOrgByName(company, source, provenance).id;
@@ -592,11 +619,9 @@ export function applyCardJobs(
       // Taken out first, so that the company of the last card is the last one.
       titlesByOrg.delete(orgId);
       titlesByOrg.set(orgId, titles);
-      if (title?.trim() && earlier?.title) withDepartment.push({ orgId, title: title.trim(), department: earlier.title });
+      if (earlier) earlierByOrg.set(orgId, [...(earlierByOrg.get(orgId) ?? []), { department: earlier.title, title: title?.trim() || undefined }]);
     }
-    // What is a title on another card there is one.
-    const departments = withDepartment.filter(({ orgId, department }) => !titlesByOrg.get(orgId)!.some((title) => normalizeEmploymentTitle(title) === normalizeEmploymentTitle(department)));
-    if (correctTitles(stored, departments, source)) stored = readEmploymentsAsStored([contactId]);
+    stored = correctTitles(stored, titlesByOrg, earlierByOrg, source);
 
     const onCards = [...titlesByOrg].map(([orgId, titles]) => {
       const atCompany = stored.filter((job) => job.orgId === orgId);
@@ -611,8 +636,9 @@ export function applyCardJobs(
       const known = shared.some((job) => job.isCurrent) ? shared : here;
       const current = pickCurrentEmployment(known);
       const exact = names.size > 0 ? known.filter(isOnCard) : known;
-      const hasDepartment = (job: ContactEmployment) => departments.some((card) => card.orgId === orgId && hasTitle(job, card.department));
-      const fixed = known.filter((job) => job.isCurrent === Boolean(current) && (hasDepartment(job) || hasFixedTitle(job, from, Boolean(readJobValuePage(job, "title")))));
+      const earlier = earlierByOrg.get(orgId) ?? [];
+      const fixed = known.filter((job) =>
+        (!current && wasMeantBefore(job, earlier)) || (job.isCurrent === Boolean(current) && hasFixedTitle(job, from, Boolean(readJobValuePage(job, "title")))));
       const same = exact.length > 0 ? exact : isCorrected ? here : fixed;
       // Nothing is added beside a private job.
       const isMissing = same.length === 0 && here.every(isSharedEmployment);
@@ -667,9 +693,10 @@ function importTitle(current: ContactEmployment, beside: ContactEmployment[], ti
 
 /**
  * Titles on cards without a company are those of the current job, of a shared one before a private one. The last one is written
- * when none of them is there, unless a former job at the same company has it: there would be two equal jobs then.
+ * when none of them is there, unless a former job at the same company has it: there would be two equal jobs then. `departments` are those on
+ * the same cards, which an earlier version took for the title.
  */
-export function applyCardTitles(contactId: string, titles: string[], source: string): void {
+export function applyCardTitles(contactId: string, titles: string[], source: string, departments: string[] = []): void {
   const names = new Set(titles.map(normalizeEmploymentTitle));
   const stored = readEmploymentsAsStored([contactId]);
   const present = stored.filter((job) => job.isCurrent);
@@ -680,7 +707,8 @@ export function applyCardTitles(contactId: string, titles: string[], source: str
   const title = normalizeLegacyTitle(titles.at(-1));
   if (!current || !title) return;
   if (stored.some((job) => job.orgId === current.orgId && isSharedEmployment(job) && hasTitle(job, title))) return;
-  importTitle(current, jobs.filter((job) => job.orgId === current.orgId), title, source);
+  if (departments.some((department) => hasTitle(current, department)) && canCorrectTitle(current, source)) updateContactEmployment(current.id, { title, source });
+  else importTitle(current, jobs.filter((job) => job.orgId === current.orgId), title, source);
 }
 
 export function applyLegacyCompanyTitle(

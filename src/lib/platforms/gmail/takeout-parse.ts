@@ -17,7 +17,7 @@ export interface TakeoutContactRow {
   phone: string | null;
   company: string | null;
   title: string | null;
-  /** What versions up to 0.2.47 read from the same card, when it is something else: the department as the title, and escaped characters as they are written. */
+  /** Only on a vCard: what versions up to 0.2.47 read from it. The department was the title, and escaped characters stayed as they are written. */
   earlier?: { company: string; title: string };
   location: string | null;
   notes: string | null;
@@ -133,7 +133,7 @@ function readJob(props: Map<string, string[]>): Pick<TakeoutContactRow, "company
   return {
     company: company || null,
     title: unescaped(own?.value ?? "") || null,
-    ...(department || earlierCompany !== company ? { earlier: { company: earlierCompany, title: department } } : {}),
+    earlier: { company: earlierCompany, title: department },
   };
 }
 
