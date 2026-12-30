@@ -159,7 +159,7 @@ tools included, with `403` and a `code`:
 | `get_org` | graph | Read one company by ID or normalized domain, including profile provenance. A private company answers with its `id`, `redacted: true` and a `message`, unless `includeLocalOnly: true`: it exists, so don't create it again |
 | `get_org_aroo` | graph | Project a company as AROO with internal or public visibility. A private company answers as in `get_org` |
 | `create_org` | graph | Create a company with immutable agent creation provenance. A company with the same name is filled in instead. For a private one, see "Private data: rules for skill authors" |
-| `update_org` | graph | Update editable company fields with per-write provenance |
+| `update_org` | graph | Update editable company fields with per-write provenance. `archived` archives or restores a company, see "Archive a company" |
 | `get_org_relationships` | graph | Read company relationship coverage, strength bands, and introduction paths. Private rows neither show nor count without `includeLocalOnly: true`, and a private company answers as in `get_org` |
 | `list_org_contacts` | graph | List current/former company people with strength and email status. A private company lists nobody and answers as in `get_org` without `includeLocalOnly: true`. The email status shows private addresses, and predicted addresses of a person whose job at that company is private, only with it |
 | `link_contact_to_org` | graph | Link a contact through structured employment. Repeating a link to a current job normally succeeds with `changed: false`; the rules are below, at "Link people with `link_contact_to_org`" |
@@ -1142,8 +1142,8 @@ event, contact and launch links go with it. `eventId` links one event the same w
   status?, scope? }`; a role or status left out stays, `null` removes it. `removeMembers` takes `{ type, id }`.
   Naming the same one twice in `members`, or in both lists, is a `VALIDATION_ERROR`; a missing,
   archived or merged-away one in `members` is `NOT_FOUND`, normally naming the survivor of a merge. Both come before any write.
-  - **What counts as a member:** every goal → org or goal → contact edge except `targets`; archived contacts and
-    merged-away companies aren't listed. New ones are
+  - **What counts as a member:** every goal → org or goal → contact edge except `targets`; archived contacts,
+    archived companies and merged-away companies aren't listed. New ones are
     `has_member`; an edge that an agent wrote with `upsert_edge` under another type is a member already,
     and is updated in place with its other properties kept (`role: null` removes `proposedRole`, too).
     `role` is the property `role`, else `proposedRole`; `status` is the property `status`. Each counts only as a text in
@@ -1429,6 +1429,25 @@ changed, 409 for the conflict. The person's `emailStatus` comes from shared addr
 - When one of the two is merged into a third company, the link moves along to the company that is kept, unless that
   one has the same link in the same direction already; then its own stays, with its own reason. Mark the two
   before you merge one of them: a link set on a company that was already merged into another has no effect.
+
+**Archive a company** (#747). When a company was created by mistake, archive it with a reason:
+
+```json
+{"tool":"update_org","input":{"orgId":"<org id>","archived":true,"archiveReason":"The page names a product, not a company"}}
+```
+
+- It leaves `query_orgs`, `find_duplicate_orgs`, the members of a goal, the Companies page and the numbers and lists of a niche. Its row, activities and rejections stay, and
+  `get_org` still returns it. The reason is in its activities.
+- While `list_org_contacts` lists people there with `employment: "all"`, so past jobs too, it isn't archived: the answer has `archived: false`, `linkedPeople[]` with `contactId` and
+  `name`, and a warning. The other fields of the call are stored. Remove each person with `unlink_contact_from_org` and a
+  `reason`, so that later research doesn't link them again without new evidence. Private jobs and links count only with `includeLocalOnly: true`.
+- `archived: false` restores it. A new shared job there restores it, too, from any tool, form, import or scan, and so do a new or
+  changed shared `works_at` link by `upsert_edge`, `create_org`
+  with its name and a merge of a listed company into it. Its activities then have "Company restored".
+- A merged company is archived by its merge, and `archived: false` doesn't restore it. `archived` in the answer says how the company is now.
+- An archived company keeps its web domains, so another company can't take them. If the right company needs one, merge the
+  archived company into it with `merge_orgs` instead.
+- When a listed and an archived company have the same name, the name means the listed one.
 
 Failed Network Snowball LinkedIn attestations live only in `snowball_candidates`; they are not
 contacts, organizations, identities, employments, or graph edges. The attestation tool writes this

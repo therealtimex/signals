@@ -238,6 +238,8 @@ Events come in through your terminal agent: it creates them with `upsert_event` 
 
 The filters work together with the search and with each other. These choices show below as chips: remove one there, or all filters and the search with **Clear filters**. Entries marked as private don't show here, and a private membership or job doesn't count.
 
+When a company was created by mistake, open its page and press **Archive**. It leaves this list and keeps its history. If people are linked to it, Signals names them; remove them first. A later import or sync that still names the company can link a person again whom you removed here, and the company then comes back. Correct the entry in your contacts first, or let your agent remove the person with a reason. **Restore** on its page brings it back, and it also comes back when somebody is linked to it.
+
 ## The Page of a Niche
 
 The page of a niche shows in numbers who belongs to it and what is missing. You get there from **Companies**, when you choose a niche and press **About this niche**, from the Explore map, and from **Niches** under **Audience** on a contact's page, which leaves out a niche with the same name as one of the person's interests.
