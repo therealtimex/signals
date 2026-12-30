@@ -9,7 +9,7 @@ import { createContactChannel, deleteContactChannel, listContactChannels, update
 import { createContactEmployment, deleteContactEmployment, listContactEmployments, updateContactEmployment } from "@/lib/db/queries/contact-employments";
 import { updateContactWithProfile } from "@/lib/db/queries/contact-profile-writes";
 import { createContact, getContactById, listContacts, updateContact } from "@/lib/db/queries/contacts";
-import { addOrgDomainAlias, ensureOrgByName, getOrgById } from "@/lib/db/queries/orgs";
+import { addOrgDomainAlias, ensureOrgByName, getOrgById, updateOrg } from "@/lib/db/queries/orgs";
 import { contactChannels, contactEmployments, orgs, platformAccounts } from "@/lib/db/schema";
 import { mergeOrgs } from "@/lib/orgs/dedupe/merge";
 import { syncHimalayaMailScan } from "@/lib/platforms/gmail/himalaya-mail-scan";
@@ -44,8 +44,8 @@ async function scanMail(addr: string): Promise<void> {
 
 type Bring = (...cards: GoogleCard[]) => Promise<unknown>;
 const linkedIn: Bring = async (...cards) =>
-  importLinkedInCsv(cards.map(({ company = "", title = "", emails = [] }) => ({
-    firstName: "Ida", lastName: "Reed", url: "https://www.linkedin.com/in/ida-reed", email: emails[0] ?? "", company, position: title, connectedOn: "",
+  importLinkedInCsv(cards.map(({ given = "", family = "", company = "", title = "", emails = [] }) => ({
+    firstName: given, lastName: family, url: `https://www.linkedin.com/in/${given}-${family}`.toLowerCase(), email: emails[0] ?? "", company, position: title, connectedOn: "",
   })));
 const ways = googleWays(google);
 const sync = ways.at(-1)!.bring;
@@ -401,6 +401,216 @@ describe.each(WAYS)("$way: what was decided here stays", ({ bring, hasPhone }) =
     asBefore(isChanged);
     for (let round = 1; round <= 2; round++) await bring(B);
     expect(jobs()).toEqual([`Birch, ${title} *`]);
+  });
+
+  const rename = (from: string, to: string) => updateOrg(ensureOrgByName(from, "test").id, { name: to }, { source: "manual", tag: "test" });
+  const companies = () => db.select({ name: orgs.name }).from(orgs).all().map(({ name }) => name).sort();
+
+  it.each([false, true])("a company that was renamed, and the title typed there (contact from an earlier version: %s)", async (isBefore) => {
+    await bring(A);
+    if (isBefore) {
+      asBefore(false);
+      await bring(A);
+    }
+    updateContactEmployment(current().id, { title: "Boss" });
+    rename("Alder", "Elm");
+    for (const next of [A, A, card("Elm", "CEO"), card("Alder", "Partner")]) await bring(next);
+    expect([jobs(), companies()]).toEqual([["Elm, Boss *"], ["Elm"]]);
+    // Also as a former job, and after a second new name.
+    await bring(B);
+    rename("Elm", "Fir");
+    for (let round = 1; round <= 2; round++) await bring(A, B);
+    expect([jobs(), companies()]).toEqual([["Birch, CTO *", "Fir, Boss"], ["Birch", "Fir"]]);
+  });
+
+  it("a renamed company that became part of another one, or from which the job was corrected", async () => {
+    await bring(A);
+    rename("Alder", "Elm");
+    mergeOrgs({ primaryOrgId: ensureOrgByName("Fir", "test").id, secondaryOrgIds: [current().orgId] });
+    await bring(A);
+    expect(jobs()).toEqual(["Fir, CEO *"]);
+    updateContactEmployment(current().id, { orgId: ensureOrgByName("Oak", "test").id });
+    for (let round = 1; round <= 2; round++) await bring(A);
+    expect([jobs(), companies()]).toEqual([["Oak, CEO *"], ["Elm", "Fir", "Oak"]]);
+    // A name that a card had only after the correction counts, too.
+    await bring(card("Fir", "CEO"));
+    rename("Fir", "Ash");
+    await bring(card("Fir", "CEO"));
+    expect([jobs(), companies()]).toEqual([["Oak, CEO *"], ["Ash", "Elm", "Oak"]]);
+  });
+
+  it("a renamed company on both of two contacts that become one", async () => {
+    await bring(A);
+    const imported = ida();
+    rename("Alder", "Elm");
+    const kept = createContact({ name: "Ida Reed", email: WORK, company: "Elm", title: "CEO" }).id;
+    mergeContacts({ primaryContactId: kept, secondaryContactIds: [imported] });
+    await bring(A);
+    expect([jobs(), companies()]).toEqual([["Elm, CEO *"], ["Elm"]]);
+  });
+
+  const jobsOf = (name: string) => listContactEmployments(listContacts({}).data.find((one) => one.name === name)!.id)
+    .map((job) => `${getOrgById(job.orgId)!.name}, ${job.title}${job.isCurrent ? " *" : ""}`).sort();
+  const CARL: GoogleCard = { given: "Carl", family: "Moss", emails: ["carl@example.com"], company: "Alder", title: "CTO", id: "carl" };
+
+  it.each([["Carl", [CARL, A]], ["Ida", [A, CARL]]])("a renamed company, and somebody new whose card has the earlier name: %s first", async (_first, cards) => {
+    await bring(A);
+    updateContactEmployment(current().id, { title: "Boss" });
+    rename("Alder", "Elm");
+    for (let round = 1; round <= 2; round++) await bring(...cards);
+    expect([jobsOf("Ida Reed"), jobsOf("Carl Moss"), companies()]).toEqual([["Elm, Boss *"], ["Alder, CTO *"], ["Alder", "Elm"]]);
+  });
+
+  it("a renamed company, and another one with the earlier name that was made here", async () => {
+    await bring(A);
+    rename("Alder", "Elm");
+    ensureOrgByName("Alder", "test");
+    for (let round = 1; round <= 2; round++) await bring(A);
+    expect(jobs()).toEqual(["Elm, CEO *"]);
+    // A name that no card had for the job goes by the companies as they are called now.
+    await bring(card("Elm", "CEO"));
+    expect(jobs()).toEqual(["Elm, CEO *"]);
+  });
+
+  it("two companies that swapped their names, when only the card of the former one comes", async () => {
+    await bring(A);
+    await bring(B);
+    rename("Alder", "Oak");
+    rename("Birch", "Alder");
+    rename("Oak", "Birch");
+    for (let round = 1; round <= 2; round++) await bring(A);
+    expect(jobs()).toEqual(["Alder, CTO", "Birch, CEO *"]);
+  });
+
+  it.each([
+    ["a private job", { isCurrent: true, startedAt: 3000, scope: "local_only" }, "Alder, Host *"],
+    ["a second current job", { isCurrent: true, startedAt: 1000 }, "Alder, Host *"],
+    ["a former job", { isCurrent: false }, "Alder, Host"],
+  ] as const)("a renamed company, and %s at another one that has the earlier name now", async (_what, job, expected) => {
+    await bring(A);
+    updateContactEmployment(current().id, { startedAt: 2000 });
+    rename("Alder", "Elm");
+    createContactEmployment({ contactId: ida(), orgId: ensureOrgByName("Alder", "test").id, title: "Host", source: "test", ...job });
+    for (let round = 1; round <= 2; round++) await bring(card("Alder", "Partner"));
+    expect(jobs()).toEqual([expected, "Elm, Partner *"]);
+  });
+
+  it("a name that two former companies had means the one stored last, from then on for every job", async () => {
+    await bring(A);
+    const alder = current().id;
+    rename("Alder", "Elm");
+    await bring(B);
+    createContactEmployment({ contactId: ida(), orgId: ensureOrgByName("Alder", "test").id, title: "Host", isCurrent: false, endedAt: 2000, source: "test" });
+    for (let round = 1; round <= 2; round++) await bring(card("Alder", "Host"));
+    expect(jobs()).toEqual(["Alder, Host", "Birch, CTO *", "Elm, CEO"]);
+    updateContactEmployment(alder, { isCurrent: true });
+    for (let round = 1; round <= 2; round++) await bring(card("Alder", "Host"));
+    expect(jobs()).toEqual(["Alder, Host", "Birch, CTO *", "Elm, CEO *"]);
+  });
+
+  it("two companies that swapped their names", async () => {
+    await bring(A, B);
+    rename("Alder", "Oak");
+    rename("Birch", "Alder");
+    rename("Oak", "Birch");
+    for (let round = 1; round <= 2; round++) await bring(A, B);
+    expect(jobs()).toEqual(["Alder, CTO *", "Birch, CEO"]);
+  });
+
+  it("a renamed company that was deleted since: a card with the earlier name brings a new one", async () => {
+    await bring(A);
+    rename("Alder", "Elm");
+    updateContactEmployment(current().id, { orgId: ensureOrgByName("Oak", "test").id });
+    db.delete(orgs).where(eq(orgs.name, "Elm")).run();
+    await bring(A);
+    expect(jobs()).toEqual(["Alder, CEO *", "Oak, CEO"]);
+  });
+
+  it("a job that was entered at another company with the earlier name", async () => {
+    await bring(A);
+    rename("Alder", "Elm");
+    updateContactEmployment(current().id, { isCurrent: false, endedAt: 2000 });
+    createContactEmployment({ contactId: ida(), orgId: ensureOrgByName("Alder", "test").id, title: "CTO", isCurrent: true, source: "manual" });
+    for (const next of [card("Alder", "CTO"), card("Alder", "CTO"), A]) await bring(next);
+    expect(jobs()).toEqual(["Alder, CTO *", "Elm, CEO"]);
+  });
+
+  it.each(["CTO", "CEO"])("two contacts that become one, each with a job whose card said the same company name (%s)", async (title) => {
+    await bring(A);
+    const kept = ida();
+    updateContactEmployment(current().id, title === "CEO" ? { title: "Boss" } : {});
+    rename("Alder", "Elm");
+    const other = { ...CARL, title };
+    await bring(other);
+    mergeContacts({ primaryContactId: kept, secondaryContactIds: [listContacts({}).data.find(({ id }) => id !== kept)!.id] });
+    const before = jobs();
+    expect(before).toEqual([`Alder, ${title}`, title === "CEO" ? "Elm, Boss *" : "Elm, CEO *"]);
+    for (const next of [[A], [A, other], [other, A], [A]]) await bring(...next);
+    expect(jobs()).toEqual(before);
+  });
+
+  it.each([true, false])("two companies that had the name one after the other: the current job stays (the later one is current: %s)", async (isLater) => {
+    await bring(A);
+    rename("Alder", "Elm");
+    if (isLater) updateContactEmployment(current().id, { isCurrent: false, endedAt: 2000 });
+    createContactEmployment({ contactId: ida(), orgId: ensureOrgByName("Alder", "test").id, title: "CEO", isCurrent: isLater, source: "manual" });
+    await bring(A);
+    rename("Alder", "Alder Ltd");
+    for (let round = 1; round <= 3; round++) {
+      await bring(A);
+      expect([jobs(), companies()]).toEqual([isLater ? ["Alder Ltd, CEO *", "Elm, CEO"] : ["Alder Ltd, CEO", "Elm, CEO *"], ["Alder Ltd", "Elm"]]);
+    }
+  });
+
+  it("which jobs count when another company has the earlier name", async () => {
+    await bring(A);
+    rename("Alder", "Elm");
+    createContactEmployment({ contactId: ida(), orgId: ensureOrgByName("Alder", "test").id, title: "Host", isCurrent: false, scope: "local_only", source: "test" });
+    await bring(card("Alder", "Chair"));
+    expect(jobs()).toEqual(["Alder, Host", "Elm, Chair *"]);
+  });
+
+  it("a renamed company, and a former job at another one that has the name now, when the current job goes elsewhere", async () => {
+    await bring(card("Cedar"));
+    rename("Cedar", "Alder");
+    createContactEmployment({ contactId: ida(), orgId: ensureOrgByName("Cedar", "test").id, title: "Host", isCurrent: false, source: "test" });
+    const cards = [card("Cedar", "CTO"), B];
+    await bring(...cards);
+    const after = jobs();
+    for (let round = 1; round <= 2; round++) {
+      await bring(...cards);
+      expect(jobs()).toEqual(after);
+    }
+    expect(after).toEqual(["Alder, CTO", "Birch, CTO *", "Cedar, Host"]);
+  });
+
+  it("a job that a card named, once it was corrected to the company that has the name now, stands for that one", async () => {
+    await bring(A);
+    rename("Alder", "Elm");
+    updateContactEmployment(current().id, { orgId: ensureOrgByName("Alder", "test").id });
+    createContactEmployment({ contactId: ida(), orgId: ensureOrgByName("Elm", "test").id, title: "Host", isCurrent: false, source: "test" });
+    for (let round = 1; round <= 2; round++) await bring(card("Alder", "Chair"));
+    expect(jobs()).toEqual(["Alder, Chair *", "Elm, Host"]);
+  });
+
+  it("two companies that swapped their names, and a former job that was entered at one of them", async () => {
+    await bring(A);
+    createContactEmployment({ contactId: ida(), orgId: ensureOrgByName("Birch", "test").id, title: "CTO", isCurrent: false, source: "manual" });
+    rename("Alder", "Oak");
+    rename("Birch", "Alder");
+    rename("Oak", "Birch");
+    for (let round = 1; round <= 2; round++) await bring(A);
+    expect(jobs()).toEqual(["Alder, CTO", "Birch, CEO *"]);
+  });
+
+  it("a job that was corrected from the renamed company to the one that has the name now still gets the titles of the card", async () => {
+    await bring(A);
+    rename("Alder", "Elm");
+    updateContactEmployment(current().id, { orgId: ensureOrgByName("Alder", "test").id });
+    for (const title of ["CEO", "Chair"]) {
+      await bring(card("Alder", title));
+      expect(jobs()).toEqual([`Alder, ${title} *`]);
+    }
   });
 
   it("which former jobs count for a card with only a title", async () => {
@@ -800,7 +1010,7 @@ describe("the note of an import", () => {
     const channel = listContactChannels(contactId)[0]!;
     updateContactEmployment(current().id, { metadata: { kept: 1, [NOTE]: { title: null } } });
     updateContactChannel(channel.id, { metadata: { kept: 1, [NOTE]: { picked: null } } });
-    expect(JSON.parse(current().metadata!)).toEqual({ kept: 1, [NOTE]: { title: { from: "google", value: "CEO" }, picked: "google" } });
+    expect(JSON.parse(current().metadata!)).toEqual({ kept: 1, [NOTE]: { title: { from: "google", value: "CEO" }, picked: "google", names: { alder: current().orgId } } });
     expect(JSON.parse(listContactChannels(contactId)[0]!.metadata!)).toEqual({ kept: 1, [NOTE]: { picked: "google" } });
 
     const linked = await invokeAgentTool("link_contact_to_org", { contactId, orgId: ensureOrgByName("Cedar", "test").id, title: "Host" });

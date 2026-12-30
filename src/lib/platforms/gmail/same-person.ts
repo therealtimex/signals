@@ -151,7 +151,7 @@ function sameButForMissingAccents(a: string, b: string): boolean {
 }
 
 /** How a word sounds when a silent h, a doubled letter or c and k make the only difference: Jon and John. */
-function spellingKey(word: string): string {
+export function spellingKey(word: string): string {
   return word
     .replace(/(?<=[aeiouy])h(?![aeiouy])/g, "")
     .replace(/c(?!h)/g, "k")

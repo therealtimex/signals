@@ -12,10 +12,13 @@ import {
   type CreateContactEmploymentInput,
 } from "@/lib/db/queries/contact-employments";
 import { pickCurrentEmployment, readEmploymentsAsStored } from "@/lib/db/queries/current-employment";
-import { ensureOrgByName, getOrgById } from "@/lib/db/queries/orgs";
+import { ensureOrgByName, findOrgByName, getOrgById } from "@/lib/db/queries/orgs";
 import { fillPrivateEntry, listPrivateIds } from "@/lib/db/queries/private-entries";
 import { readJobValuePage } from "@/lib/contacts/field-evidence";
-import { canImportTitle, canReplace, hasFixedTitle, importedFrom, noteAfterWrite, noteOfSameValue, wasAtCompany } from "@/lib/db/import-notes";
+import {
+  canImportTitle, canReplace, companyNamedOnCard, hasCompanyByOtherName, hasFixedTitle, importedFrom, noteAfterWrite, noteOfCompanyName, noteOfSameValue, wasAtCompany,
+} from "@/lib/db/import-notes";
+import { orgDedupeKey } from "@/lib/db/backfills/org-names";
 import { normalizeEmploymentTitle } from "@/lib/db/employment-fold";
 import { contactEmployments } from "@/lib/db/schema";
 import type { ContactEmployment } from "@/lib/db/types";
@@ -448,6 +451,29 @@ function isClosed(jobs: ContactEmployment[]): boolean {
 }
 
 /**
+ * The company that a card means by the contact's own jobs, because it can be called something else now. A job stands for the name on
+ * the card when a card had that name for it, unless it was corrected since then to the company that has the name now. So does one
+ * at that company, unless a card brought it for the job under another name: two companies can have swapped theirs. Shared jobs come before private ones, the current one before
+ * former ones, and of those the one stored last.
+ */
+function findCompanyOfJobs(company: string, jobs: ContactEmployment[]): string | undefined {
+  const key = orgDedupeKey(company);
+  const named = findOrgByName(company)?.id;
+  const companyOf = (job: ContactEmployment) => {
+    const noted = companyNamedOnCard(job.metadata, key);
+    if (job.orgId !== named || (noted !== undefined && !wasAtCompany(job, noted))) return noted;
+    return noted === undefined && hasCompanyByOtherName(job.metadata, key, named) ? undefined : named;
+  };
+  const meant = jobs.filter((job) => {
+    const orgId = companyOf(job);
+    return orgId !== undefined && getOrgById(orgId) !== undefined;
+  });
+  const known = meant.some(isSharedEmployment) ? meant.filter(isSharedEmployment) : meant;
+  const job = pickCurrentEmployment(known) ?? known.at(-1);
+  return job && companyOf(job);
+}
+
+/**
  * Write the jobs on all cards of one contact, in the order of the cards. A job that the contact has, with the same company
  * and title, is used and not added again; a card without a title means any job at its company. Any card means the current jobs
  * there, or without one the former ones, whose title was decided here or came from the other source (`hasFixedTitle`, #561). When
@@ -455,6 +481,7 @@ function isClosed(jobs: ContactEmployment[]): boolean {
  *
  * A card with the company that a job had before somebody corrected it here means that job, and changes nothing on it, unless a
  * job at the company of the card is current or has a title of the card. Beside a shared job there, a private one doesn't count.
+ * A card can also mean a company by the name that it had when it came with a job (`findCompanyOfJobs`).
  *
  * First it is decided which company is the current one. A company where the contact has no job yet takes over, the last one
  * of several, unless a later card has the company of a current job. Without such a new company, the current jobs stay when
@@ -477,16 +504,18 @@ export function applyCardJobs(
 ): void {
   const from = importedFrom(source);
   db.transaction(() => {
+    const stored = readEmploymentsAsStored([contactId]);
     const titlesByOrg = new Map<string, string[]>();
+    const named: [name: string, orgId: string, namedNow: string | undefined][] = [];
     for (const { company, title } of cards) {
-      const orgId = ensureOrgByName(company, source, provenance).id;
+      const orgId = findCompanyOfJobs(company, stored) ?? ensureOrgByName(company, source, provenance).id;
+      named.push([orgDedupeKey(company), orgId, findOrgByName(company)?.id]);
       const titles = [...(titlesByOrg.get(orgId) ?? []), normalizeLegacyTitle(title) ?? ""].filter(Boolean);
       // Taken out first, so that the company of the last card is the last one.
       titlesByOrg.delete(orgId);
       titlesByOrg.set(orgId, titles);
     }
 
-    const stored = readEmploymentsAsStored([contactId]);
     const onCards = [...titlesByOrg].map(([orgId, titles]) => {
       const atCompany = stored.filter((job) => job.orgId === orgId);
       const names = new Set(titles.map(normalizeEmploymentTitle));
@@ -525,15 +554,21 @@ export function applyCardJobs(
       if (card.current) importTitle(card.current, card.known, card.title, source);
       else if (card.isMissing) createContactEmployment({ contactId, orgId: card.orgId, title: card.title, isCurrent: false, source });
     }
-    if (!next) return;
+    if (next) {
+      const now = Math.floor(Date.now() / 1000);
+      // A former job that comes back ends no private job that was decided here; a new company ends every current job.
+      const isNew = next.here.length === 0;
+      for (const job of present) if (isNew || isSharedEmployment(job) || canEnd(job)) endLegacyEmployment(job, now);
+      const resumed = next.same.findLast(canResume);
+      if (resumed) updateContactEmployment(resumed.id, { isCurrent: true, endedAt: null, source });
+      else createContactEmployment({ contactId, orgId: next.orgId, title: next.title, isCurrent: true, source });
+    }
 
-    const now = Math.floor(Date.now() / 1000);
-    // A former job that comes back ends no private job that was decided here; a new company ends every current job.
-    const isNew = next.here.length === 0;
-    for (const job of present) if (isNew || isSharedEmployment(job) || canEnd(job)) endLegacyEmployment(job, now);
-    const resumed = next.same.findLast(canResume);
-    if (resumed) updateContactEmployment(resumed.id, { isCurrent: true, endedAt: null, source });
-    else createContactEmployment({ contactId, orgId: next.orgId, title: next.title, isCurrent: true, source });
+    for (const job of readEmploymentsAsStored([contactId])) {
+      // A name means one company for all jobs of the contact: the one that a card named last. The job at the company that has the name now says so, too.
+      const ofJob = named.filter(([key, orgId, namedNow]) => job.orgId === orgId || job.orgId === namedNow || wasAtCompany(job, orgId) || companyNamedOnCard(job.metadata, key) !== undefined);
+      setMetadata(job, ofJob.reduce((metadata, [key, orgId]) => noteOfCompanyName(metadata, key, orgId), job.metadata));
+    }
   });
 }
 

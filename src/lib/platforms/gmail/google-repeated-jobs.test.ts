@@ -43,7 +43,11 @@ const ida = () => {
   expect(data).toHaveLength(1);
   return data[0]!.id;
 };
-const rows = () => listContactEmployments(ida()).sort((a, b) => a.id.localeCompare(b.id));
+/** Without the company names that an import notes on every job it sees: `kept-contact-values.test.ts` is about those. */
+const rows = () =>
+  listContactEmployments(ida())
+    .sort((a, b) => a.id.localeCompare(b.id))
+    .map((job) => ({ ...job, metadata: job.metadata?.replace(/,"names":\{[^{}]*\}/, "") }));
 const row = (company: string) => rows().find((job) => getOrgById(job.orgId)!.name === company)!;
 /** Every job as "company, title", the current ones with a star. */
 const jobs = () => rows().map((job) => `${getOrgById(job.orgId)!.name}, ${job.title}${job.isCurrent ? " *" : ""}`).sort();
@@ -91,7 +95,7 @@ describe.each(googleWays(google))("$way: the jobs of a contact", ({ way, bring: 
 
   it.each<[string, () => void, GoogleCard, string[]]>([
     ["that was deleted", () => void deleteContactEmployment(row("Alder").id), A, ["Alder, CEO", "Birch, CTO *"]],
-    ["that was renamed in Signals", () => void updateOrg(row("Alder").orgId, { name: "Elm" }, { source: "manual", tag: "test" }), A, ["Alder, CEO", "Birch, CTO *", "Elm, CEO"]],
+    ["that was renamed in Signals", () => void updateOrg(row("Alder").orgId, { name: "Elm" }, { source: "manual", tag: "test" }), A, ["Birch, CTO *", "Elm, CEO"]],
     ["that Google writes in another way", () => {}, { ...A, company: "Fir" }, ["Alder, CEO", "Birch, CTO *", "Fir, CEO"]],
   ])("a former company %s doesn't take over from the one on a later card", async (_what, change, first, expected) => {
     await bring(A, B);

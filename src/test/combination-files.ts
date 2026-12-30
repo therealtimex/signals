@@ -13,4 +13,5 @@ export const COMBINATION_FILES = [
   "src/lib/platforms/gmail/google-swapped-words.test.ts",
   "src/lib/platforms/gmail/mail-scan-shared-address.test.ts",
   "src/lib/platforms/linkedin/csv-import-shared-address.test.ts",
+  "src/lib/platforms/renamed-in-signals.test.ts",
 ];
