@@ -39,7 +39,7 @@ describe("other prompts that lead to a search", () => {
   it("the facts of a contact runbook have public handles only", () => {
     const facts = cappedContactFacts({
       evidence: {
-        contactId: "contact-robin", goal: "connect", name: "Robin +1 555 ••• ••22", title: `Baker, ${PHONE}`, company: "Acme", location: `London ${PHONE}`,
+        contactId: "contact-robin", goal: "connect", name: "Robin +1 555 ••• ••22", title: `Baker, ${PHONE}`, company: `Acme ${EMAIL}`, location: `London ${PHONE}`,
         bio: `Write to ${EMAIL}`, org: { name: `Acme ${PHONE}`, domain: "acme.example" }, primaryChannel: { channel: DIGITS, marked: true },
         identities: [
           { platform: "telegram", handle: "robin_private", bio: null, location: null },

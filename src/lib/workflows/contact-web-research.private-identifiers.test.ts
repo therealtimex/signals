@@ -120,8 +120,11 @@ describe("pages that Contact Web Research opens", () => {
   it("leave out the contact's own page when it belongs to a private account", () => {
     expect(urls(contact({ profileUrl: `https://wa.me/${DIGITS}` }))).toEqual([]);
     expect(urls(contact({ profileUrl: "https://t.me/robin_private" }))).toEqual([]);
-    const card = "https://contacts.google.com/person/c123";
+    // The address itself says nothing about the account, so its platform decides.
+    const card = "https://card.example/robin";
     expect(urls(contact({ profileUrl: card, identities: [identity({ platform: "gmail", platformUrl: card })] }))).toEqual([]);
+    expect(urls(contact({ identities: [identity({ platform: "telegram", platformUrl: card })] }))).toEqual([]);
+    expect(urls(contact({ profileUrl: card }))).toEqual([card]);
     expect(urls(contact({ profileUrl: "https://robin.example/about" }))).toEqual(["https://robin.example/about"]);
   });
 
