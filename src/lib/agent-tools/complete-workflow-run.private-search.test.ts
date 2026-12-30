@@ -1,0 +1,131 @@
+/** A contact research run whose report has a search with the contact's own number or address (#743). */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { GET } from "@/app/api/contacts/[id]/web-research/route";
+import { invokeAgentTool } from "@/lib/agent-tools/invoke";
+import { createContactChannel, listContactChannels } from "@/lib/db/queries/contact-channels";
+import { createContact } from "@/lib/db/queries/contacts";
+import { createIdentity } from "@/lib/db/queries/identities";
+import { getSystemTemplateByName } from "@/lib/db/queries/workflow-templates";
+import { createWorkflowRun, getWorkflowRun } from "@/lib/db/queries/workflows";
+import { CONTACT_WEB_RESEARCH_TEMPLATE_NAME, seedTemplates } from "@/lib/db/seed-templates";
+import * as workflowEvents from "@/lib/webhooks/workflow-events";
+import { buildContactWebResearchTemplateConfig } from "@/lib/workflows/contact-web-research";
+import { resetCoreTables } from "@/test/db";
+
+const PROFILE = "https://www.linkedin.com/in/robin-sample/";
+const CLEAN = "https://www.google.com/search?q=Robin%20Sample%20Acme";
+const search = (query: string) => `https://www.google.com/search?q=${encodeURIComponent(query)}`;
+const CODE = "private_identifier_in_search";
+const VALUE = /5550100222|010 0222|010%200222|robin(@|%40|%2540)example/i;
+
+beforeEach(() => {
+  resetCoreTables();
+  seedTemplates();
+  vi.stubGlobal("fetch", async () => { throw new Error("no network in this test"); });
+  return () => { vi.unstubAllGlobals(); vi.restoreAllMocks(); };
+});
+
+function setup(name = "Robin Sample") {
+  const person = createContact({ name });
+  const run = createWorkflowRun({
+    templateId: getSystemTemplateByName(CONTACT_WEB_RESEARCH_TEMPLATE_NAME)!.id,
+    workflowType: "enrich", status: "running",
+    config: JSON.stringify({ ...buildContactWebResearchTemplateConfig(), contactId: person.id }),
+  });
+  return { person, runId: run.id };
+}
+
+async function report(runId: string, contactId: string, result: Record<string, unknown>, extra: Record<string, unknown> = {}) {
+  const emit = vi.spyOn(workflowEvents, "emitWorkflowCompletedEvent");
+  const answer = await invokeAgentTool("complete_workflow_run", {
+    runId, status: "completed", ...extra,
+    result: {
+      fieldsUpdated: [], unresolvedFields: [], identityLinked: false, verifiedProfileUrls: [PROFILE], emailsObserved: 0, experiencesUpserted: 0,
+      profileSectionsInspected: ["linkedin_about", "linkedin_experience"], partial: false, ...result,
+    },
+  }) as Record<string, unknown>;
+  const run = getWorkflowRun(runId)!;
+  const state = await (await GET(new Request("http://localhost") as never, { params: Promise.resolve({ id: contactId }) })).json();
+  return { answer, run, state, errors: JSON.parse(run.errors ?? "[]") as string[], everything: JSON.stringify([answer, run, state, emit.mock.calls]) };
+}
+
+describe("a reported search with the contact's own number or address", () => {
+  it.each([
+    ["a phone number", (id: string) => createContactChannel({ contactId: id, channelType: "phone", value: "+15550100222", source: "test" }), search("+1 555 010 0222")],
+    ["a private email address", (id: string) => createContactChannel({ contactId: id, channelType: "email", value: "robin@example.com", source: "test", scope: "local_only" }), search("robin@example.com")],
+    ["the number of a WhatsApp account", (id: string) => createIdentity({ contactId: id, platform: "whatsapp", platformUserId: "15550100222@s.whatsapp.net" }), "https://wa.me/15550100222"],
+  ])("with %s: partial and one error, without the value anywhere", async (_name, store, address) => {
+    const { person, runId } = setup();
+    store(person.id);
+
+    const { answer, run, state, errors, everything } = await report(runId, person.id, { visitedUrls: [PROFILE, address], message: `Searched ${address}` }, { summary: `Opened ${address}` });
+
+    expect(answer).toMatchObject({ success: true, status: "completed" });
+    expect(run.status).toBe("completed");
+    expect(errors).toEqual([CODE]);
+    expect(JSON.parse(run.result!)).toMatchObject({ partial: true, visitedUrls: [PROFILE, expect.stringContaining("removed")] });
+    expect(state).toMatchObject({ status: "partial", hasPrivateSearch: true });
+    expect(everything).not.toMatch(VALUE);
+  });
+
+  it("notices it in the address of a CAPTCHA page, and in an error that the agent wrote", async () => {
+    const { person, runId } = setup("+1 555 010 0222");
+    const captcha = `https://www.google.com/sorry/index?continue=${encodeURIComponent(search("+1 555 010 0222"))}`;
+
+    const { errors, everything } = await report(runId, person.id, { visitedUrls: [captcha] }, { errors: [`source_blocked:${captcha}`] });
+
+    expect(errors).toEqual(["source_blocked:https://www.google.com/sorry/index?continue=removed", CODE]);
+    expect(everything.replaceAll("+1 555 010 0222", "")).not.toMatch(VALUE);
+  });
+
+  it("is kept by a later report of the same run, also a failed one", async () => {
+    const { person, runId } = setup();
+    createContactChannel({ contactId: person.id, channelType: "phone", value: "+15550100222", source: "test" });
+    await report(runId, person.id, { visitedUrls: [search("15550100222")] });
+
+    const later = await report(runId, person.id, { visitedUrls: [CLEAN] }, { status: "failed" });
+
+    expect(later.run.status).toBe("failed");
+    expect(later.errors).toContain(CODE);
+    expect(JSON.parse(later.run.result!)).toMatchObject({ partial: true });
+    expect(later.everything).not.toMatch(VALUE);
+  });
+
+  it("takes the value out of what an earlier report stored", async () => {
+    const { person, runId } = setup();
+    await report(runId, person.id, { visitedUrls: [CLEAN], blockedUrls: [search("15550100222")] });
+    expect(getWorkflowRun(runId)!.result).toMatch(VALUE);
+    createContactChannel({ contactId: person.id, channelType: "phone", value: "+15550100222", source: "test" });
+
+    expect((await report(runId, person.id, { visitedUrls: [CLEAN] })).everything).not.toMatch(VALUE);
+  });
+});
+
+describe("a run without such a search", () => {
+  it("stays complete, with every address as reported, also a long list", async () => {
+    const { person, runId } = setup("Robin 2019-2024");
+    createContactChannel({ contactId: person.id, channelType: "phone", value: "+15550100222", source: "test" });
+    const pages = [PROFILE, CLEAN, "https://acme.example/2019/2024/team", ...Array.from({ length: 200 }, (_, page) => `https://acme.example/${page}`)];
+
+    const { run, state, errors } = await report(runId, person.id, { visitedUrls: pages });
+
+    expect(errors).toEqual([]);
+    expect(JSON.parse(run.result!)).toMatchObject({ partial: false, visitedUrls: pages });
+    expect(state).toMatchObject({ status: "succeeded", visitedUrls: pages });
+    expect(state).not.toHaveProperty("hasPrivateSearch");
+  });
+
+  it("still counts a published address whose page has it in its own address (#385)", async () => {
+    const { person, runId } = setup();
+    const page = "https://acme.example/team?mail=robin@example.com";
+    await invokeAgentTool("enrich_contact", {
+      contactId: person.id, observedEmails: [{ address: "robin@example.com", evidenceUrl: page, evidenceText: "Robin Sample, robin@example.com" }],
+    });
+    expect(listContactChannels(person.id)).toHaveLength(1);
+
+    const { answer, errors } = await report(runId, person.id, { visitedUrls: [PROFILE], emailPagesVisited: [page] });
+
+    expect(errors).toEqual([]);
+    expect(answer.emailDiscovery).toEqual({ outcome: "verified_public", pages: ["https://acme.example/team?mail=removed"] });
+  });
+});

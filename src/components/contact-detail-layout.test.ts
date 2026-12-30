@@ -233,6 +233,16 @@ describe("ContactDetailClient details layout", () => {
     expect(html).toContain('href="/dashboard/organizations/org1"');
   });
 
+  it("says that a research run searched with the contact's own number or address, with a link to it (#743)", () => {
+    const render = (privateSearchRunHref: string | null) => renderToStaticMarkup(
+      createElement(ContactDetailClient, { contact: contactFixture, tasks: [], explore: exploreFixture, privateSearchRunHref }),
+    );
+    const words = "The agent searched the web with a phone number or email address of this contact.";
+    expect(render("/dashboard/workflows/run-1")).toContain(words);
+    expect(render("/dashboard/workflows/run-1")).toContain('href="/dashboard/workflows/run-1"');
+    expect(render(null)).not.toContain(words);
+  });
+
   it("puts relationship context before the profile", () => {
     const html = renderToStaticMarkup(
       createElement(ContactDetailClient, {

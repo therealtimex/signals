@@ -9,6 +9,13 @@ describe("formatWorkflowError", () => {
     expect(existsSync(join(process.env.SIGNALS_DATA_DIR!, "data.db")), "DB-free setup").toBe(false);
   });
 
+  it("says in words that a search had the contact's own number or address (#743)", () => {
+    const { title, detail, category } = formatWorkflowError("private_identifier_in_search");
+    expect(category).toBe("private_search");
+    expect(title).toBe("The agent searched the web with a phone number or email address of this contact");
+    expect(detail).toContain("took it out");
+  });
+
   it("formats browser enrichment unavailable", () => {
     const raw =
       "BROWSER_ENRICHMENT_UNAVAILABLE: In-process Playwright profile enrichment was removed from Signals.";
