@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetCoreTables } from "@/test/db";
 import { withProfilePipeline } from "@/test/follow-on-pipeline";
+import { db } from "@/lib/db/client";
 import { createContact } from "@/lib/db/queries/contacts";
 import { createWorkflowRun, getWorkflowRun } from "@/lib/db/queries/workflows";
 import { createTemplate } from "@/lib/db/queries/workflow-templates";
+import { workflowRuns } from "@/lib/db/schema";
 import { handleDispatchFollowOnWorkflow } from "@/lib/agent-tools/handlers";
 import { AGENT_TOOLS } from "@/lib/agent-tools/registry";
 import * as templateRunner from "@/lib/agents/run-template-via-rtx";
@@ -44,6 +46,20 @@ describe("dispatch_follow_on_workflow Agent Tool", () => {
     expect(result.success).toBe(true);
     expect(result.childRunId).toBeDefined();
     expect(result.targetTemplateName).toBe("Contact profile pipeline");
+  });
+
+  it("starts nothing for a cancelled run, and says so (#850)", async () => {
+    createTemplate({ name: "Social Intent Patrol", templateType: "engagement", status: "active" });
+    const parent = createWorkflowRun({ workflowType: "search", status: "cancelled" });
+    const result = await handleDispatchFollowOnWorkflow({
+      parentWorkflowRunId: parent.id, followOnAction: "social_patrol", contactIds: ["c_401"],
+    });
+    expect(result).toMatchObject({
+      success: true, reason: "The run was cancelled, so no follow-on run was started.",
+      message: expect.stringContaining("doesn't close your terminal and browser"),
+    });
+    expect(result.childRunId).toBeUndefined();
+    expect(db.select().from(workflowRuns).all().map(({ id }) => id)).toEqual([parent.id]);
   });
 
   describe("the start of the run (#812)", () => {

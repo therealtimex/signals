@@ -3,7 +3,7 @@
  * one conditional update on the row, so of two passes, also in two copies of this module, only one
  * sends a run.
  */
-import { and, asc, eq, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, sql, type SQL } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import { getWorkflowRun } from "@/lib/db/queries/workflows";
@@ -11,11 +11,19 @@ import { workflowRuns } from "@/lib/db/schema";
 import type { WorkflowRun } from "@/lib/db/types";
 import { RUN_THREAD_CONFIG_KEY } from "@/lib/rtx/run-thread-record";
 import {
+  STARTED_IN_CONFIG_KEY,
   WAITING_RUN_CONFIG_KEY,
   readWaitingRunRecord,
   type WaitingRunRecord,
 } from "@/lib/rtx/waiting-run-record";
 import { parseWorkflowRunConfig } from "@/lib/rtx/workflow-terminal-lifecycle";
+
+// On globalThis, because a built server can hold this module more than once, and a development server
+// loads it again after a change.
+const START_KEY = Symbol.for("signals.rtx.waiting-run-sender");
+const store = globalThis as typeof globalThis & { [START_KEY]?: string };
+/** This start of Signals. A time wouldn't do: the clock can be set. */
+export const THIS_START = (store[START_KEY] ??= nanoid());
 
 const field = (name: string) =>
   sql`json_extract(${workflowRuns.config}, ${`$.${WAITING_RUN_CONFIG_KEY}.${name}`})`;
@@ -79,14 +87,8 @@ export function holdRun(id: string, record: WaitingRunRecord): WorkflowRun | nul
   }, { behavior: "immediate" });
 }
 
-// On globalThis, because a built server can hold this module more than once.
-const SENDER_KEY = Symbol.for("signals.rtx.waiting-run-sender");
-const store = globalThis as typeof globalThis & { [SENDER_KEY]?: string };
-/** This start of Signals. A time wouldn't do: the clock can be set. */
-const THIS_SENDER = (store[SENDER_KEY] ??= nanoid());
-
 /** The right to send a waiting run: one caller gets it, until the run is put back. */
-export function claimWaitingRun(id: string, sender = THIS_SENDER): WorkflowRun | null {
+export function claimWaitingRun(id: string, sender = THIS_START): WorkflowRun | null {
   const nowMs = Date.now();
   return update(id, isWaiting, {
     status: "running",
@@ -128,6 +130,41 @@ export function putWaitingRunBack(id: string): WorkflowRun | null {
  */
 export function returnInterruptedSends(): string[] {
   return list(isLeaving).flatMap((run) =>
-    readWaitingRunRecord(run.config)?.claimedBy !== THIS_SENDER && putWaitingRunBack(run.id) ? [run.id] : [],
+    readWaitingRunRecord(run.config)?.claimedBy !== THIS_START && putWaitingRunBack(run.id) ? [run.id] : [],
   );
+}
+
+const isOfEarlierStart =
+  sql`json_valid(${workflowRuns.config}) AND json_extract(${workflowRuns.config}, ${`$.${STARTED_IN_CONFIG_KEY}`}) <> ${THIS_START}`;
+/** An earlier start of Signals was preparing the run. It wasn't handed over, and it isn't one that waits. */
+const isInterruptedStart = and(
+  eq(workflowRuns.status, "running"),
+  isOfEarlierStart,
+  isNotHandedOver,
+  // A run with a thread and no session stores a JSON null here, whose json_type is the text 'null'.
+  sql`json_extract(${workflowRuns.config}, '$.rtxRuntimeSessionId') IS NULL`,
+  sql`json_type(${workflowRuns.config}, ${`$.${WAITING_RUN_CONFIG_KEY}`}) IS NULL`,
+)!;
+
+export function listInterruptedStarts(): WorkflowRun[] {
+  return db.select().from(workflowRuns).where(isInterruptedStart).orderBy(asc(sql`rowid`)).all();
+}
+
+/** Null when the run isn't an interrupted start any more. */
+export function settleInterruptedStart(
+  id: string,
+  change: Partial<typeof workflowRuns.$inferInsert>,
+): WorkflowRun | null {
+  return update(id, isInterruptedStart, change);
+}
+
+/** The runs of earlier starts of Signals that ended at this time or later, the oldest end first. */
+export function listEndedRunsOfEarlierStarts(sinceS: number): WorkflowRun[] {
+  return db.select().from(workflowRuns)
+    .where(and(
+      inArray(workflowRuns.status, ["completed", "failed", "cancelled"]),
+      gte(workflowRuns.completedAt, sinceS),
+      isOfEarlierStart,
+    ))
+    .orderBy(asc(workflowRuns.completedAt), asc(sql`rowid`)).all();
 }

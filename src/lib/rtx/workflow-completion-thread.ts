@@ -8,6 +8,9 @@
  * again: no second card is better than two. Only a certain refusal lets a later report of the run try
  * again.
  *
+ * A stop of Signals can come before that record. Then the next start sends the report, and one that was
+ * refused is tried again, `TRIES_AFTER_STOP` times over all starts.
+ *
  * One exception: when Signals itself had failed the run, its card said so, and the agent reports back
  * after all, one correcting card follows. It has its own step, so it goes out at most once, too. Signals
  * does that when an agent doesn't report back, and when nobody confirmed that the agent got the run.
@@ -41,11 +44,15 @@ const STEP_STATUS = {
   sending: "pending", posted: "completed", refused: "failed", unknown: "pending",
 } as const satisfies Record<CompletionCardState, string>;
 
+const TRIES_AFTER_STOP = 3;
+
 type Claim = { stepId: string; kind: CompletionCardKind };
 
 type EndedRun = Pick<WorkflowRun, "id"> & {
   /** Signals failed the run at its hand-off, and an agent may have it all the same. */
   agentMayHaveIt?: boolean;
+  /** A later start of Signals sends the report. */
+  isAfterStop?: boolean;
 };
 type Destination = {
   thread: CompletionCardStep["thread"];
@@ -53,27 +60,42 @@ type Destination = {
   isBoth?: boolean;
 };
 
+/** Which card is due for the thread, and the one of this kind that is there already. */
+function findCard(run: WorkflowRun, { thread, isBoth }: Destination) {
+  const steps = db.select().from(workflowSteps)
+    .where(and(eq(workflowSteps.workflowRunId, run.id), eq(workflowSteps.tool, COMPLETION_CARD_TOOL)))
+    .orderBy(asc(workflowSteps.stepIndex))
+    .all()
+    .flatMap((step) => {
+      const card = readCompletionCardStep(step);
+      return card && (isBoth || card.thread === thread) ? [{ id: step.id, ...card }] : [];
+    });
+  const report = steps.find((step) => step.kind === "report");
+  // A failed report that certainly never arrived leaves nothing to correct.
+  const corrects = report !== undefined && report.saidWatchdogFailed && report.state !== "refused"
+    && (run.status === "completed" || parseTemplateConfig(run.result)[WATCHDOG_RELEASE_OVERRULED_RESULT_KEY] !== undefined);
+  const kind: CompletionCardKind = corrects ? "correction" : "report";
+  const earlier = corrects ? steps.find((step) => step.kind === "correction") : report;
+  const tries = earlier?.triesAfterStop ?? 0;
+  return { kind, earlier, tries, isOpenAfterStop: !earlier || (earlier.state === "refused" && tries < TRIES_AFTER_STOP) };
+}
+
 /** The right to send, or the state of the card that already used it. */
-function claimCard(run: WorkflowRun, { thread, isBoth }: Destination, agentMayHaveIt: boolean): Claim | CompletionCardState {
-  const result = parseTemplateConfig(run.result);
+function claimCard(
+  run: WorkflowRun,
+  destination: Destination,
+  { agentMayHaveIt = false, isAfterStop = false }: Omit<EndedRun, "id">,
+): Claim | CompletionCardState {
   return db.transaction((tx) => {
-    const steps = tx.select().from(workflowSteps)
-      .where(and(eq(workflowSteps.workflowRunId, run.id), eq(workflowSteps.tool, COMPLETION_CARD_TOOL)))
-      .orderBy(asc(workflowSteps.stepIndex))
-      .all()
-      .flatMap((step) => {
-        const card = readCompletionCardStep(step);
-        return card && (isBoth || card.thread === thread) ? [{ id: step.id, ...card }] : [];
-      });
-    const report = steps.find((step) => step.kind === "report");
-    // A failed report that certainly never arrived leaves nothing to correct.
-    const corrects = report !== undefined && report.saidWatchdogFailed && report.state !== "refused"
-      && (run.status === "completed" || result[WATCHDOG_RELEASE_OVERRULED_RESULT_KEY] !== undefined);
-    const kind: CompletionCardKind = corrects ? "correction" : "report";
-    const earlier = corrects ? steps.find((step) => step.kind === "correction") : report;
-    if (earlier && earlier.state !== "refused") return earlier.state;
-    const saidWatchdogFailed = isWatchdogReleased(result) || agentMayHaveIt;
-    const input = JSON.stringify({ kind, thread, saidWatchdogFailed, runStatus: run.status });
+    const { kind, earlier, tries, isOpenAfterStop } = findCard(run, destination);
+    if (earlier && (earlier.state !== "refused" || (isAfterStop && !isOpenAfterStop))) return earlier.state;
+    const input = JSON.stringify({
+      kind,
+      thread: destination.thread,
+      saidWatchdogFailed: isWatchdogReleased(parseTemplateConfig(run.result)) || agentMayHaveIt,
+      runStatus: run.status,
+      ...(isAfterStop || tries > 0 ? { triesAfterStop: tries + (isAfterStop ? 1 : 0) } : {}),
+    });
     const output = JSON.stringify({ state: "sending" });
     if (earlier) {
       tx.update(workflowSteps).set({ status: STEP_STATUS.sending, input, output, error: null })
@@ -105,12 +127,12 @@ async function sendReport(
   run: WorkflowRun,
   destination: Destination,
   target: ThreadRef,
-  agentMayHaveIt: boolean,
+  ended: Omit<EndedRun, "id">,
   env: EnvLike,
   fetchImpl: typeof fetch,
 ): Promise<ReportResult> {
   try {
-    const claim = claimCard(run, destination, agentMayHaveIt);
+    const claim = claimCard(run, destination, ended);
     if (typeof claim === "string") return { posted: false, state: claim };
 
     // Until the call is made, nothing can have arrived.
@@ -144,27 +166,39 @@ function notSent(runId: string, thrown: unknown): ReportResult {
   return { posted: false, error: "The report could not be sent." };
 }
 
+/** The run's own thread, and the one that started it when that is another one. */
+function listDestinations(config: string | null) {
+  const { workspaceSlug, threadSlug } = getRtxRefsFromRunConfig(config);
+  const own = workspaceSlug && threadSlug ? { workspaceSlug, threadSlug } : null;
+  const named = readReplyThread(config);
+  const isBoth = named !== null && own?.workspaceSlug === named.workspaceSlug && own.threadSlug === named.threadSlug;
+  return { own, other: isBoth ? null : named, isBoth };
+}
+
+/** For a run of an earlier start of Signals: a thread has no record of its report, or refused it. */
+export function lacksReport(run: WorkflowRun): boolean {
+  const { own, other, isBoth } = listDestinations(run.config);
+  return (own !== null && findCard(run, { thread: "run_thread", isBoth }).isOpenAfterStop)
+    || (other !== null && findCard(run, { thread: "reply_thread" }).isOpenAfterStop);
+}
+
 /** Reads the run again, so that the report says what is stored now. */
 export async function postWorkflowCompletionThreadMessage(
-  { id, agentMayHaveIt = false }: EndedRun,
+  { id, ...ended }: EndedRun,
   env: EnvLike = process.env,
   fetchImpl: typeof fetch = fetch,
 ): Promise<RunReportResult> {
   try {
     const run = getWorkflowRun(id);
     if (!run) return { posted: false };
-    const { workspaceSlug, threadSlug } = getRtxRefsFromRunConfig(run.config);
-    const own = workspaceSlug && threadSlug ? { workspaceSlug, threadSlug } : null;
-    const named = readReplyThread(run.config);
-    const isBoth = named !== null && own?.workspaceSlug === named.workspaceSlug && own.threadSlug === named.threadSlug;
-    const other = isBoth ? null : named;
+    const { own, other, isBoth } = listDestinations(run.config);
     const signal = AbortSignal.timeout(REPORT_TIMEOUT_MS);
     // The watchdog's calls have a limit of their own (15 seconds by default), which replaces this one.
     const boundedFetch: typeof fetch = (url, init) => fetchImpl(url, { ...init, signal });
     const [report, replyThread] = await Promise.all([
       // A run without a thread, as without RealTimeX: the run page has it all.
-      own ? sendReport(run, { thread: "run_thread", isBoth }, own, agentMayHaveIt, env, boundedFetch) : { posted: false },
-      other ? sendReport(run, { thread: "reply_thread" }, other, agentMayHaveIt, env, boundedFetch) : undefined,
+      own ? sendReport(run, { thread: "run_thread", isBoth }, own, ended, env, boundedFetch) : { posted: false },
+      other ? sendReport(run, { thread: "reply_thread" }, other, ended, env, boundedFetch) : undefined,
     ]);
     return { ...report, ...(replyThread ? { replyThread } : {}) };
   } catch (thrown) {

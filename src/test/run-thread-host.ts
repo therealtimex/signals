@@ -45,6 +45,10 @@ export function createRunThreadHost() {
     listing: "ok" as "ok" | "fails" | "hang",
     /** The first call of a start, before it has a thread. */
     workspace: "ok" as "ok" | "unreachable" | "refused" | "fails" | "times out" | "hang",
+    /** A start made that first call. */
+    reachedWorkspace: false,
+    /** A message into a thread. "refused": it didn't arrive. "hang": it did, and nobody answers. */
+    sending: "ok" as "ok" | "refused" | "hang",
     /** What the call that makes a thread answers. Except for "refused", the thread is there then. */
     creation: "ok" as "ok" | "unreachable" | "refused" | "fails" | "times out",
     /** Ending a session. "unconfirmed": it ends, and the answer says it failed. "hang": no answer until the caller gives up. */
@@ -78,6 +82,7 @@ export function createRunThreadHost() {
       const { whileSending } = state;
       state.whileSending = null;
       whileSending?.();
+      state.reachedWorkspace = true;
       if (state.workspace === "hang") return new Promise<Response>(() => {});
       return answer(state.workspace, { workspace: { slug: "signals" } });
     }
@@ -148,7 +153,9 @@ export function createRunThreadHost() {
       });
     }
     if (url.pathname.startsWith("/cli/send-message/signals/")) {
+      if (state.sending === "refused") return answer("refused", {});
       state.sent.push({ threadSlug: slug, body });
+      if (state.sending === "hang") return new Promise<Response>(() => {});
       // RealTimeX writes an app's message into the terminal at once, also while a turn runs. It then
       // names only the newest turn, and marks the terminal as held (source `overlap-turn`).
       const session = state.sessions.get(slug) ?? {};

@@ -118,6 +118,13 @@ describe("the page of a run that an agent works on", () => {
     expect(button("Try again")).toBeUndefined();
   });
 
+  it("offers another try when RealTimeX named the session after the last one", async () => {
+    const config = { ...handedOver("accepted"), rtxRuntimeSessionId: "cli-agent:1" };
+    await show("cancelled", { errors: CANCELLED, agents: ["no_session"], config });
+    expect(said()).toContain("or try again");
+    expect(button("Try again")).toBeDefined();
+  });
+
   it.each([{ status: "cancelled" }, { status: "cancelled", agent: "gone" }])(
     "doesn't say that the session was ended when the answer is %j", async (body) => {
       answer = async () => new Response(JSON.stringify(body));
