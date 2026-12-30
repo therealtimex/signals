@@ -97,7 +97,7 @@ function cutAddress(address: string, values: PrivateValues): string {
   const nothingLeft = /^https?:/i.test(address) ? `https://${REMOVED}.invalid/` : `${address.slice(0, address.indexOf(":"))}:${REMOVED}`;
   if (!URL.canParse(address)) return nothingLeft;
   const url = new URL(address);
-  if (has(`${url.username}:${url.password}@${url.host}`)) url.username = url.password = "";
+  if (has(`${url.username}@${url.host}`) || has(`${url.username}:${url.password}@${url.host}`)) url.username = url.password = "";
   if (has(url.hash)) url.hash = "";
   if (has(url.search)) {
     url.search = new URLSearchParams(

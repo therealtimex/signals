@@ -78,17 +78,27 @@ describe("a reported search with the contact's own number or address", () => {
     expect(everything.replaceAll("+1 555 010 0222", "")).not.toMatch(VALUE);
   });
 
-  it("is kept by a later report of the same run, also a failed one", async () => {
+  it("is kept by a later report of the same run", async () => {
     const { person, runId } = setup();
     createContactChannel({ contactId: person.id, channelType: "phone", value: "+15550100222", source: "test" });
     await report(runId, person.id, { visitedUrls: [search("15550100222")] });
 
-    const later = await report(runId, person.id, { visitedUrls: [CLEAN] }, { status: "failed" });
+    const later = await report(runId, person.id, { visitedUrls: [CLEAN] });
 
-    expect(later.run.status).toBe("failed");
     expect(later.errors).toContain(CODE);
     expect(JSON.parse(later.run.result!)).toMatchObject({ partial: true });
     expect(later.everything).not.toMatch(VALUE);
+  });
+
+  it("is noted in the report of a failed run, too", async () => {
+    const { person, runId } = setup();
+    createContactChannel({ contactId: person.id, channelType: "phone", value: "+15550100222", source: "test" });
+
+    const failed = await report(runId, person.id, { visitedUrls: [search("15550100222")] }, { status: "failed" });
+
+    expect(failed.run.status).toBe("failed");
+    expect(failed.errors).toContain(CODE);
+    expect(failed.everything).not.toMatch(VALUE);
   });
 
   it("takes the value out of what an earlier report stored", async () => {
