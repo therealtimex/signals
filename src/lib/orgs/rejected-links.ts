@@ -10,8 +10,10 @@ import { listJobPages } from "@/lib/contacts/field-evidence";
 import { isEvidenceAddress, samePageKey } from "@/lib/contacts/web-research-page-state";
 import { orgDedupeKey } from "@/lib/db/backfills/org-names";
 import { db } from "@/lib/db/client";
-import { findUnstorableEmployments, type EmploymentInput } from "@/lib/db/queries/contact-employment-writes";
+import { listNamesOnCards } from "@/lib/db/import-notes";
+import { findCompanyOfJobs, findUnstorableEmployments, type EmploymentInput } from "@/lib/db/queries/contact-employment-writes";
 import { getContactEmploymentById } from "@/lib/db/queries/contact-employments";
+import { readEmploymentsAsStored } from "@/lib/db/queries/current-employment";
 import { logOrgActivity } from "@/lib/db/queries/org-activities";
 import { findOrgByName, getOrgById, prepareOrgLookup, recalcOrgEnrichment } from "@/lib/db/queries/orgs";
 import { parseContactMetadata } from "@/lib/db/queries/resolve-contact-profile";
@@ -33,6 +35,8 @@ type StoredRejection = {
   /** Those of the private jobs that were removed. */
   privatePages: string[];
   jobs: RemovedJob[];
+  /** The keys of the names that the company had for this person until then: its own, and those on cards. It can be renamed. */
+  names?: string[];
   ended?: { at: number; by: "page" | "person" | "removal"; pages?: string[] };
 };
 type Entry = Pair & { row: OrgActivity; orgName: string; isOrgPrivate: boolean; rejection: StoredRejection };
@@ -129,6 +133,9 @@ function end(entry: Entry, by: Omit<NonNullable<StoredRejection["ended"]>, "at">
   update(entry, { ended: { at: Math.floor(Date.now() / 1000), ...by } });
 }
 
+/** The keys of the names under which cards brought the company for these jobs, or for what they were before. */
+const namesOnCards = (orgId: string, jobs: ContactEmployment[]) => jobs.flatMap(({ metadata }) => listNamesOnCards(metadata, orgId));
+
 const toRemovedJob = ({ title, startedAt, endedAt, isCurrent, scope, source }: ContactEmployment): RemovedJob =>
   ({ title, startedAt, endedAt, isCurrent, scope, source });
 
@@ -213,6 +220,7 @@ export function logUnlinked({ orgId, contactId, mode, by, jobs, reason, evidence
     pages,
     privatePages: [...new Set(pagesOf("local_only"))],
     jobs: jobs.map(toRemovedJob),
+    names: [...new Set([orgDedupeKey(getOrgById(orgId)?.name ?? ""), ...namesOnCards(orgId, [...jobs, ...readEmploymentsAsStored([contactId])])])].filter(Boolean),
   };
   const isPrivate = scope === "local_only" || getOrgById(orgId)?.scope === "local_only";
   logOrgActivity({
@@ -236,7 +244,8 @@ export function removeWorksAtEdges({ contactId, orgId }: Pair): void {
   )).run();
 }
 
-type Held = { orgId: string; nameKey: string; isShared: boolean };
+/** `nameKeys`: of its name now, and of those that are kept with its rejections. */
+type Held = { orgId: string; nameKeys: string[]; isShared: boolean };
 
 /**
  * The companies that are rejected now, from all entries of one contact. For what stores a job without a page and
@@ -245,16 +254,17 @@ type Held = { orgId: string; nameKey: string; isShared: boolean };
 function listHeld(entries: Entry[]): Held[] {
   return [...Map.groupBy(entries, ({ orgId }) => orgId).values()].flatMap((all) => {
     const [isShared, isHeld] = [false, true].map((showPrivate) => pickHolding(noticeable(all, showPrivate), showPrivate) !== undefined);
-    return isShared || isHeld ? [{ orgId: all[0].orgId, nameKey: orgDedupeKey(all[0].orgName), isShared }] : [];
+    const nameKeys = [orgDedupeKey(all[0].orgName), ...all.flatMap(({ rejection }) => rejection.names ?? [])];
+    return isShared || isHeld ? [{ orgId: all[0].orgId, nameKeys, isShared }] : [];
   });
 }
 
-/** Whether a guess from an address means a rejected company: the one with its domain, or one with the name of the guess. */
+/** Whether a guess from an address means a rejected company: the one with its domain, or one that has the name of the guess, or whose rejection keeps it. */
 export function isRejectedGuess(contactId: string, guess: { orgId: string | undefined; name: string }): boolean {
   const held = listHeld(listEntries({ contactId }));
   if (held.length === 0) return false;
   const ids = [guess.orgId, findOrgByName(guess.name)?.id];
-  return held.some(({ orgId, nameKey }) => ids.includes(orgId) || nameKey === orgDedupeKey(guess.name));
+  return held.some(({ orgId, nameKeys }) => ids.includes(orgId) || nameKeys.includes(orgDedupeKey(guess.name)));
 }
 
 /**
@@ -269,12 +279,14 @@ export function prepareCardCheck() {
     byContact ??= Map.groupBy(listEntries({}), (entry) => entry.contactId);
     const held = listHeld(byContact.get(contactId) ?? []);
     if (held.length === 0) return { cards, left: 0 };
+    const jobs = readEmploymentsAsStored([contactId]);
     const left = new Set<string>();
     const kept = cards.filter(({ company }) => {
-      const orgId = findOrgId(company);
-      // A card has only the name, so a rejected company of the same name counts, too. A job at the one that is found shows which is meant.
-      const isThere = orgId !== undefined && hasJob({ contactId, orgId }, true);
-      const meant = held.filter((one) => one.orgId === orgId || (!isThere && one.nameKey === orgDedupeKey(company)));
+      // The one for which the card would be stored.
+      const orgId = findCompanyOfJobs(company, jobs, findOrgId) ?? findOrgId(company);
+      // A card has only the name, so a rejected company that has it, or whose rejection keeps it, counts, too. A job at the one that is found shows which is meant.
+      const isThere = jobs.some((job) => job.orgId === orgId);
+      const meant = held.filter((one) => one.orgId === orgId || (!isThere && one.nameKeys.includes(orgDedupeKey(company))));
       const counted = meant.find(({ isShared }) => isShared);
       if (counted) left.add(counted.orgId);
       return meant.length === 0;
@@ -320,7 +332,10 @@ export function leaveOutOfMerge(contactIds: [string, string], heldBy: Map<string
         job.scope === "shared" || !(isEntered(job) || findNewPages(listJobPages(job.metadata), naming, true).length > 0));
       if (gone.length === 0) continue;
       db.delete(contactEmployments).where(inArray(contactEmployments.id, gone.map(({ id }) => id))).run();
-      update(latest, { jobs: [...latest.rejection.jobs, ...gone.map(toRemovedJob)] });
+      update(latest, {
+        jobs: [...latest.rejection.jobs, ...gone.map(toRemovedJob)],
+        names: [...new Set([...(latest.rejection.names ?? []), ...namesOnCards(orgId, gone)])],
+      });
       recalcOrgEnrichment(orgId);
       removed.push(...gone.map(({ id }) => id));
       const after = read();

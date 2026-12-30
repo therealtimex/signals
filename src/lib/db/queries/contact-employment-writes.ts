@@ -137,8 +137,6 @@ export function ensureContactEmployment(
   if (input.isCurrent !== undefined) updates.isCurrent = input.isCurrent;
   if (input.scope !== undefined) updates.scope = input.scope;
 
-  markEntered(existing, input.source);
-
   if (Object.keys(updates).length === 0) {
     return existing;
   }
@@ -474,9 +472,13 @@ function isClosed(jobs: ContactEmployment[]): boolean {
  * at that company, unless a card brought it for the job under another name: two companies can have swapped theirs. Shared jobs come before private ones, the current one before
  * former ones, and of those the one stored last.
  */
-function findCompanyOfJobs(company: string, jobs: ContactEmployment[]): string | undefined {
+export function findCompanyOfJobs(
+  company: string,
+  jobs: ContactEmployment[],
+  findOrgId: (name: string) => string | undefined = (name) => findOrgByName(name)?.id,
+): string | undefined {
   const key = orgDedupeKey(company);
-  const named = findOrgByName(company)?.id;
+  const named = findOrgId(company);
   const companyOf = (job: ContactEmployment) => {
     const noted = companyNamedOnCard(job.metadata, key);
     if (job.orgId !== named || (noted !== undefined && !wasAtCompany(job, noted))) return noted;

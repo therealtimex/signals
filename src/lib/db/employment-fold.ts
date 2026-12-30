@@ -86,9 +86,8 @@ export function employmentFoldUpdates(
       isPicked: target.isCurrent && incoming.isCurrent,
     },
   });
-  // Pages go only where they are shown to the same callers as before.
-  const canTakePages = incoming.scope !== "local_only" || target.scope === "local_only";
-  const metadata = canTakePages ? withFoldedPages(noted, listJobPages(incoming.metadata ?? null)) : noted;
+  // Those of a private job, too: the kept one is private then (`scope` above).
+  const metadata = withFoldedPages(noted, listJobPages(incoming.metadata ?? null));
   if (metadata !== kept) updates.metadata = metadata;
   return updates;
 }

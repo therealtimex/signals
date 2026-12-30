@@ -230,7 +230,7 @@ function applyOrgProjection(
   if (resolveCurrentEmployment(contactId, { visibility: "shared" })) return;
 
   // Without a domain, as an import or an agent stores it, the company is known by the name that it would get here.
-  if (isRejectedGuess(contactId, { orgId: getOrgByDomain(domain)?.id, name: domain.split(".")[0] })) return;
+  if (isRejectedGuess(contactId, { orgId: getOrgByDomain(domain)?.id, name: domain.replace(/^www\./, "").split(".")[0] })) return;
   const org = ensureOrgByDomain(domain, "email_domain", provenance);
   // Somebody corrected this company: the job has another one now.
   if (listContactEmployments(contactId).some((job) => wasAtCompany(job, org.id))) return;

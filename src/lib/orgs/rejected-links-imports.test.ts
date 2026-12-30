@@ -7,11 +7,11 @@ import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { mergeContacts } from "@/lib/contacts/dedupe/merge";
 import { runDedupeMerge } from "@/lib/contacts/dedupe/run-merge";
 import { db } from "@/lib/db/client";
-import { createContactEmployment, listContactEmployments } from "@/lib/db/queries/contact-employments";
+import { createContactEmployment, deleteContactEmployment, listContactEmployments, updateContactEmployment } from "@/lib/db/queries/contact-employments";
 import { createContact, getContactById } from "@/lib/db/queries/contacts";
-import { createOrg, getOrgByDomain, getOrgById, listOrgLinkedContacts } from "@/lib/db/queries/orgs";
+import { createOrg, getOrgByDomain, getOrgById, listOrgLinkedContacts, updateOrg } from "@/lib/db/queries/orgs";
 import { createTemplate } from "@/lib/db/queries/workflow-templates";
-import { orgs, platformAccounts } from "@/lib/db/schema";
+import { orgActivities, orgs, platformAccounts } from "@/lib/db/schema";
 import { mergeOrgs } from "@/lib/orgs/dedupe/merge";
 import type { SyncResult } from "@/lib/platforms/adapter";
 import { syncHimalayaMailScan } from "@/lib/platforms/gmail/himalaya-mail-scan";
@@ -55,8 +55,8 @@ const CARDS: [string, (...cards: Card[]) => Promise<SyncResult>][] = [
   ...googleWays(box).map(({ way, bring }): (typeof CARDS)[number] => [`Google, ${way}`, (...cards) =>
     bring(...cards.map((card, at) => ({ given: "Ida", family: "Reed", emails: [EMAIL], phone: "+15550100", id: `ida${at}`, ...card })))]),
 ];
-const scan = () => {
-  box.mail = [{ from: { name: "Ida Reed", addr: EMAIL }, date: new Date().toISOString() }];
+const scan = (email = EMAIL) => {
+  box.mail = [{ from: { name: "Ida Reed", addr: email }, date: new Date().toISOString() }];
   return syncHimalayaMailScan("mail-account", { mode: "full" });
 };
 const ACME = { company: "Acme", title: "CEO" };
@@ -171,6 +171,15 @@ describe("a rejected company in a mail scan", () => {
     expect(jobs(contactId)).toEqual([]);
   });
 
+  it("isn't guessed again from an address with www. when it was stored without a domain", async () => {
+    const email = "ida@www.acme.example";
+    const [contactId, orgId] = [ida(email), createOrg({ name: "Acme" }).id];
+    await reject(contactId, orgId);
+    await scan(email);
+    expect(jobs(contactId)).toEqual([]);
+    expect(getOrgByDomain("acme.example")).toBeUndefined();
+  });
+
   it("isn't guessed from the address again", async () => {
     const [contactId, orgId] = [ida(EMAIL), acme()];
     await reject(contactId, orgId);
@@ -194,6 +203,158 @@ describe("a rejected company in a mail scan", () => {
     await scan();
     expect(jobs(contactId)).toEqual(["Acme, null *"]);
   });
+});
+
+const rename = (orgId: string, name: string) => updateOrg(orgId, { name }, { source: "manual", tag: "test" });
+const ORDERS = ["rejected, then renamed", "renamed, then rejected"] as const;
+/** Rejects the company and calls it Elm, in this order. */
+async function rejectAndRename(order: (typeof ORDERS)[number], contactId: string, orgId: string) {
+  if (order === ORDERS[0]) await reject(contactId, orgId);
+  rename(orgId, "Elm");
+  if (order === ORDERS[1]) await reject(contactId, orgId);
+}
+const KEPT = [["it is kept", true], ["the other one is kept", false]] as const;
+
+describe.each(CARDS)("a rejected company with another name now: %s", (_way, bring) => {
+  const ELM = { ...ACME, company: "Elm" };
+  const BIRCH = { company: "Birch", title: "Chair" };
+  const names = () => db.select().from(orgs).all().map(({ name }) => name).sort();
+  /** Ida with the job from a card, and its company. */
+  async function brought(...cards: Card[]) {
+    const contactId = ida(EMAIL);
+    await bring(...cards, ACME);
+    return { contactId, orgId: listContactEmployments(contactId).find((job) => getOrgById(job.orgId)!.name === "Acme")!.orgId };
+  }
+  async function expectLeftOut(contactId: string, ...cards: Card[]) {
+    const before = [jobs(contactId), names()];
+    for (const card of cards) expect(await bring(card)).toMatchObject({ errors: [], rejectedCompanies: 1 });
+    expect([jobs(contactId), names()]).toEqual(before);
+  }
+
+  it.each(ORDERS)("isn't stored under its earlier or its new name: %s", async (order) => {
+    const { contactId, orgId } = await brought();
+    await rejectAndRename(order, contactId, orgId);
+    await expectLeftOut(contactId, ACME, ACME, ELM);
+    expect(jobs(contactId)).toEqual([]);
+  });
+
+  it("isn't stored under any name that it had when it was rejected, or that a card had for it", async () => {
+    const { contactId, orgId } = await brought();
+    await rejectAndRename("renamed, then rejected", contactId, orgId);
+    rename(orgId, "Oak");
+    await expectLeftOut(contactId, ACME, ELM, { ...ACME, company: "Oak" });
+  });
+
+  it("leaves another company on the cards alone", async () => {
+    const { contactId, orgId } = await brought(BIRCH);
+    await rejectAndRename("renamed, then rejected", contactId, orgId);
+    expect(await bring(BIRCH, ACME)).toMatchObject({ errors: [], rejectedCompanies: 1 });
+    expect(jobs(contactId)).toHaveLength(1);
+    expect(jobs(contactId)[0]).toMatch(/^Birch, Chair/);
+    expect(names()).toEqual(["Birch", "Elm"]);
+    for (const { id } of listContactEmployments(contactId)) deleteContactEmployment(id);
+    expect((await bring(BIRCH)).rejectedCompanies).toBeUndefined();
+    expect(jobs(contactId)).toEqual(["Birch, Chair *"]);
+  });
+
+  it("isn't stored when a job that was corrected to another company had the name from a card", async () => {
+    const { contactId, orgId } = await brought();
+    const [job] = listContactEmployments(contactId);
+    updateContactEmployment(job!.id, { orgId: createOrg({ name: "Fir" }).id });
+    await rejectAndRename("renamed, then rejected", contactId, orgId);
+    await expectLeftOut(contactId, ACME);
+    deleteContactEmployment(job!.id);
+    await expectLeftOut(contactId, ACME);
+  });
+
+  it.each(ORDERS.flatMap((order) => KEPT.map(([way, isKept]) => ({ order, way, isKept }))))("stays away when the contact is merged before or after the card: $order, $way", async ({ order, isKept }) => {
+    for (const isCardFirst of [false, true]) {
+      resetGoogleTables();
+      const { contactId, orgId } = await brought();
+      await rejectAndRename(order, contactId, orgId);
+      if (isCardFirst) await expectLeftOut(contactId, ACME);
+      const other = ida();
+      createContactEmployment({ contactId: other, orgId, title: "CTO", isCurrent: true, source: "agent" });
+      const [kept, gone] = isKept ? [contactId, other] : [other, contactId];
+      expect(mergeContacts({ primaryContactId: kept, secondaryContactIds: [gone] }).leftOutJobs).toHaveLength(1);
+      await expectLeftOut(kept, ACME, ELM);
+      expect(jobs(kept)).toEqual([]);
+    }
+  });
+
+  it.each(KEPT)("isn't stored under the name on a card of a contact whose job a merge left out: %s", async (_name, isKept) => {
+    const { contactId, orgId } = await brought();
+    const rejectedFor = ida();
+    await rejectAndRename("renamed, then rejected", rejectedFor, orgId);
+    const [kept, gone] = isKept ? [contactId, rejectedFor] : [rejectedFor, contactId];
+    expect(mergeContacts({ primaryContactId: kept, secondaryContactIds: [gone] }).leftOutJobs).toHaveLength(1);
+    await expectLeftOut(kept, ACME);
+    expect(jobs(kept)).toEqual([]);
+  });
+
+  it.each(ORDERS)("isn't stored under an earlier name after it became part of another company: %s", async (order) => {
+    const { contactId, orgId } = await brought();
+    await rejectAndRename(order, contactId, orgId);
+    mergeOrgs({ primaryOrgId: createOrg({ name: "Zenith" }).id, secondaryOrgIds: [orgId] });
+    await expectLeftOut(contactId, ACME, ELM, { ...ACME, company: "Zenith" });
+  });
+
+  it("isn't stored at another company with its earlier name either, unless the person has a job there", async () => {
+    const { contactId, orgId } = await brought();
+    await rejectAndRename("rejected, then renamed", contactId, orgId);
+    const second = createOrg({ name: "Acme" }).id;
+    await expectLeftOut(contactId, ACME);
+    createContactEmployment({ contactId, orgId: second, isCurrent: true, source: "agent" });
+    expect((await bring(ACME)).rejectedCompanies).toBeUndefined();
+    expect(listContactEmployments(contactId)).toMatchObject([{ orgId: second, title: "CEO" }]);
+  });
+
+  it("doesn't stop a card that means another company, which was renamed and where the person has a job", async () => {
+    const { contactId, orgId } = await brought();
+    rename(orgId, "Elm");
+    await reject(contactId, createOrg({ name: "Acme" }).id);
+    expect((await bring({ ...ACME, title: "President" })).rejectedCompanies).toBeUndefined();
+    expect(jobs(contactId)).toEqual(["Elm, President *"]);
+  });
+
+  it("is known by its name now alone when the rejection has no names, or no card of the person had the earlier one", async () => {
+    const { contactId, orgId } = await brought();
+    await rejectAndRename("rejected, then renamed", contactId, orgId);
+    const [entry] = db.select().from(orgActivities).where(eq(orgActivities.contactId, contactId)).all();
+    const { rejection: { names: kept, ...rejection } } = JSON.parse(entry!.metadata!);
+    expect(kept).toEqual(["acme"]);
+    db.update(orgActivities).set({ metadata: JSON.stringify({ rejection }) }).where(eq(orgActivities.id, entry!.id)).run();
+    await expectLeftOut(contactId, ELM);
+    await bring(ACME);
+    expect(jobs(contactId)).toEqual(["Acme, CEO *"]);
+
+    resetGoogleTables();
+    const [other, company] = [ida(EMAIL), createOrg({ name: "Acme" }).id];
+    createContactEmployment({ contactId: other, orgId: company, title: "CEO", isCurrent: true, source: "agent" });
+    await rejectAndRename("renamed, then rejected", other, company);
+    await expectLeftOut(other, ELM);
+    await bring(ACME);
+    expect(jobs(other)).toEqual(["Acme, CEO *"]);
+  });
+});
+
+describe("a rejected company with another name now, in a mail scan", () => {
+  it.each(ORDERS.flatMap((order) => ["acme.example", undefined].flatMap((domain) => ["a card", "an agent"].map((from) => ({ order, domain, from })))))(
+    "is guessed only without its domain and an earlier name: $order, domain $domain, job from $from", async ({ order, domain, from }) => {
+      const [contactId, orgId] = [ida(EMAIL), createOrg({ name: "Acme", ...(domain ? { domain } : {}) }).id];
+      if (from === "a card") await CARDS[0]![1](ACME);
+      else createContactEmployment({ contactId, orgId, title: "CEO", isCurrent: true, source: "agent" });
+      await rejectAndRename(order, contactId, orgId);
+      await scan();
+      const isKnown = domain !== undefined || from === "a card" || order === "rejected, then renamed";
+      expect(jobs(contactId)).toEqual(isKnown ? [] : ["Acme, null *"]);
+      if (!isKnown) return;
+      const other = ida();
+      createContactEmployment({ contactId: other, orgId, title: "CTO", isCurrent: true, source: "agent" });
+      mergeContacts({ primaryContactId: other, secondaryContactIds: [contactId] });
+      await scan();
+      expect(jobs(other)).toEqual([]);
+    });
 });
 
 describe("a job at a company that was merged into the rejected one", () => {
@@ -508,6 +669,18 @@ describe("a merge with a contact that has a job at the rejected company", () => 
     const sent = vi.spyOn(sessions, "appendRtxThreadMessage").mockResolvedValue(undefined as never);
     await runDedupeMerge({ groups: [{ primaryContactId: rejectedFor, secondaryContactIds: [other] }], templateId: template.id });
     expect(JSON.stringify(sent.mock.calls)).toContain("Not kept, because the company was rejected for this person: CEO at Acme");
+  });
+
+  it("knows a page of each of two jobs that became one, at a company that is shown with `includeLocalOnly`", async () => {
+    const [contactId, other, orgId] = [ida(EMAIL), ida(), acme()];
+    newJob(contactId, orgId);
+    newJob(other, orgId, { ...page(NEW_PAGE), scope: "local_only" });
+    db.update(orgs).set({ scope: "local_only" }).where(eq(orgs.id, orgId)).run();
+    merge(contactId, other);
+    expect(listContactEmployments(contactId)).toMatchObject([{ scope: "local_only" }]);
+    await reject(contactId, orgId, { includeLocalOnly: true });
+    await call("enrich_contact", { contactId, includeLocalOnly: true, employmentObservations: [{ orgName: "Acme", title: "CEO", isCurrent: true, evidenceUrl: NEW_PAGE }] });
+    expect(jobs(contactId)).toEqual([]);
   });
 
   it("goes as usual for a company that is shown with `includeLocalOnly`", async () => {

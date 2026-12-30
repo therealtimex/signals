@@ -160,6 +160,11 @@ export function companyNamedOnCard(metadata: string | null, key: string): string
   return Object.hasOwn(names, key) ? names[key] : undefined;
 }
 
+/** The keys of the names under which cards brought this company for the job. */
+export function listNamesOnCards(metadata: string | null, orgId: string): string[] {
+  return Object.entries(readNote(metadata).names ?? {}).flatMap(([key, id]) => (id === orgId ? [key] : []));
+}
+
 /** Whether a card brought this company for the job under another name, and none under this one. */
 export function hasCompanyByOtherName(metadata: string | null, key: string, orgId: string): boolean {
   const { names = {} } = readNote(metadata);
