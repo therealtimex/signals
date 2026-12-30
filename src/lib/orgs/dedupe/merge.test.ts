@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { nanoid } from "nanoid";
+import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { createContact } from "@/lib/db/queries/contacts";
 import { dualWriteContactCompany } from "@/lib/db/contact-org-dual-write";
 import {
@@ -343,6 +344,75 @@ describe("mergeOrgs", () => {
     });
     expect(forced.merged[0]?.status).toBe("merged");
     expect(mergedIntoOrgId(getOrgById(arm.id)?.metadata)).toBe(parent.id);
+  });
+
+  describe("a pair that is marked as different (#747)", () => {
+    const orgsNamed = (...names: string[]) => names.map((name) => createOrg({ name, source: "test" }).id);
+    const mark = (srcId: string, dstId: string, properties: object = {}, scope: "shared" | "local_only" = "shared") =>
+      upsertGraphEdge({ srcType: "org", srcId, dstType: "org", dstId, edgeType: "distinct_from", properties: JSON.stringify(properties), scope, source: "test" });
+    const merge = (ids: string[], options: object = {}) =>
+      mergeOrgs({ primaryOrgId: ids[0]!, secondaryOrgIds: ids.slice(1), options }).merged.map(({ status, detail }) => [status, detail]);
+    const named = (why = "") => ["merged", `Marked as a different company (distinct_from)${why}`];
+    const marks = () => db.select().from(graphEdges).where(eq(graphEdges.edgeType, "distinct_from")).all().map(({ srcId, dstId }) => [srcId, dstId]);
+
+    it.each(["from the survivor", "to the survivor"])("is merged, and the answer and the dry run name the reason: %s", (direction) => {
+      const [kept, other, third] = orgsNamed("Acme", "Acme Bakery", "Acme Inc") as [string, string, string];
+      if (direction === "from the survivor") mark(kept, other, { reason: " Two owners " });
+      else mark(other, kept, { reason: " Two owners " });
+      for (const options of [{ dryRun: true }, {}]) expect(merge([kept, other, third], options)).toEqual([named(": Two owners"), ["merged", undefined]]);
+      expect(mergedIntoOrgId(getOrgById(other)?.metadata)).toBe(kept);
+      expect(marks()).toEqual([]);
+      expect(merge([kept, other])).toEqual([["already_merged", undefined]]);
+    });
+
+    it.each(["from the one that is merged", "to the one that is merged", "both"])("keeps its mark when one of the two is merged into a third company: %s", (direction) => {
+      const [kept, second, third] = orgsNamed("Acme", "Acme Inc", "Acme Bakery") as [string, string, string];
+      if (direction !== "to the one that is merged") mark(second, third);
+      if (direction !== "from the one that is merged") mark(third, second);
+      merge([kept, second]);
+      expect(marks().sort()).toEqual([
+        ...(direction !== "to the one that is merged" ? [[kept, third]] : []), ...(direction !== "from the one that is merged" ? [[third, kept]] : []),
+      ].sort());
+      expect(merge([second, third], { dryRun: true })).toEqual([named()]);
+    });
+
+    it("is named when the first of the two was merged in the same call", () => {
+      const ids = orgsNamed("Acme", "Acme Inc", "Acme Bakery") as [string, string, string];
+      mark(ids[1], ids[2]);
+      expect(merge(ids)).toEqual([["merged", undefined], named()]);
+    });
+
+    it("isn't named without includeLocalOnly when only that shows the mark", () => {
+      const [kept, other] = orgsNamed("Acme", "Acme Bakery") as [string, string];
+      mark(kept, other, { reason: "Two owners" }, "local_only");
+      expect(merge([kept, other], { sharedOnly: true, dryRun: true })).toEqual([["merged", undefined]]);
+      expect(merge([kept, other], { dryRun: true })).toEqual([named(": Two owners")]);
+      mark(other, kept, { reason: "Another street" });
+      expect(merge([kept, other], { sharedOnly: true, dryRun: true })).toEqual([named(": Another street")]);
+    });
+
+    it("is read with includeLocalOnly when one of the two is, also after a merge of that one", async () => {
+      const [kept, other, secret] = orgsNamed("Harbor Point", "Harbor Point Bakery", "Harbor Point Quiet") as [string, string, string];
+      db.update(orgs).set({ scope: "local_only" }).where(eq(orgs.id, secret)).run();
+      mark(kept, secret, { reason: "Two owners" });
+      const edges = async (more: object = {}) =>
+        ((await invokeAgentTool("query_graph", { nodeType: "org", nodeId: kept, ...more })) as { edges: { edgeType: string }[] }).edges.map(({ edgeType }) => edgeType);
+      expect([await edges(), await edges({ includeLocalOnly: true })]).toEqual([[], ["distinct_from"]]);
+      merge([other, secret]);
+      const found = async (more: object = {}) => ((await invokeAgentTool("find_duplicate_orgs", more)) as { candidates: unknown[] }).candidates.length;
+      expect([await found(), await found({ includeLocalOnly: true })]).toEqual([1, 0]);
+      expect(db.select().from(graphEdges).where(eq(graphEdges.edgeType, "distinct_from")).all().map(({ scope }) => scope)).toEqual(["local_only"]);
+      expect(merge([kept, other], { sharedOnly: true, dryRun: true })).toEqual([["merged", undefined]]);
+    });
+
+    it.each([["no reason", {}], ["an empty one", { reason: " " }], ["one that isn't text", { reason: 7 }]])("is named with %s", (_what, properties) => {
+      const [kept, other] = orgsNamed("Acme", "Acme Bakery") as [string, string];
+      mark(kept, other, properties);
+      expect(merge([kept, other], { dryRun: true })).toEqual([named()]);
+      // The other direction has a reason.
+      mark(other, kept, { reason: "Two owners" });
+      expect(merge([kept, other], { dryRun: true })).toEqual([named(": Two owners")]);
+    });
   });
 
   it("leaves the survivor with one primary identity and one selected email pattern", () => {

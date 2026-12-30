@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createContact } from "@/lib/db/queries/contacts";
 import { dualWriteContactCompany } from "@/lib/db/contact-org-dual-write";
 import { createOrg } from "@/lib/db/queries/orgs";
+import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { findDuplicateOrgs } from "@/lib/orgs/dedupe/detect";
 import { resetCoreTables } from "@/test/db";
 
@@ -15,6 +16,37 @@ function pairFor(names: [string, string]) {
 
 describe("findDuplicateOrgs", () => {
   beforeEach(() => resetCoreTables());
+
+  describe("a pair that is marked as different (#747)", () => {
+    const setUp = () => ["Harbor Point", "Harbor Point Bakery", "Harbor Point Bakery Inc"].map((name) => createOrg({ name, source: "test" }).id) as [string, string, string];
+    const mark = (srcId: string, dstId: string, more: object = {}) =>
+      invokeAgentTool("upsert_edge", { srcType: "org", srcId, dstType: "org", dstId, edgeType: "distinct_from", ...more });
+    const suggested = async (more: object = {}) =>
+      ((await invokeAgentTool("find_duplicate_orgs", more)) as { candidates: { orgs: { id: string }[] }[] }).candidates.map(({ orgs }) => orgs.map(({ id }) => id).sort().join());
+    const pair = (a: string, b: string) => [a, b].sort().join();
+
+    it.each(["from the first", "from the second"])("isn't suggested, and others with the two are: %s", async (direction) => {
+      const [point, bakery, inc] = setUp();
+      expect((await suggested()).sort()).toEqual([pair(point, bakery), pair(point, inc), pair(bakery, inc)].sort());
+      await (direction === "from the first" ? mark(point, bakery, { properties: { reason: "Two owners" } }) : mark(bakery, point));
+      expect((await suggested()).sort()).toEqual([pair(point, inc), pair(bakery, inc)].sort());
+      expect(await suggested({ limit: 2 })).toHaveLength(2);
+    });
+
+    it("with a mark that is shown with includeLocalOnly, isn't suggested in calls that have it", async () => {
+      const [point, bakery] = setUp();
+      const before = await suggested();
+      await mark(point, bakery, { scope: "local_only" });
+      expect((await suggested()).sort()).toEqual(before.sort());
+      expect(await suggested({ includeLocalOnly: true })).not.toContain(pair(point, bakery));
+    });
+
+    it("is suggested with another type of edge between the two", async () => {
+      const [point, bakery] = setUp();
+      await mark(point, bakery, { edgeType: "partner_of" });
+      expect(await suggested()).toContain(pair(point, bakery));
+    });
+  });
 
   it("does not look for shared domains or identities, which the write path already forbids", () => {
     // createOrg rejects a duplicate domain and upsertOrgIdentity rejects a claimed platform

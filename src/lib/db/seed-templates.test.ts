@@ -58,7 +58,7 @@ describe("Platform-native writing seed", () => {
     expect(migrated.id).toBe(legacy.id);
     expect(getSystemTemplateByName("Thought Leadership Posts")).toBeUndefined();
     const config = JSON.parse(migrated.config ?? "{}") as Record<string, unknown>;
-    expect(config).toMatchObject({ _seedVersion: 50, topics: ["keep"] });
+    expect(config).toMatchObject({ _seedVersion: 51, topics: ["keep"] });
     expect(isSignalsWritingTemplateConfig(config)).toBe(true);
   });
 });
@@ -76,7 +76,7 @@ describe("Contact profile pipeline seed", () => {
       pipeline?: { version?: number; steps?: Array<{ id: string; handler: string }> };
     };
 
-    expect(config._seedVersion).toBe(50);
+    expect(config._seedVersion).toBe(51);
     expect(config.pipeline?.version).toBe(2);
     expect(config.pipeline?.steps).toEqual([
       { id: "hydrate", executor: "code", handler: "hydrate_x_profiles" },
@@ -120,7 +120,7 @@ describe("Contact profile pipeline seed", () => {
       };
     };
     expect(config).toMatchObject({
-      _seedVersion: 50,
+      _seedVersion: 51,
       customTopLevel: true,
       pipeline: {
         version: 2,
@@ -246,6 +246,7 @@ describe("Deduplicate & Merge Companies seed", () => {
     const prompt = getSystemTemplateByName("Deduplicate & Merge Companies")!.systemPrompt ?? "";
     expect(prompt).toContain("find_duplicate_orgs");
     expect(prompt).toContain("merge_orgs");
+    expect(prompt).toContain('`edgeType: "distinct_from"`');
   });
 });
 
@@ -260,7 +261,7 @@ describe("Contact Web Research seed", () => {
     expect(template.templateType).toBe("enrichment");
     expect(template.estimatedCost).toBe(0.2);
     expect(config).toMatchObject({
-      _seedVersion: 50,
+      _seedVersion: 51,
       contactWebResearch: { version: 2 },
       acceptsContactId: true,
     });
@@ -323,7 +324,7 @@ describe("Deduplicate & Merge Contacts seed", () => {
     seedTemplates();
     const updated = getTemplate(id)!;
     expect(updated.systemPrompt).toContain("The handle of a Google contact is only its address or name");
-    expect(JSON.parse(updated.config!)).toMatchObject({ _seedVersion: 50, limit: 10, tiers: [1, 2] });
+    expect(JSON.parse(updated.config!)).toMatchObject({ _seedVersion: 51, limit: 10, tiers: [1, 2] });
     expect(getTemplate(copy.id)!.systemPrompt).toBe("The prompt before");
   });
 
@@ -387,7 +388,7 @@ describe("Social Intent Patrol seed", () => {
 
     expect(config).not.toHaveProperty("maxPosts");
     expect(config).not.toHaveProperty("durationMinutes");
-    expect(config._seedVersion).toBe(50);
+    expect(config._seedVersion).toBe(51);
     expect(config.maxComments).toBe(8);
     // The card copy is structural — an existing install must not keep describing a shift that
     // still posts to your own timeline.
@@ -511,7 +512,7 @@ describe("Contact Relationship Nurture seed", () => {
     const migrated = JSON.parse(
       getSystemTemplateByName("Contact Relationship Nurture")!.config ?? "{}",
     ) as Record<string, unknown>;
-    expect(migrated).toMatchObject({ _seedVersion: 50, requireApproval: true, maxTargets: 42 });
+    expect(migrated).toMatchObject({ _seedVersion: 51, requireApproval: true, maxTargets: 42 });
     expect(info).toHaveBeenCalledTimes(1);
 
     seedTemplates();
@@ -537,7 +538,7 @@ describe("Snowball Seed Scout seed", () => {
       snowballSeedScout?: { version?: number; executionKind?: string };
       maxLinksPerRun?: number;
     };
-    expect(config._seedVersion).toBe(50);
+    expect(config._seedVersion).toBe(51);
     expect(config.snowballSeedScout?.executionKind).toBe("heartbeat_shell");
     expect(config.maxLinksPerRun).toBe(5);
   });
@@ -571,7 +572,7 @@ describe("Network Snowball seed", () => {
       maxContacts?: number;
       maxHops?: number;
     };
-    expect(config._seedVersion).toBe(50);
+    expect(config._seedVersion).toBe(51);
     expect(config.networkSnowball?.version).toBe(1);
     expect(config.focus).toBe("investors_and_angels");
     expect(config.maxContacts).toBe(10);
@@ -595,7 +596,7 @@ describe("Network Snowball seed", () => {
 
     expect(updated.systemPrompt).toContain("--workflow-run-id <runId>");
     expect(updated.systemPrompt).toContain("--template-id <templateId>");
-    expect(updatedConfig._seedVersion).toBe(50);
+    expect(updatedConfig._seedVersion).toBe(51);
   });
 });
 
