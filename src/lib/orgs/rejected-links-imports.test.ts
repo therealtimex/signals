@@ -573,7 +573,7 @@ describe("a merge with a contact that has a job at the rejected company", () => 
     const [rejectedFor, other, orgId] = [ida(EMAIL), ida(), acme()];
     await reject(rejectedFor, orgId);
     const { id } = newJob(other, orgId, { isCurrent: !isForm });
-    const employments = [{ id, orgId, orgName: "Acme", title: "CEO", isCurrent: false }, { orgName: "Acme", title: "CEO", isCurrent: true }];
+    const employments = [{ id, orgId, orgName: "Acme", title: "CEO", isCurrent: false }, { orgName: "Acme", title: "CEO", isCurrent: false }];
     const answer = isForm
       ? await PUT(send(`/api/contacts/${other}`, "PUT", { employments, updatedVia: "manual" }), { params: Promise.resolve({ id: other }) })
       : await POST(send(`/api/orgs/${orgId}/contacts`, "POST", { contactId: other, createdVia: "manual" }), { params: Promise.resolve({ id: orgId }) });
