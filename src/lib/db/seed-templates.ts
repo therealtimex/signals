@@ -41,7 +41,7 @@ import {
  * Bump this when seed template prompts change to trigger updates on existing installs, and add the
  * new version to seed-templates.version.test.ts, which fails when only one of the two changes.
  */
-export const SEED_VERSION = 47;
+export const SEED_VERSION = 48;
 
 /** The seed version that switched nurture's approval on for installs that had it off (#414). */
 const NURTURE_APPROVAL_SEED_VERSION = 30;
@@ -418,7 +418,8 @@ confirm which are genuinely one organization, and merge the confirmed ones.
    - \`primaryOrgId\` — the suggested survivor (most linked people, then oldest record)
    - each side's \`name\`, \`domain\` and \`contactCount\`
 2. For every candidate, call \`merge_orgs\` with \`dryRun: true\`. This runs the real transaction and
-   rolls it back, so \`moved\`, \`dropped\` and \`plan\` are exactly what a committed call would do.
+   rolls it back, so \`moved\`, \`dropped\` and \`plan\` are those that a committed call returns. Without
+   \`includeLocalOnly: true\` they have shared rows only; the merge moves private ones, too.
    Read \`plan.domain\` (which domain survives, which become aliases) and \`plan.employments\`
    (which contacts' employment rows fold rather than move).
 3. Present every candidate in this thread as one table: survivor, absorbed record, tier, people on

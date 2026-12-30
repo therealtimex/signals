@@ -1879,7 +1879,7 @@
                           },
                           "dryRun": {
                             "type": "boolean",
-                            "description": "Run the merge and roll it back, returning exactly what a committed call would do. Call this first and show the plan before merging."
+                            "description": "Run the merge and roll it back. The answer is the one that a committed call gives, so without includeLocalOnly: true it has shared rows only. Call this first and show the plan before merging."
                           },
                           "domain": {
                             "type": "string",
