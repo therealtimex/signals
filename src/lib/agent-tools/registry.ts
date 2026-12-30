@@ -461,7 +461,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   merge_orgs: {
     name: "merge_orgs",
     description:
-      "Merge duplicate organization records into one survivor. Call with dryRun first and show the returned plan — which domain wins and whose employment rows fold — before committing; the server does not enforce that order. Secondaries are tombstoned, not deleted, and keep their name so later imports resolve through them. A wrong merge is recoverable only by hand, so review the plan rather than trusting the duplicate detector, whose containment tier is suggestive.",
+      "Merge duplicate organization records into one survivor. Call with dryRun first and show the returned plan — which domain wins and whose employment rows fold — before committing; the server does not enforce that order. Secondaries are tombstoned, not deleted, and keep their name so later imports resolve through them. A wrong merge is recoverable only by hand, so review the plan rather than trusting the duplicate detector, whose containment tier is suggestive. Many interactions are private, so without includeLocalOnly: true their number is often lower or missing; the merge moves them all the same.",
     category: "contacts",
     schema: mergeOrgsSchema,
     parameters: zodToParameters(mergeOrgsSchema),
@@ -470,7 +470,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   merge_contacts: {
     name: "merge_contacts",
     description:
-      "Merge duplicate contacts into a surviving primary: re-link identities, channels, employments, interactions, tasks, and content, then archive each secondary with merged_into_contact_id set. Idempotent — replaying a merge reports already_merged. Pass options.dryRun to preview.",
+      "Merge duplicate contacts into a surviving primary: re-link identities, channels, employments, interactions, tasks, and content, then archive each secondary with merged_into_contact_id set. Idempotent — replaying a merge reports already_merged. Pass options.dryRun to preview. Many interactions and runbooks are private, so without includeLocalOnly: true their numbers are often lower or missing; the merge moves them all the same.",
     category: "contacts",
     schema: mergeContactsSchema,
     parameters: zodToParameters(mergeContactsSchema),
