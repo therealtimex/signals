@@ -27,7 +27,7 @@ describe("withoutPrivateIdentifiers", () => {
     "Robin Sample", "Nguyễn Văn Đức", "Head of R&D (EMEA)", "C++ / C# developer", "Series A, $25M", "4.9 ★ 1200 reviews",
     "Studio 54 (2019–2024)", "Microsoft 365 (2019 - 2024)", "Microsoft 365 (2019)", "Class of 2019 (2020-2021)", "2019−2024", "2024−01−15", "Robin (Bob) [he/him] :)",
     "24/7/365", "2020/2021/2022", "01/2019 - 03/2021", "01/2019-03/2021", "(01/2019 - 03/2021)", "(01/02/2024)", "+10,000,000 users", "10'000'000 users", "2019.03-2021.05",
-    "2019·2020", "Founder •2019•2024•", "50+ 2019-2024", "C++ 2019-2024", "Open 09:00-17:00", "(09:00-17:00)", "Mobile 2019, 2020", "800/900/1800/1900 MHz", "#1 #2 2024", "Engineer @ Acme.io",
+    "2019·2020", "Founder •2019•2024•", "50+ 2019-2024", "C++ 2019-2024", "Open 09:00-17:00", "(09:00-17:00)", "Mobile 2019, 2020", "Mobile 10,000,000 downloads", "800/900/1800/1900 MHz", "#1 #2 2024", "Engineer @ Acme.io",
   ])("keeps %s", (text) => {
     expect(withoutPrivateIdentifiers(text)).toBe(text);
   });

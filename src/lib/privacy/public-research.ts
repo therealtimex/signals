@@ -94,7 +94,7 @@ function findNumbers(text: string): Found[] {
     const bare = run.replace(new RegExp(`^[${MASK}\\s+＋(（[]+|[${MASK}\\s]+$`, "gu"), "");
     // No list of years is longer than this, and the shapes get slow on long rows.
     if (!hasPlus && bare.length <= 64 && NO_PHONE_NUMBER.some((shape) => shape.test(bare))) return [];
-    if (label === "" && LARGE_NUMBER.test(bare)) return [];
+    if (LARGE_NUMBER.test(bare)) return [];
     const isMasked = masks > 1 && digits > 1 && digits + masks >= 7;
     const isOneLongId = digits > 15 && /^\p{Nd}+$/u.test(bare);
     if (!isMasked && (digits < 7 || isOneLongId)) return [];
@@ -110,7 +110,7 @@ function unmatchedBrackets(text: string): number[] {
   const unmatched: number[] = [];
   for (let at = 0; at < text.length; at++) {
     if (CLOSING[text[at]!]) open.push(at);
-    else if (Object.values(CLOSING).includes(text[at]!)) {
+    else if (/[)）\]]/.test(text[at]!)) {
       if (open.length > 0 && CLOSING[text[open.at(-1)!]!] === text[at]) open.pop();
       else unmatched.push(at);
     }
@@ -135,13 +135,13 @@ export function withoutPrivateIdentifiers(text: string | null | undefined): stri
   }
   if (rest === shown) return text;
   // A cut can take one bracket of a pair along: "Robin Sample (555) 010-0222".
-  const unmatched = unmatchedBrackets(rest);
-  if (unmatched.length > unmatchedBrackets(shown).length) {
-    rest = Array.from({ length: rest.length }, (_, at) => (unmatched.includes(at) ? " " : rest[at])).join("");
+  const unmatched = new Set(unmatchedBrackets(rest));
+  if (unmatched.size > unmatchedBrackets(shown).length) {
+    rest = Array.from({ length: rest.length }, (_, at) => (unmatched.has(at) ? " " : rest[at])).join("");
   }
   rest = rest
     .replace(/<\s*>|\(\s*\)|（\s*）|\[\s*\]/g, " ")
-    .replace(/(?:^|\s)\.(?=\s|$)/g, " ")
+    .replace(/(?:^|\s)\.(?=[\s,;]|$)/g, " ")
     .replace(/\s+/g, " ")
     .replace(/^[\s"',;:|/<>@+~–—-]+|[\s"',;:|/<>@+~–—-]+$/g, "");
   return /[\p{L}\p{N}]/u.test(rest) ? rest : null;
