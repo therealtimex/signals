@@ -1326,8 +1326,12 @@ function createContactWithResolvedEvidence(
     const matcher = createCardMatcher();
     const emails = [rest.email, ...(rest.channels ?? []).map(({ channelType, value }) => (channelType === "email" ? value : ""))].filter((one): one is string => !!one);
     const there = isByEmail ? [] : contactsWithChannel("email", emails, true);
-    const isNameTaken = there.some((one) => one.id !== existing.id && matcher.hasNameOf(rest, one));
-    const completes = isByEmail || (there.some(({ id }) => id === existing.id) && !isNameTaken);
+    const isThere = there.some(({ id }) => id === existing.id);
+    // The next call finds whoever has the address as a "gmail" account, too, and it can write the address in small letters.
+    const addresses = new Set(emails.flatMap((email) => [email.trim(), email.trim().toLowerCase()]));
+    const others = isThere ? [...there, ...[...addresses].flatMap((address) => holdersOfSharedId(address))] : [];
+    const isNameTaken = others.some((one) => one.id !== existing.id && !isContactArchived(one) && matcher.hasNameOf(rest, one));
+    const completes = isByEmail || (isThere && !isNameTaken);
     takeNameOf(existing, rest, matcher.otherNames, { source: "agent:create_contact", completes });
     let identityResult: ReturnType<typeof upsertContactIdentityWithEvidence> | undefined;
     // An account with an ID of its own has the address as its handle: the call didn't name that ID, so the account stays as it is.

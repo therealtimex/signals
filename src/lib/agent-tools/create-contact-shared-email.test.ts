@@ -5,7 +5,7 @@ import { POST as invokeRoute } from "@/app/api/agent-tools/invoke/route";
 import { handleCreateContact } from "@/lib/agent-tools/handlers";
 import { mergeContacts } from "@/lib/contacts/dedupe/merge";
 import { createContactChannel, listContactChannels } from "@/lib/db/queries/contact-channels";
-import { createContact, getContactById, listContacts } from "@/lib/db/queries/contacts";
+import { archiveContact, createContact, getContactById, listContacts } from "@/lib/db/queries/contacts";
 import { createIdentity } from "@/lib/db/queries/identities";
 import { resetCoreTables } from "@/test/db";
 import { eventLoopTurn } from "@/test/event-loop-turn";
@@ -387,6 +387,40 @@ describe("what create_contact answers", () => {
     expect(await create({ name: "Alice Hill", email: HOME })).toMatchObject({ id: alice, isExisting: true });
     // Another first name is nobody's there.
     expect(await create({ name: "Anna Hill", email: HOME, ...byAccount[0] })).toMatchObject({ id, name: "Anna Hill" });
+  });
+
+  it.each<[string, { platformUserId: string; platformHandle: string }]>([
+    ["its ID", { platformUserId: HOME, platformHandle: HOME }],
+    ["an ID with the contact behind it", { platformUserId: `${HOME}#other`, platformHandle: HOME }],
+    ["the handle beside an ID of its own", { platformUserId: "takeout:alice", platformHandle: HOME }],
+  ])("a short name stays when somebody else has the address only as %s of a gmail account, and the full name", async (_what, account) => {
+    const { id } = createContact({ name: "Hill", email: HOME });
+    createIdentity({ contactId: id, platform: "x", platformUserId: "alice", platformHandle: "alice" });
+    const alice = createContact({ name: "Alice Hill" }).id;
+    createIdentity({ contactId: alice, platform: "gmail", ...account });
+    for (const email of [HOME, ` ${HOME.toUpperCase()} `]) {
+      expect(await create({ name: "Alice Hill", email, ...byAccount[0] })).toMatchObject({ id, isExisting: true, name: "Hill" });
+    }
+    expect(await create({ name: "Alice Hill", email: HOME })).toMatchObject({ id: alice, isExisting: true });
+    // Somebody archived, or with another first name, takes no name.
+    archiveContact(alice, "test");
+    expect(await create({ name: "Alice Hill", email: HOME, ...byAccount[0] })).toMatchObject({ id, name: "Alice Hill" });
+  });
+
+  it("a short name is completed when somebody else has the address only as a private one, so the answer says nothing about it", async () => {
+    const { id } = createContact({ name: "Hill", email: HOME });
+    createIdentity({ contactId: id, platform: "x", platformUserId: "alice", platformHandle: "alice" });
+    createContactChannel({ contactId: createContact({ name: "Alice Hill" }).id, channelType: "email", value: HOME, scope: "local_only", source: "test" });
+    expect(await create({ name: "Alice Hill", email: HOME, ...byAccount[0] })).toMatchObject({ id, isExisting: true, name: "Alice Hill" });
+  });
+
+  it("a short name is completed when the gmail account with the address is the contact's own, or of somebody with another name", async () => {
+    const { id } = createContact({ name: "Hill", email: HOME });
+    createIdentity({ contactId: id, platform: "x", platformUserId: "alice", platformHandle: "alice" });
+    createIdentity({ contactId: id, platform: "gmail", platformUserId: HOME, platformHandle: HOME });
+    const bob = createContact({ name: "Bob Hill" }).id;
+    createIdentity({ contactId: bob, platform: "gmail", platformUserId: "takeout:bob", platformHandle: HOME });
+    expect(await create({ name: "Alice Hill", email: HOME, ...byAccount[0] })).toMatchObject({ id, isExisting: true, name: "Alice Hill" });
   });
 
   it("a short name is completed with the full one that the contact itself has as an alias", async () => {

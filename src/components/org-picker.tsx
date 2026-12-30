@@ -4,6 +4,8 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
+import { isGatewayError } from "@/lib/is-signals-there";
+import { SIGNALS_UNREACHABLE } from "@/lib/save-error-message";
 import { cn } from "@/lib/utils";
 import { Building2, Loader2, Plus, X } from "lucide-react";
 import type { Org } from "@/lib/db/types";
@@ -38,7 +40,7 @@ export function OrgPicker({
   const [{ results, loading }, setSearch] = useState<{ results: Org[]; loading: boolean }>({ results: [], loading: false });
   const [{ creating, error }, setCreation] = useState<{ creating: boolean; error: string | null }>({ creating: false, error: null });
   const editingCommitted = useRef(false);
-  /** Another object after each choice and each text typed, and once the field is gone. A company that is created meanwhile isn't chosen then. */
+  /** Another object after each choice and each text typed, and once the field is cleared or gone. A company that is created meanwhile isn't chosen then. */
   const choice = useRef({});
   useEffect(() => () => {
     choice.current = {};
@@ -97,6 +99,7 @@ export function OrgPicker({
   }
 
   function clearSelection() {
+    choice.current = {};
     setField({ query: "", selected: null });
     setSearch((before) => ({ ...before, results: [] }));
     setOpen(false);
@@ -118,6 +121,7 @@ export function OrgPicker({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: trimmed }),
       });
+      if (isGatewayError(res.status)) throw new Error("No answer from Signals");
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         const reason = typeof body.error === "string" ? body.error : "Failed to create organization";
@@ -126,6 +130,8 @@ export function OrgPicker({
       }
       const org = (await res.json()) as Org;
       if (choice.current === own) selectOrg(org);
+    } catch {
+      if (choice.current === own) setCreation({ creating: false, error: SIGNALS_UNREACHABLE });
     } finally {
       setCreation((before) => ({ ...before, creating: false }));
     }
@@ -156,6 +162,7 @@ export function OrgPicker({
             const next = e.target.value;
             choice.current = {};
             setField({ query: next, selected: null });
+            setCreation((before) => ({ ...before, error: null }));
             setOpen(true);
 
             const trimmed = next.trim();
@@ -234,7 +241,11 @@ export function OrgPicker({
                 className="flex w-full items-center gap-2 rounded-sm px-3 py-2 text-left text-sm hover:bg-accent hover:text-accent-foreground"
                 disabled={creating}
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => void createOrg(trimmedQuery)}
+                onClick={() => {
+                  // The button can't be used while the company is created, and would lose the focus of somebody who pressed Enter.
+                  containerRef.current?.querySelector("input")?.focus();
+                  void createOrg(trimmedQuery);
+                }}
               >
                 {creating ? (
                   <Loader2 className="h-4 w-4 animate-spin" />

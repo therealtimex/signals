@@ -3,9 +3,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { POST as createOrgRoute } from "@/app/api/orgs/route";
 import { ContactEmploymentsInput } from "@/components/contact-employments-input";
 import type { DraftContactEmployment } from "@/lib/contact-employment-draft";
 import type { ContactEmploymentDTO } from "@/lib/db/queries/contact-dto";
+import { ensureOrgByName } from "@/lib/db/queries/orgs";
+import { mergeOrgs } from "@/lib/orgs/dedupe/merge";
 
 const ASKS = "Choose a company for role 1 from its list, or remove that role.";
 const ORGS = [{ id: "org-alder", name: "Alder" }, { id: "org-cedar", name: "Cedar" }];
@@ -17,6 +20,7 @@ describe("the company of a role", () => {
   let missing: string;
   /** Answers the company that is being created. */
   let answerCreate: (status: number, body: unknown) => void;
+  let loseCreate: () => void;
 
   const render = (props: Partial<Parameters<typeof ContactEmploymentsInput>[0]> = {}) =>
     act(async () => root.render(createElement(ContactEmploymentsInput, { ...props, onChange: (rows, text) => { [sent, missing] = [rows, text]; } })));
@@ -39,7 +43,10 @@ describe("the company of a role", () => {
     [sent, missing] = [[], ""];
     vi.stubGlobal("fetch", vi.fn((_url: string, init?: RequestInit) =>
       init?.method === "POST"
-        ? new Promise((resolve) => { answerCreate = (status, body) => resolve(Response.json(body, { status })); })
+        ? new Promise((resolve, reject) => {
+            answerCreate = (status, body) => resolve(Response.json(body, { status }));
+            loseCreate = () => reject(new TypeError("fetch failed"));
+          })
         : Promise.resolve(Response.json({ data: ORGS }))));
   });
 
@@ -97,6 +104,16 @@ describe("the company of a role", () => {
     }
   });
 
+  it.each([[201, { id: "org-new", name: "Alder" }], [500, { error: "Refused" }]])("a company that is created after the field was cleared isn't chosen, nor named when it is refused (%i)", async (status, body) => {
+    await render({ defaultEmployments: [STORED] });
+    // "Create" is there until the list is loaded, also for the stored company.
+    await act(async () => field("org").focus());
+    await click("Create “Alder”");
+    await click("Clear organization");
+    await act(async () => answerCreate(status, body));
+    expect([company(), field("org").value, missing, document.body.textContent!.includes("Refused")]).toEqual([[undefined, ""], "", ASKS, false]);
+  });
+
   it("a company that couldn't be created is named as that, and the role still needs one", async () => {
     await render({ defaultEmployments: [STORED] });
     await type("org", "Birch");
@@ -104,6 +121,64 @@ describe("the company of a role", () => {
     await click("Create “Birch”");
     await act(async () => answerCreate(500, { error: "Refused" }));
     expect([missing, document.body.textContent!.includes("Refused")]).toEqual([ASKS, true]);
+  });
+
+  it.each<[string, () => void]>([["no answer", () => loseCreate()], ["status 502", () => answerCreate(502, {})]])(
+    "%s to a company that is created: the field says so, unless something else was typed there since", async (_what, answer) => {
+      const SAYS = "Could not reach Signals. Check that it is running and try again.";
+      await render({ defaultEmployments: [STORED] });
+      for (const isTypedSince of [true, false]) {
+        await type("org", "Birch");
+        await listed();
+        await click("Create “Birch”");
+        if (isTypedSince) await type("org", "Bir");
+        await act(async () => answer());
+        expect([missing, document.body.textContent!.includes(SAYS)]).toEqual([ASKS, !isTypedSince]);
+      }
+      // Again, and now Signals is there.
+      await click("Create “Birch”");
+      await act(async () => answerCreate(201, { id: "org-birch", name: "Birch" }));
+      expect([company(), missing, document.body.textContent!.includes(SAYS)]).toEqual([["org-birch", "Birch"], "", false]);
+    });
+
+  it("a company with the name of one that became a part of another one is that other one", async () => {
+    const [kept, gone] = ["Elm", "Birch"].map((name) => ensureOrgByName(name, "test").id);
+    mergeOrgs({ primaryOrgId: kept!, secondaryOrgIds: [gone!], options: { force: true } });
+    await render({ defaultEmployments: [STORED] });
+    await type("org", "Birch");
+    await listed();
+    await click("Create “Birch”");
+    const res = await createOrgRoute(new Request("http://localhost/api/orgs", { method: "POST", body: '{"name":"Birch"}' }) as Parameters<typeof createOrgRoute>[0]);
+    const body: unknown = await res.json();
+    await act(async () => answerCreate(res.status, body));
+    expect([company(), field("org").value, missing]).toEqual([[kept, "Elm"], "Elm", ""]);
+  });
+
+  it.each<[string, () => Promise<unknown>]>([
+    ["is typed", () => type("org", "Bir")], ["is chosen", () => click("Cedar")], ["is cleared", async () => { await click("Cedar"); await click("Clear organization"); }],
+  ])("the message on a company that couldn't be created goes when something else %s", async (_what, next) => {
+    await render({ defaultEmployments: [STORED] });
+    await type("org", "Birch");
+    await listed();
+    await click("Create “Birch”");
+    await act(async () => answerCreate(500, { error: "Refused" }));
+    expect(document.body.textContent).toContain("Refused");
+    await next();
+    expect(document.body.textContent).not.toContain("Refused");
+  });
+
+  it.each([[201, { id: "org-birch", name: "Birch" }], [500, { error: "Refused" }]])("the focus is in the field after Enter on Create, and stays where the person went meanwhile (%i)", async (status, body) => {
+    await render({ defaultEmployments: [STORED] });
+    for (const [next, name] of [["org", "Birch"], ["title", "Cherry"]] as const) {
+      await type("org", name);
+      await listed();
+      await act(async () => [...document.querySelectorAll("button")].find((one) => one.textContent!.trim() === `Create “${name}”`)!.focus());
+      await click(`Create “${name}”`);
+      expect(document.activeElement).toBe(field("org"));
+      await act(async () => field(next).focus());
+      await act(async () => answerCreate(status, body));
+      expect(document.activeElement).toBe(field(next));
+    }
   });
 
   it("a role that was removed while its company was created stays away, and the next one stays", async () => {

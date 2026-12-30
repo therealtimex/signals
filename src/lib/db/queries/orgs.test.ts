@@ -17,6 +17,7 @@ import { GET as getOrg } from "@/app/api/orgs/[id]/route";
 import { GET as listOrgContacts } from "@/app/api/orgs/[id]/contacts/route";
 import { db } from "@/lib/db/client";
 import { orgs } from "@/lib/db/schema";
+import { mergeOrgs } from "@/lib/orgs/dedupe/merge";
 import { resetCoreTables } from "@/test/db";
 
 describe("orgs queries and API", () => {
@@ -172,6 +173,20 @@ describe("orgs queries and API", () => {
     const contactsBody = await contactsRes.json();
     expect(contactsBody.total).toBe(1);
     expect(contactsBody.data[0]?.name).toBe("Dev Test");
+  });
+
+  it("POST /api/orgs answers with the company that is left when the one with this name was merged", async () => {
+    const create = async (name: string) => {
+      const res = await createOrgRoute(new NextRequest("http://localhost/api/orgs", { method: "POST", body: JSON.stringify({ name }) }));
+      return [res.status, ((await res.json()) as { id: string }).id];
+    };
+    const [elm, birch, fir] = ["Elm", "Birch", "Fir"].map((name) => createOrg({ name }).id);
+    mergeOrgs({ primaryOrgId: birch!, secondaryOrgIds: [fir!], options: { force: true } });
+    expect(await create("Fir")).toEqual([201, birch]);
+    mergeOrgs({ primaryOrgId: elm!, secondaryOrgIds: [birch!], options: { force: true } });
+    for (const name of ["Fir", "Birch", "Elm"]) expect(await create(name)).toEqual([201, elm]);
+    // The query, which agents use too, still names the merged one.
+    expect(createOrg({ name: "Fir" }).id).toBe(fir);
   });
 
   it("rejects invalid website URLs on POST /api/orgs", async () => {
