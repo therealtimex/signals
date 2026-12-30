@@ -38,7 +38,9 @@ import { exactPersonNameKey, orgNameKey, personNameKey } from "@/lib/contacts/de
 import { keepFieldEvidence } from "@/lib/contacts/field-evidence";
 import { keepContactNotes } from "@/lib/contacts/contact-notes";
 import { recalcContactEnrichment } from "@/lib/db/contact-enrichment-recalc";
-export { isContactArchived } from "@/lib/db/contact-archive";
+import { isContactArchived } from "@/lib/db/contact-archive";
+import { projectWorksAtFromEmployments } from "@/lib/db/employment-works-at-projection";
+export { isContactArchived };
 import { normalizeChannelValue } from "@/lib/db/channel-types";
 import type { ContactDTO } from "@/lib/db/queries/contact-dto";
 import type { Contact, NewContact, PaginatedResult, ContactIdentity } from "@/lib/db/types";
@@ -858,7 +860,12 @@ export function restoreContact(id: string): ContactDTO | undefined {
   delete existing.mergeWorkflowRunId;
   const metadata = JSON.stringify(existing);
 
-  return updateContact(id, { metadata });
+  const restored = updateContact(id, { metadata });
+  // Archiving took the links away. Without a job, one that is here now can be the only record of an
+  // employer. A start leaves such links alone, too.
+  const job = db.select({ id: contactEmployments.id }).from(contactEmployments).where(eq(contactEmployments.contactId, id)).get();
+  if (job && isContactArchived(contact.metadata)) projectWorksAtFromEmployments(id);
+  return restored;
 }
 
 export function restoreContactsByWorkflowRun(workflowRunId: string): number {

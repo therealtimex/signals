@@ -92,7 +92,7 @@ function checkContactAndAliases(contactId: string, aliases: string[] | undefined
 function recordConnection(contactId: string): { isProjected: boolean; field: EnrichFieldResult } {
   const field = "linkedinConnection";
   const before = findOwnerConnection(contactId);
-  const isProjected = Boolean(projectOwnerConnectedTo(contactId, "import:linkedin_csv"));
+  const isProjected = Boolean(projectOwnerConnectedTo(contactId, "import:linkedin_csv", "shared", { evenIfArchived: true }));
   const ownerId = getOwnerContactId();
   if (!ownerId) return { isProjected, field: { field, outcome: "missing_dependency", missing: "owner" } };
   if (ownerId === contactId) return { isProjected, field: { field, outcome: "refused", reason: "is_owner" } };

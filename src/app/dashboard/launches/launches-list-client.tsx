@@ -110,9 +110,15 @@ function LaunchesListInner({
     else router.refresh();
   }
 
+  // First in both pages, so that it stays open when the first launch replaces the empty one.
+  const newLaunchDialog = (
+    <LaunchDialog key="new-launch" open={dialogOpen} onOpenChange={setDialogOpen} onSuccess={showNewLaunch} />
+  );
+
   if (!hasAnyLaunches) {
     return (
       <>
+        {newLaunchDialog}
         <EmptyState
           icon={Rocket}
           mood="excited"
@@ -125,11 +131,6 @@ function LaunchesListInner({
             New launch
           </Button>
         </div>
-        <LaunchDialog
-          open={dialogOpen}
-          onOpenChange={setDialogOpen}
-          onSuccess={showNewLaunch}
-        />
       </>
     );
   }
@@ -138,6 +139,7 @@ function LaunchesListInner({
 
   return (
     <>
+      {newLaunchDialog}
       <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
         <Tabs value={currentStatus ?? "all"} onValueChange={setStatusFilter}>
           <TabsList className="flex-wrap h-auto">
@@ -200,12 +202,6 @@ function LaunchesListInner({
         pageSize={pageSize}
         total={total}
         createPageUrl={createPageUrl}
-      />
-
-      <LaunchDialog
-        open={dialogOpen}
-        onOpenChange={setDialogOpen}
-        onSuccess={showNewLaunch}
       />
     </>
   );

@@ -27,7 +27,7 @@ Nodes are **contacts** (golden records), never `contact_identities`. Rationale: 
 ### 2.2 Graph scope: owner-centered 1-hop audience + niche layer
 
 - **Owner** = `getOwnerContactId()` (`contacts.is_self`, oldest wins — existing helper).
-- **Audience contacts** = contacts joined to the owner by a `shared`-scope `follows` edge (either direction) or `connected_to` edge. Archived contacts are left out: a sync can link one again. This is the "X-follower subgraph" of spec §4.B generalized to the platform-agnostic edge layer.
+- **Audience contacts** = contacts joined to the owner by a `shared`-scope `follows` edge (either direction) or `connected_to` edge. Archived contacts are left out: `enrich_contact` can link one again. This is the "X-follower subgraph" of spec §4.B generalized to the platform-agnostic edge layer.
 - **Inter-audience edges**: `shared` `follows` / `connected_to` edges *between* included audience contacts are also returned — they are what makes the constellation a graph rather than a star.
 - **Niche layer**: niches referenced by a `shared` `belongs_to_niche` edge from any *included* contact (owner included), where the niche row is `scope = 'shared'` and `status NOT IN ('merged', 'archived')`. Niches with no included member are omitted.
 - Contacts have no `scope` column; edge scope is the privacy boundary (same rule as #84 §12). `properties_private` is never read; `includeLocalOnly` is **not** a supported param on this route.
