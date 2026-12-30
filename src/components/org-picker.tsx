@@ -30,16 +30,19 @@ export function OrgPicker({
 }: OrgPickerProps) {
   const listId = useId();
   const containerRef = useRef<HTMLDivElement>(null);
-  const [query, setQuery] = useState(defaultOrgName);
-  const [selected, setSelected] = useState<OrgPickerValue | null>(
-    defaultOrgId && defaultOrgName ? { orgId: defaultOrgId, company: defaultOrgName } : null,
-  );
-  const [results, setResults] = useState<Org[]>([]);
+  const [{ query, selected }, setField] = useState<{ query: string; selected: OrgPickerValue | null }>({
+    query: defaultOrgName,
+    selected: defaultOrgId && defaultOrgName ? { orgId: defaultOrgId, company: defaultOrgName } : null,
+  });
   const [open, setOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [creating, setCreating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [editingCommitted, setEditingCommitted] = useState(false);
+  const [{ results, loading }, setSearch] = useState<{ results: Org[]; loading: boolean }>({ results: [], loading: false });
+  const [{ creating, error }, setCreation] = useState<{ creating: boolean; error: string | null }>({ creating: false, error: null });
+  const editingCommitted = useRef(false);
+  /** Another object after each choice and each text typed, and once the field is gone. A company that is created meanwhile isn't chosen then. */
+  const choice = useRef({});
+  useEffect(() => () => {
+    choice.current = {};
+  }, []);
 
   function emitEditedValue(trimmed: string) {
     onChange(trimmed ? { orgId: "", company: trimmed } : { orgId: "", company: "" });
@@ -50,17 +53,18 @@ export function OrgPicker({
     if (term.trim()) params.set("search", term.trim());
     params.set("pageSize", "10");
 
-    setLoading(true);
+    let found: Org[] | undefined;
+    setSearch((before) => ({ ...before, loading: true }));
     try {
       const res = await fetch(`/api/orgs?${params.toString()}`);
       if (!res.ok) {
-        setResults([]);
+        found = [];
         return;
       }
       const body = (await res.json()) as { data: Org[] };
-      setResults(body.data);
+      found = body.data;
     } finally {
-      setLoading(false);
+      setSearch((before) => ({ results: found ?? before.results, loading: false }));
     }
   }, []);
 
@@ -83,22 +87,21 @@ export function OrgPicker({
   }, []);
 
   function selectOrg(org: Org) {
+    choice.current = {};
     const value = { orgId: org.id, company: org.name };
-    setSelected(value);
-    setQuery(org.name);
+    setField({ query: org.name, selected: value });
     setOpen(false);
-    setError(null);
-    setEditingCommitted(false);
+    setCreation((before) => ({ ...before, error: null }));
+    editingCommitted.current = false;
     onChange(value);
   }
 
   function clearSelection() {
-    setSelected(null);
-    setQuery("");
-    setResults([]);
+    setField({ query: "", selected: null });
+    setSearch((before) => ({ ...before, results: [] }));
     setOpen(false);
-    setError(null);
-    setEditingCommitted(false);
+    setCreation((before) => ({ ...before, error: null }));
+    editingCommitted.current = false;
     onChange({ orgId: "", company: "" });
   }
 
@@ -106,8 +109,9 @@ export function OrgPicker({
     const trimmed = name.trim();
     if (!trimmed) return;
 
-    setCreating(true);
-    setError(null);
+    const own = {};
+    choice.current = own;
+    setCreation({ creating: true, error: null });
     try {
       const res = await fetch("/api/orgs", {
         method: "POST",
@@ -116,13 +120,14 @@ export function OrgPicker({
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
-        setError(typeof body.error === "string" ? body.error : "Failed to create organization");
+        const reason = typeof body.error === "string" ? body.error : "Failed to create organization";
+        if (choice.current === own) setCreation({ creating: false, error: reason });
         return;
       }
       const org = (await res.json()) as Org;
-      selectOrg(org);
+      if (choice.current === own) selectOrg(org);
     } finally {
-      setCreating(false);
+      setCreation((before) => ({ ...before, creating: false }));
     }
   }
 
@@ -149,26 +154,26 @@ export function OrgPicker({
           onFocus={() => setOpen(true)}
           onChange={(e) => {
             const next = e.target.value;
-            setQuery(next);
+            choice.current = {};
+            setField({ query: next, selected: null });
             setOpen(true);
 
             const trimmed = next.trim();
             const hadCommittedOrg = Boolean(selected) || Boolean(defaultOrgName.trim());
 
             if (selected) {
-              setSelected(null);
-              setEditingCommitted(true);
+              editingCommitted.current = true;
               emitEditedValue(trimmed);
               return;
             }
 
-            if (editingCommitted) {
+            if (editingCommitted.current) {
               emitEditedValue(trimmed);
               return;
             }
 
             if (hadCommittedOrg) {
-              setEditingCommitted(true);
+              editingCommitted.current = true;
               emitEditedValue(trimmed);
               return;
             }
