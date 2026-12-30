@@ -214,6 +214,14 @@ describe("a stored title that is the department of the card", () => {
     expectKept();
   });
 
+  it("is corrected, too, when it was typed in 0.2.47 on a job of an import: nothing there says who wrote it", () => {
+    bringBefore(ALDER);
+    for (const title of ["Buyer", "Sales"]) updateContact(ida(), { title });
+    withoutNotesAndChanged();
+    bring(ALDER);
+    expect(jobs()).toEqual(["Alder, Baker *"]);
+  });
+
   it("stays when an agent stored it with a page", async () => {
     bringBefore(ALDER);
     updateContact(ida(), { title: "" });
