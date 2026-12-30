@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, createElement, type ReactElement } from "react";
+import { act, cloneElement, createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
@@ -19,7 +19,7 @@ import { mergeContacts } from "@/lib/contacts/dedupe/merge";
 import { initialDrafts, toLinkAgain } from "@/lib/contact-employment-draft";
 import { formatDay } from "@/lib/employment-period";
 import { mergeOrgs } from "@/lib/orgs/dedupe/merge";
-import { checkRejection, listRejectedCompanies, listRejectedForPage } from "@/lib/orgs/rejected-links";
+import { checkRejection, listRejectedCompanies, listRejectedForPage, type RejectedOnPage } from "@/lib/orgs/rejected-links";
 import { resetCoreTables } from "@/test/db";
 
 const router = vi.hoisted(() => ({ refresh: vi.fn(), push: vi.fn() }));
@@ -229,6 +229,25 @@ describe("the companies that are rejected for a contact (#747)", () => {
     await reject(contactId, orgId);
     await show(contactId);
     expect([...card()!.querySelectorAll("p")].map((line) => line.textContent!).filter((line) => line.startsWith("Removed"))).toEqual(["Removed: Chair · Mar 2020 – Present"]);
+  });
+
+  it("has a job once when its title is empty in one rejection and missing in another", async () => {
+    const [contactId, orgId] = [ida(), acme()];
+    for (const title of ["", null]) {
+      addJob(contactId, orgId, { title });
+      await reject(contactId, orgId);
+    }
+    expect(listRejectedForPage(contactId)[0]!.jobs).toEqual([{ title: null, startedAt: START, endedAt: null, isCurrent: true, scope: "shared" }]);
+  });
+
+  it("says that no role is recorded for a removed job with an empty title", async () => {
+    const [contactId, orgId] = [ida(), acme()];
+    addJob(contactId, orgId);
+    await reject(contactId, orgId);
+    const page = (await ContactDetailPage({ params: Promise.resolve({ id: contactId }) })) as ReactElement<{ rejectedCompanies: RejectedOnPage[] }>;
+    const rejectedCompanies = page.props.rejectedCompanies.map((company) => ({ ...company, jobs: company.jobs.map((job) => ({ ...job, title: "" })) }));
+    await act(async () => root.render(cloneElement(page, { rejectedCompanies })));
+    expect(card()!.textContent).toContain("Removed: Role not recorded · Mar 2020 – Present");
   });
 
   it("has the job of one contact after a merge with another one for which the company was rejected later", async () => {

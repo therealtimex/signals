@@ -217,7 +217,7 @@ export function listRejectedForPage(contactId: string): RejectedOnPage[] {
     const back = entries.findIndex(({ rejection }) => rejection.ended);
     const since = back < 0 ? entries : entries.slice(0, back);
     const jobs = since.flatMap(({ rejection }) =>
-      rejection.jobs.map(({ title, startedAt, endedAt, isCurrent, scope }) => ({ title, startedAt, endedAt, isCurrent, scope })));
+      rejection.jobs.map(({ title, startedAt, endedAt, isCurrent, scope }) => ({ title: title || null, startedAt, endedAt, isCurrent, scope })));
     return {
       orgId,
       orgName,

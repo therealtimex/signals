@@ -32,7 +32,7 @@ function RejectedCompanyRow({ company, isBusy, onLinkAgain }: LinkAgainProps & {
         <p className="whitespace-pre-wrap">Reason: {reason}</p>
         {jobs.map((job) => (
           <p key={JSON.stringify(job)} className="text-muted-foreground">
-            Removed: {job.title ?? "Role not recorded"} · {formatEmploymentPeriod(job)}
+            Removed: {job.title || "Role not recorded"} · {formatEmploymentPeriod(job)}
             {job.scope === "local_only" && !isPrivate ? <Badge variant="outline" className="ml-2">Private</Badge> : null}
           </p>
         ))}
