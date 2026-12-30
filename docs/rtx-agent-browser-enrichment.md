@@ -56,8 +56,8 @@ and experience). It is identity-first: an existing primary profile URL is opened
 Otherwise the generated brief provides a deterministic primary query and one quoted LinkedIn
 refinement.
 
-The queries and the list of pages use names, companies, titles and places, and the handles and pages
-of profiles on X, LinkedIn, Substack, Instagram, Facebook, Threads, TikTok, YouTube and Bluesky
+The queries and the list of pages use names, companies, titles, headlines and places, and the handles
+and pages of profiles on X, LinkedIn, Substack, Instagram, Facebook, Threads, TikTok, YouTube and Bluesky
 (`RESEARCH_PLATFORMS` in `src/lib/privacy/public-research.ts`; a new platform stays out until it is
 added there), and the contact's own page. The phone numbers, also masked ones in the usual notations,
 and the email addresses that Signals recognizes are cut out of a text, and a handle or page that has

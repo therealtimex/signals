@@ -95,6 +95,13 @@ describe("other prompts that lead to a search", () => {
     }
   });
 
+  it.each([["gmail", EMAIL, "to Robin"], ["whatsapp", PHONE, "to Robin"], ["x", "RobinSample", "through @RobinSample"], ["x", null, "through Robin"]])(
+    "a partnership goal with the %s account %s reaches out %s", (platform, platformHandle, channel) => {
+      const tactic = generateGoalTactic({ id: "c", name: "Robin", platform, platformHandle }, { interests: ["Baking"] }, "partnership")!;
+      expect(JSON.stringify(tactic)).toContain(`Reach out ${channel} with concrete mutual value and no invented alignment.`);
+    },
+  );
+
   it("the brief of a contact runbook has the rule", () => {
     const job = { id: "job-743", contactId: "contact-robin", goal: "connect", promptVersion: 2, evidence: {} };
     expect(buildRunbookResearchBrief(job as unknown as Parameters<typeof buildRunbookResearchBrief>[0], "http://127.0.0.1:3010")).toContain(RULE);

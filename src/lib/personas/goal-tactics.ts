@@ -724,7 +724,7 @@ ${contactData({ proposedNote: note || undefined })}
             ? `Identify a complementary distribution or integration hook between your product and ${company}; if none is evidenced, do not send a pitch.`
             : `Identify a complementary distribution or integration hook from stored evidence; if none is evidenced, do not send a pitch.`,
           `Draft a structured proposal${topic ? ` around ${topic}` : " only after a real topic or complement is found"}.`,
-          markDone(`Reach out through ${handle} with concrete mutual value and no invented alignment.`, outreachDone),
+          markDone(`Reach out ${contact.platformHandle && !hasPublicHandle ? `to ${name}` : `through ${handle}`} with concrete mutual value and no invented alignment.`, outreachDone),
         ],
         suggestedDraft,
         agentPrompt: proposalPrompt("Prepare a partnership proposal for the contact.", [
