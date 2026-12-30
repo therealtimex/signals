@@ -76,6 +76,10 @@ export default async function ContentDetailPage({
   // Engagement actions are X-only for now (see /api/platforms/x/engage)
   const xAccount = isX ? getPlatformAccountByPlatform("x") : undefined;
   const platformPostId = item.post?.platformPostId ?? extractPlatformPostId(item);
+  // Without stored numbers a post shows zeros. After a check that read it, they would look like its result.
+  const isWithoutNumbers =
+    !item.metrics && !!platformPostId && Object.keys(snapshot ?? {}).length === 0 &&
+    listPostChecks(id, platformPostId).some((check) => check.read);
   const canEngage = !!xAccount?.credentialsEncrypted && xAccount.status === "active" && !!platformPostId;
 
   // Get engagement history for this post
@@ -162,7 +166,7 @@ export default async function ContentDetailPage({
 
           {/* Engagement metrics */}
           <EngagementMetrics
-            snapshot={snapshot}
+            snapshot={isWithoutNumbers ? null : snapshot}
             platform={platform}
             size="md"
             className="pt-2 border-t"

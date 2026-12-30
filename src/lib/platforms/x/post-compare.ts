@@ -174,7 +174,7 @@ function readPostText(tweet: XTweet, sent: SentPost | null) {
 
 type PostText = ReturnType<typeof readPostText>;
 
-function escapeRegExp(text: string): string {
+export function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 

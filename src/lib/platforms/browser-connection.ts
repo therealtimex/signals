@@ -112,8 +112,8 @@ const LINKEDIN_SELF_PROFILE_LINK_SELECTORS = [
 const LINKEDIN_SELF_PROFILE_REDIRECT_URL = "https://www.linkedin.com/in/me/";
 
 /**
- * Where Signals leaves its own tab after a LinkedIn check. Only a tab still at exactly this address
- * is reused: once a person or an agent has opened something in it, it is theirs.
+ * Where Signals leaves its own tab after a check of LinkedIn or of a post on X. Only a tab still at
+ * exactly this address is reused: once a person or an agent has opened something in it, it is theirs.
  */
 export const LINKEDIN_CHECK_TAB_URL = "about:blank#signals-own-tab";
 
@@ -474,6 +474,8 @@ export async function getPlatformSessionStatus(
 }
 
 const PLATFORM_TAB_WAIT_MS = 15_000;
+/** How long Signals looks for its tab when RealTimeX didn't say that it opened it. */
+const LATE_TAB_WAIT_MS = 5_000;
 const LOGIN_PROBE_TIMEOUT_MS = 10_000;
 const PROBE_POLL_MS = 250;
 /** A freshly opened tab may still be redirecting; do not trust a login URL yet. */
@@ -698,20 +700,24 @@ function takeBlankLinkedInTab(
 }
 
 /**
- * A tab of Signals' own for a LinkedIn check, which navigates it. Tabs that are already open may be
- * in use by a person or by an agent, so they are never touched. RealTimeX opens the tab; the
- * fragment, which the browser never sends to LinkedIn, tells it from any other tab.
+ * A tab of Signals' own for a check: a blank one from an earlier check, still blank, or a new one at
+ * the given address. Tabs that are already open may be in use by a person or by an agent, so they are
+ * never touched. RealTimeX opens the tab; the fragment, which the browser never sends to the site,
+ * tells it from any other tab.
  */
-async function openLinkedInCheckTab(
+async function openOwnTab(
   browser: Browser,
   sessionName: string,
+  platform: SocialPlatform,
   requestTab: (url: string) => Promise<void>,
+  visit?: OwnTabVisit,
 ): Promise<Page> {
   const contexts = browser.contexts();
   const openPages = () => contexts.flatMap((context) => context.pages());
   const marker = `#signals-check-${randomUUID()}`;
   const blank = await takeBlankLinkedInTab(sessionName, openPages, marker);
   if (blank) return blank;
+  visit?.stop.throwIfAborted();
 
   let own: Page | null = null;
   // LinkedIn can drop the fragment right after loading, so look at every address a new tab has.
@@ -721,29 +727,44 @@ async function openLinkedInCheckTab(
       if (frame === page.mainFrame() && frame.url().includes(marker)) own = page;
     });
   };
-  contexts.forEach((context) => context.on("page", watch));
-  try {
-    await requestTab(`${PLATFORM_URLS.linkedin.homeUrl}${marker}`);
-    const deadline = Date.now() + PLATFORM_TAB_WAIT_MS;
+  const waitForTab = async (limitMs: number, stop?: AbortSignal): Promise<Page | null> => {
+    const deadline = Date.now() + limitMs;
     for (;;) {
       const page: Page | null = own ?? openPages().find((item) => item.url().includes(marker)) ?? null;
-      if (page) return page;
-      if (Date.now() >= deadline) break;
+      if (page || Date.now() >= deadline) return page;
+      stop?.throwIfAborted();
       await sleep(PROBE_POLL_MS);
     }
+  };
+  contexts.forEach((context) => context.on("page", watch));
+  try {
+    await requestTab(`${visit?.url ?? PLATFORM_URLS[platform].homeUrl}${marker}`);
+    const page = await waitForTab(PLATFORM_TAB_WAIT_MS, visit?.stop);
+    if (page) return page;
+    throw new Error("the tab didn't appear");
   } catch (error) {
     if (error instanceof ExternalEffectDeniedError) throw error;
-    throw linkedInTabUnavailable(error instanceof Error ? error.message : String(error));
+    // RealTimeX can open the tab all the same. Nobody else would ever blank it.
+    const late = visit ? await waitForTab(LATE_TAB_WAIT_MS) : null;
+    if (late) await leaveBlank(late, visit);
+    throw ownTabUnavailable(platform, error instanceof Error ? error.message : String(error), !!visit && !late);
   } finally {
     contexts.forEach((context) => context.off("page", watch));
   }
-  throw linkedInTabUnavailable("the tab didn't appear");
 }
 
-function linkedInTabUnavailable(reason: string): PlatformTargetError {
+/** Leaves Signals' own tab for the next check, unless somebody else uses it by now. */
+async function leaveBlank(tab: Page, visit?: OwnTabVisit): Promise<void> {
+  if (visit && !visit.isOurs(tab.url())) return;
+  await tab.goto(LINKEDIN_CHECK_TAB_URL, { timeout: 5_000 }).catch(() => undefined);
+}
+
+function ownTabUnavailable(platform: SocialPlatform, reason: string, canStillOpen = false): PlatformTargetError {
+  const name = platform === "x" ? "X" : "LinkedIn";
   return new PlatformTargetError(
     "TARGET_PAGE_UNAVAILABLE",
-    `Signals couldn't open its own LinkedIn tab in the browser session (${reason}). Check the session in Settings → Platform connections, then try again.`,
+    `Signals couldn't open its own ${name} tab in the browser session (${reason}). Check the session in Settings → Platform connections, then try again.`,
+    canStillOpen ? { canStillOpen } : undefined,
   );
 }
 
@@ -927,17 +948,37 @@ export function getPlatformHomeUrl(platform: SocialPlatform): string {
   return PLATFORM_URLS[platform].homeUrl;
 }
 
+/** The answer, or an error as soon as `stop` comes. A browser that hangs never answers. */
+export function untilStopped<T>(stop: AbortSignal, answer: Promise<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    if (stop.aborted) reject(stop.reason);
+    stop.addEventListener("abort", () => reject(stop.reason), { once: true });
+    answer.then(resolve, reject);
+  });
+}
+
+/** One page that Signals loads once in its own tab. */
+export interface OwnTabVisit {
+  url: string;
+  /** Ends the load. After it nothing is opened any more. */
+  stop: AbortSignal;
+  /** Whether a tab at this address is still Signals' to blank. Asked right before that. */
+  isOurs: (address: string) => boolean;
+}
+
 /**
  * Run `callback` on a page of the platform. For LinkedIn that is Signals' own tab, which the
  * callback may navigate and which is left blank for the next check. For X and Facebook it is the
- * first open tab of the platform.
+ * first open tab of the platform, unless `visit` names a page to load in Signals' own tab. If the error
+ * has `canStillOpen` in its details, that tab hadn't appeared yet when Signals stopped looking for it.
  */
 export async function withPlatformBrowserPage<T>(
   platform: SocialPlatform,
   sessionName: string,
   callback: (page: Page) => Promise<T>,
   env: EnvLike = process.env,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  visit?: OwnTabVisit
 ): Promise<T> {
   const entry = await ensureRtxSessionRunning(env, fetchImpl, sessionName);
   const debugPort = resolveRtxDebugPort(entry);
@@ -945,14 +986,19 @@ export async function withPlatformBrowserPage<T>(
 
   const browser = await chromium.connectOverCDP(`http://127.0.0.1:${debugPort}`);
   try {
-    if (platform === "linkedin") {
-      const own = await openLinkedInCheckTab(browser, sessionName, (url) =>
-        openRtxPlatformTab(platform, env, fetchImpl, url, sessionName)
-      );
+    if (platform === "linkedin" || visit) {
+      visit?.stop.throwIfAborted();
+      const tab = await openOwnTab(browser, sessionName, platform, (url) =>
+        openRtxPlatformTab(platform, env, fetchImpl, url, sessionName), visit);
       try {
-        return await callback(own);
+        visit?.stop.throwIfAborted();
+        // A new tab is on its way to the page already.
+        if (visit && tab.url().startsWith("about:blank")) {
+          await untilStopped(visit.stop, tab.goto(visit.url, { waitUntil: "commit", timeout: PLATFORM_TAB_WAIT_MS }));
+        }
+        return await callback(tab);
       } finally {
-        await own.goto(LINKEDIN_CHECK_TAB_URL, { timeout: 5_000 }).catch(() => undefined);
+        await leaveBlank(tab, visit);
       }
     }
     let page = findPlatformPage(browser, PLATFORM_URLS[platform].host);

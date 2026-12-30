@@ -74,7 +74,7 @@ Restart the dev server after changing environment variables.
 
 Navigate to **Settings** in the sidebar. The page has two tabs:
 
-- **Platform connections** — Connect X, LinkedIn, and Facebook via **RealTimeX Browser** (Setup, Validate, Disconnect per platform). OAuth API sync is optional for X and LinkedIn (collapsed under **Advanced**) and not required for archive import, publish via agent, or Explore.
+- **Platform connections** — Connect X, LinkedIn, and Facebook via **RealTimeX Browser** (Setup, Validate, Disconnect per platform). OAuth API sync is optional for X and LinkedIn (collapsed under **Advanced**) and not required for archive import, publish via agent, checking a published X post, or Explore.
 - **AI & agents** — Review RealTimeX Local App permission status (`llm.chat`, `llm.embed`, terminal agent jobs) and select **Structured workflow** vs **Terminal agent** for persona generation.
 
 ![Settings — platform connections tab](assets/settings-platforms.png)

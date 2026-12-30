@@ -24,6 +24,7 @@ import {
   type XTweet,
 } from "@/lib/platforms/x/client";
 import { getXCredentials, RefreshNeededError } from "@/lib/platforms/x/auth";
+import { comparePostPage } from "@/lib/platforms/x/post-page";
 import { extractTweetMetrics, X_USER_KEY } from "@/lib/platforms/x/mappers";
 import {
   comparePost,
@@ -33,7 +34,9 @@ import {
   type SentPost,
 } from "@/lib/platforms/x/post-compare";
 import { normalizePublishJobKind } from "@/lib/publish/payload";
+import { readPostInBrowser } from "@/lib/publish/read-post-in-browser";
 import type { PublishJobPayload } from "@/lib/publish/types";
+import { isRtxEmbedded } from "@/lib/rtx/env";
 import { parseTemplateConfig } from "@/lib/workflows/template-config";
 
 /** The numbers a check reports, by the name X's own page uses, and X's counter for each. */
@@ -53,14 +56,18 @@ export type PostNumber = keyof typeof NUMBERS;
  * 60 seconds and sends the request again, and with it another read of the post.
  */
 const CHECK_LIMIT_MS = 50_000;
+/** What a read in the browser leaves of that. */
+const TIME_TO_SAVE_MS = 5000;
 
 export interface PostCheck {
   contentItemId: string;
   platformPostId: string;
   platformUrl: string | null;
   checkedAt: number;
-  /** The connected account that asked X; null when X was not asked. */
+  /** The account that asked X: the connected one, or the one signed in in the browser. null when none did. */
   askedAs: string | null;
+  /** Where the post was looked up. Not set when it wasn't, and in checks of 0.2.46 and earlier. */
+  readIn?: "api" | "browser";
   /** Whether X returned the post. */
   read: boolean;
   live: CheckFinding;
@@ -70,7 +77,7 @@ export interface PostCheck {
   linkTargets: PostLink[];
   /** null for a counter X didn't report. The whole field is null when X didn't return the post. */
   numbers: Record<PostNumber, number | null> | null;
-  /** The counters X left out of its answer. They are unknown, not zero. */
+  /** The counters X left out of its answer or its page. They are unknown, not zero. */
   notReportedByX: PostNumber[];
   /** What this check leaves out, when that isn't obvious. */
   note?: string;
@@ -163,21 +170,31 @@ export function listCheckablePosts(contentItemId: string): CheckablePost[] {
     });
 }
 
+/** Why the X API can't be asked. `reconnect`: the account is connected, but its sign-in is of no use. */
+interface NoApi {
+  why: string;
+  reconnect?: true;
+}
+
 /** The connected account that published the post, or why it can't be asked. */
-function accountThatPublished({ handle }: CheckablePost): PlatformAccount | string {
+function accountThatPublished({ handle }: CheckablePost): PlatformAccount | NoApi {
   const connected = listPlatformAccounts().filter((a) => a.platform === "x" && a.credentialsEncrypted);
-  if (connected.length === 0) return "X isn't connected, so Signals can't read the post.";
+  if (connected.length === 0) return { why: "X isn't connected, so Signals can't read the post." };
   // The account row of the post proves nothing: connecting X as another user keeps the row.
   const account = handle
     ? connected.find((candidate) => plainHandle(candidate.displayName) === handle)
     : undefined;
   if (!account) {
     const others = connected.map((candidate) => candidate.displayName).join(", ");
-    return handle
-      ? `The post was published by @${handle}, but the connected X account is ${others}.`
-      : `Signals doesn't know which X account published the post. The connected one is ${others}.`;
+    return {
+      why: handle
+        ? `The post was published by @${handle}, but the connected X account is ${others}.`
+        : `Signals doesn't know which X account published the post. The connected one is ${others}.`,
+    };
   }
-  if (account.status === "needs_reauth") return `${account.displayName} has to be connected to X again.`;
+  if (account.status === "needs_reauth") {
+    return { why: `${account.displayName} has to be connected to X again.`, reconnect: true };
+  }
   return account;
 }
 
@@ -214,13 +231,14 @@ function explainFailure(error: unknown, limitMs = X_POST_READ_TIMEOUT_MS): strin
 
 const notChecked = (detail: string): CheckFinding => ({ state: "not_checked", detail });
 
-function readNumbers(tweet: XTweet): Record<PostNumber, number | null> {
-  return Object.fromEntries(
+function reportNumbers(tweet: XTweet): Pick<PostCheck, "numbers" | "notReportedByX"> {
+  const numbers = Object.fromEntries(
     Object.entries(NUMBERS).map(([name, counter]) => {
       const value = tweet.public_metrics?.[counter];
       return [name, typeof value === "number" ? value : null];
     })
   ) as Record<PostNumber, number | null>;
+  return { numbers, notReportedByX: (Object.keys(numbers) as PostNumber[]).filter((name) => numbers[name] === null) };
 }
 
 /**
@@ -286,20 +304,53 @@ async function readPost(
     platformUrl: post.platformUrl ?? buildPlatformPostUrl("x", platformPostId),
     ...(sent?.isThread ? { note: "Only the first post of the thread was checked." } : {}),
   };
-  const unread = (live: CheckFinding, askedAs: string | null) => {
-    const rest = notChecked("The post wasn't read.");
-    const why = askedAs ? rest : notChecked("Signals didn't ask X.");
+  const unread = (live: CheckFinding, askedAs: string | null, readIn: PostCheck["readIn"] = askedAs ? "api" : undefined) => {
+    const why = notChecked(readIn ? "The post wasn't read." : "Signals didn't ask X.");
     return {
       tweet: null,
       check: {
-        ...base, checkedAt: now(), askedAs, read: false, live, text: why, media: why, links: why,
+        ...base, checkedAt: now(), askedAs, ...(readIn ? { readIn } : {}), read: false, live, text: why, media: why, links: why,
         linkTargets: [], numbers: null, notReportedByX: [],
       },
     };
   };
 
+  const readWithoutApi = async ({ why, reconnect }: NoApi): Promise<ReadResult> => {
+    const { handle } = checkable;
+    if (!isRtxEmbedded() || !handle || !/^\w+$/.test(handle) || !/^\d+$/.test(platformPostId)) {
+      return unread(notChecked(why), null);
+    }
+    const limitMs = Math.max(1000, CHECK_LIMIT_MS - TIME_TO_SAVE_MS - before.waitedMs);
+    const seen = await readPostInBrowser({ handle, id: platformPostId }, post.targetId, limitMs);
+    const askedAs = seen.account ? `@${seen.account}` : null;
+    const notes: (string | false | undefined)[] = [base.note, reconnect && why];
+    let result: ReadResult;
+    if (seen.state === "unread") {
+      result = unread(notChecked(seen.reason), askedAs, seen.isOpened ? "browser" : undefined);
+    } else if (seen.state === "missing") {
+      const detail = `X's page tells ${askedAs} that post ${platformPostId} doesn't exist. A deleted post and one that X hides look the same.`;
+      result = unread({ state: "not_right", detail }, askedAs, "browser");
+    } else {
+      notes.push(
+        !seen.isEnglish && "X's page isn't in English, so Signals didn't read the numbers.",
+        seen.rounded.length > 0 && `X's page shows these numbers only rounded: ${seen.rounded.join(", ")}.`
+      );
+      result = {
+        tweet: seen.tweet,
+        check: {
+          ...base, checkedAt: now(), askedAs, readIn: "browser", read: true,
+          live: { state: "right", detail: `X's page shows the post to ${askedAs}.` },
+          ...comparePostPage(seen, sent),
+          ...reportNumbers(seen.tweet),
+        },
+      };
+    }
+    const note = notes.filter(Boolean).join(" ");
+    return { ...result, check: { ...result.check, ...(note ? { note } : {}) } };
+  };
+
   const account = accountThatPublished(checkable);
-  if (typeof account === "string") return unread(notChecked(account), null);
+  if ("why" in account) return readWithoutApi(account);
 
   if (!before.ended) {
     return unread(notChecked("Other checks with this X account are still running. Try again in a minute."), null);
@@ -326,7 +377,7 @@ async function readPost(
   }
 
   const renewal = signInToRenew(account);
-  if (typeof renewal === "string") return unread(notChecked(renewal), null);
+  if (typeof renewal === "string") return readWithoutApi({ why: renewal, reconnect: true });
 
   const askedAs = account.displayName;
   let answer: Awaited<ReturnType<typeof getTweetById>>;
@@ -362,18 +413,17 @@ async function readPost(
       askedAs
     );
   }
-  const numbers = readNumbers(tweet);
   return {
     tweet,
     check: {
       ...base,
       checkedAt: now(),
       askedAs,
+      readIn: "api",
       read: true,
       live: { state: "right", detail: `X shows the post to ${askedAs}.` },
       ...compared,
-      numbers,
-      notReportedByX: (Object.keys(numbers) as PostNumber[]).filter((name) => numbers[name] === null),
+      ...reportNumbers(tweet),
     },
   };
 }
@@ -399,7 +449,7 @@ function waitFor(earlier: Promise<Outcome>): Promise<Before> {
  */
 function readInTurn(checkable: CheckablePost): Promise<ReadResult> {
   const account = accountThatPublished(checkable);
-  if (typeof account === "string") return readPost(checkable);
+  if ("why" in account) return readPost(checkable);
   const earlier = turns.get(account.id);
   const read = earlier
     ? waitFor(earlier).then((before) => readPost(checkable, before))
@@ -410,8 +460,8 @@ function readInTurn(checkable: CheckablePost): Promise<ReadResult> {
     const left = (before.status === "fulfilled" && before.value) || NOTHING_LEFT;
     if (own.status !== "fulfilled") return left;
     return {
-      // Only a check that asked X knows whether X answers again.
-      silent: own.value.check.askedAs ? own.value.outcome?.silent ?? false : left.silent,
+      // Only a check that asked X's API knows whether it answers again.
+      silent: own.value.check.readIn === "api" ? own.value.outcome?.silent ?? false : left.silent,
       lostSignIn: own.value.outcome?.lostSignIn ?? left.lostSignIn,
     };
   });
@@ -449,7 +499,10 @@ function saveCheck(contentPostId: string, check: PostCheck, tweet: XTweet | null
     if (!db.select().from(contentPosts).where(eq(contentPosts.id, contentPostId)).get()) {
       throw new PostCheckError("NOT_FOUND", "The content item was deleted during the check.");
     }
-    if (tweet) saveNumbers(contentPostId, tweet);
+    // A row has no place for "unknown": what is missing would become an earlier number or 0. X's page
+    // never has the quotes and can lack others, so only a page with all the others gives a row.
+    const hasNumbers = check.readIn !== "browser" || check.notReportedByX.every((name) => name === "quotes");
+    if (tweet && hasNumbers) saveNumbers(contentPostId, tweet);
     db.insert(contentActivities)
       .values({
         id: nanoid(),
