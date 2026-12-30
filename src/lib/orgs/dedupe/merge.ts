@@ -610,8 +610,8 @@ export function mergeOrgs(input: MergeOrgsInput): MergeOrgsResult {
       mergeEmailPatterns(survivingPrimaryId, secondaryId, moved, dropped);
       mergeGraphEdges(survivingPrimaryId, secondaryId, moved, dropped, uncounted);
       repointSimpleTables(survivingPrimaryId, secondaryId, moved, uncounted);
-      mergeNodeEmbeddings("org", survivingPrimaryId, secondaryId, moved, dropped);
-      mergeNodeAttachments("org", survivingPrimaryId, secondaryId, moved, dropped);
+      mergeNodeEmbeddings("org", survivingPrimaryId, secondaryId, { moved, dropped, uncounted });
+      mergeNodeAttachments("org", survivingPrimaryId, secondaryId, { moved, dropped, uncounted });
       fillEmptyFields(survivingPrimaryId, secondaryId);
       tombstone(secondaryId, survivingPrimaryId, options);
 

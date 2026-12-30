@@ -10,9 +10,26 @@ import { embeddings, mediaAttachments } from "@/lib/db/schema";
 
 export type MergeNodeType = "contact" | "org";
 
-function bump(counts: Record<string, number>, key: string, by: number): void {
+export type MergeCounters = {
+  moved: Record<string, number>;
+  dropped: Record<string, number>;
+  /** The ids of rows that count neither as moved nor as dropped. */
+  uncounted: Set<string>;
+};
+
+export function bump(counts: Record<string, number>, key: string, by: number): void {
   if (by <= 0) return;
   counts[key] = (counts[key] ?? 0) + by;
+}
+
+export function bumpRows(counters: MergeCounters, kind: "moved" | "dropped", key: string, ids: string[]): void {
+  bump(counters[kind], key, ids.filter((id) => !counters.uncounted.has(id)).length);
+}
+
+/** Counts a row that goes because of an equal one. When that one is uncounted, the row counts as moved, and from then on the one that is left counts like any other. */
+export function bumpDuplicate(counters: MergeCounters, key: string, id: string, keptId: string): void {
+  if (counters.uncounted.has(id)) return;
+  bump(counters.uncounted.delete(keptId) ? counters.moved : counters.dropped, key, 1);
 }
 
 function nowUnix(): number {
@@ -27,16 +44,15 @@ export function mergeNodeEmbeddings(
   nodeType: MergeNodeType,
   primaryId: string,
   secondaryId: string,
-  moved: Record<string, number>,
-  dropped: Record<string, number>,
+  counters: MergeCounters,
 ): void {
-  const primaryKeys = new Set(
+  const primaryKeys = new Map(
     db
-      .select({ kind: embeddings.kind, model: embeddings.model })
+      .select({ id: embeddings.id, kind: embeddings.kind, model: embeddings.model })
       .from(embeddings)
       .where(and(eq(embeddings.nodeType, nodeType), eq(embeddings.nodeId, primaryId)))
       .all()
-      .map((row) => `${row.kind}:${row.model}`),
+      .map((row) => [`${row.kind}:${row.model}`, row.id]),
   );
 
   const rows = db
@@ -49,24 +65,25 @@ export function mergeNodeEmbeddings(
   const movable: string[] = [];
   for (const row of rows) {
     const key = `${row.kind}:${row.model}`;
-    if (primaryKeys.has(key)) {
+    const keptId = primaryKeys.get(key);
+    if (keptId) {
       duplicates.push(row.id);
+      bumpDuplicate(counters, "embeddings", row.id, keptId);
     } else {
-      primaryKeys.add(key);
+      primaryKeys.set(key, row.id);
       movable.push(row.id);
     }
   }
 
   if (duplicates.length > 0) {
     db.delete(embeddings).where(inArray(embeddings.id, duplicates)).run();
-    bump(dropped, "embeddings", duplicates.length);
   }
   if (movable.length > 0) {
     db.update(embeddings)
       .set({ nodeId: primaryId, updatedAt: nowUnix() })
       .where(inArray(embeddings.id, movable))
       .run();
-    bump(moved, "embeddings", movable.length);
+    bumpRows(counters, "moved", "embeddings", movable);
   }
 }
 
@@ -83,8 +100,7 @@ export function mergeNodeAttachments(
   parentType: MergeNodeType,
   primaryId: string,
   secondaryId: string,
-  moved: Record<string, number>,
-  dropped: Record<string, number>,
+  counters: MergeCounters,
   primaryShowsAvatar = false,
 ): void {
   const primaryRows = db
@@ -117,13 +133,13 @@ export function mergeNodeAttachments(
 
   if (drops.length > 0) {
     db.delete(mediaAttachments).where(inArray(mediaAttachments.id, drops)).run();
-    bump(dropped, "mediaAttachments", drops.length);
+    bumpRows(counters, "dropped", "mediaAttachments", drops);
   }
   if (movable.length > 0) {
     db.update(mediaAttachments)
       .set({ parentId: primaryId, updatedAt: nowUnix() })
       .where(inArray(mediaAttachments.id, movable))
       .run();
-    bump(moved, "mediaAttachments", movable.length);
+    bumpRows(counters, "moved", "mediaAttachments", movable);
   }
 }

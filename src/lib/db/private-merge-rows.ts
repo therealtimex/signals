@@ -17,13 +17,20 @@ const SCOPED = {
 } as const;
 
 /**
- * The ids of the private rows of these contacts or companies that a merge moves or drops: rows with that scope, jobs and
- * address candidates that belong to a private company or job, and links that are private with one of their ends.
+ * The ids of the private rows of these contacts or companies that a merge moves or drops: rows with that scope, jobs,
+ * activities and address candidates that belong to a private company or job, attachments of a private file, and links that
+ * are private with one of their ends.
  */
 export function listPrivateRows(type: MergeNodeType, ids: string[]): Set<string> {
   const isOneOf = (column: unknown) => sql`${column} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`;
   const scoped = SCOPED[type].flatMap(([table, column]) =>
     db.all<{ id: string }>(sql`SELECT id FROM ${sql.identifier(table)} WHERE scope = 'local_only' AND ${isOneOf(sql.identifier(column))}`));
+
+  const attached = db.all<{ id: string }>(sql`SELECT id FROM embeddings WHERE scope = 'local_only' AND node_type = ${type} AND ${isOneOf(sql`node_id`)}
+    UNION ALL SELECT a.id FROM media_attachments a JOIN media_assets f ON f.id = a.media_asset_id
+      WHERE f.scope = 'local_only' AND a.parent_type = ${type} AND ${isOneOf(sql`a.parent_id`)}
+    UNION ALL SELECT a.id FROM org_activities a JOIN orgs o ON o.id = a.org_id
+      WHERE o.scope = 'local_only' AND ${isOneOf(sql.identifier(`${type}_id`))}`);
 
   const jobs = db.select().from(contactEmployments)
     .where(isOneOf(type === "contact" ? contactEmployments.contactId : contactEmployments.orgId)).all();
@@ -42,6 +49,7 @@ export function listPrivateRows(type: MergeNodeType, ids: string[]): Set<string>
 
   const privateRows = [
     ...scoped,
+    ...attached,
     ...jobs.filter((job) => !isSharedEmployment(job)),
     ...candidates.filter((candidate) => !sharedCandidates.has(candidate)),
     ...links.filter(isPrivateLink),

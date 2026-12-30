@@ -30,10 +30,18 @@ import { noteOfFold } from "@/lib/db/import-notes";
 import { recalcContactEnrichment } from "@/lib/db/contact-enrichment-recalc";
 import { projectWorksAtFromEmployments } from "@/lib/db/employment-works-at-projection";
 import { listKeptConnections } from "@/lib/db/private-owner-connection";
-import { mergeNodeAttachments, mergeNodeEmbeddings } from "@/lib/db/merge-node-references";
+import {
+  bump,
+  bumpDuplicate,
+  bumpRows,
+  mergeNodeAttachments,
+  mergeNodeEmbeddings,
+  type MergeCounters as Counters,
+} from "@/lib/db/merge-node-references";
 import { listPrivateRows } from "@/lib/db/private-merge-rows";
 import { loadContactAvatarUploadAssetId } from "@/lib/db/queries/contact-dto";
 import { getContactDtoById } from "@/lib/db/queries/contact-read-model";
+import { isSharedEmployment } from "@/lib/db/queries/contact-employments";
 import { foldGoalLink } from "@/lib/db/queries/goal-members";
 import { supersedePersonaJobsForMergedContact } from "@/lib/db/queries/persona-jobs";
 import { supersedeRunbookJobsForMergedContact } from "@/lib/db/queries/runbook-jobs";
@@ -302,28 +310,6 @@ function parseTags(raw: string | null | undefined): string[] {
   }
 }
 
-type Counters = {
-  moved: Record<string, number>;
-  dropped: Record<string, number>;
-  /** The ids of rows that count neither as moved nor as dropped. */
-  uncounted: Set<string>;
-};
-
-function bump(counters: Record<string, number>, label: string, delta: number): void {
-  if (delta <= 0) return;
-  counters[label] = (counters[label] ?? 0) + delta;
-}
-
-function bumpRows(counters: Counters, kind: "moved" | "dropped", label: string, ids: string[]): void {
-  bump(counters[kind], label, ids.filter((id) => !counters.uncounted.has(id)).length);
-}
-
-/** Counts a row that goes because of an equal one. When that one is uncounted, the row counts as moved, and from then on the one that is left counts like any other. */
-function bumpDuplicate(counters: Counters, label: string, id: string, keptId: string): void {
-  if (counters.uncounted.has(id)) return;
-  bump(counters.uncounted.delete(keptId) ? counters.moved : counters.dropped, label, 1);
-}
-
 /**
  * Channels are unique per (contactId, channelType, valueNormalized), so a
  * secondary row whose key the primary already holds must be dropped, not moved.
@@ -546,6 +532,7 @@ function mergeIdentities(primaryId: string, secondaryId: string, counters: Count
  * works for unless the incoming stint carries a `startedAt` proving it is the more recent
  * one; otherwise it moves across as history. Nothing is lost either way, and the survivor's
  * headline cannot silently degrade — which matters most when no human is watching the merge.
+ * This holds among shared stints and among private ones: neither kind ends the other.
  */
 function mergeEmployments(primaryId: string, secondaryId: string, counters: Counters): void {
   const primaryRows = db
@@ -591,16 +578,13 @@ function mergeEmployments(primaryId: string, secondaryId: string, counters: Coun
 
   // Read the primary's current stints after the fold, which may have set isCurrent on one.
   const primaryCurrent = primaryRows.filter((row) => row.isCurrent);
-  const primaryBestStart = primaryCurrent.reduce(
-    (best, row) => Math.max(best, row.startedAt ?? -1),
-    -1,
-  );
 
   const moved: string[] = [];
   const demoted: string[] = [];
   for (const row of movable) {
-    const provesNewer = (row.startedAt ?? -1) > primaryBestStart;
-    if (primaryCurrent.length > 0 && row.isCurrent && !provesNewer) demoted.push(row.id);
+    const rivals = primaryCurrent.filter((current) => isSharedEmployment(current) === isSharedEmployment(row));
+    const provesNewer = (row.startedAt ?? -1) > Math.max(-1, ...rivals.map((current) => current.startedAt ?? -1));
+    if (rivals.length > 0 && row.isCurrent && !provesNewer) demoted.push(row.id);
     else moved.push(row.id);
   }
 
@@ -1011,13 +995,12 @@ export function mergeContacts(input: MergeContactsInput, confirm?: () => void): 
       mergePersonas(primaryId, secondary.id, counters);
       mergeRunbooks(primaryId, secondary.id, counters);
       mergeGraphEdges(primaryId, secondary.id, counters);
-      mergeNodeEmbeddings("contact", primaryId, secondary.id, counters.moved, counters.dropped);
+      mergeNodeEmbeddings("contact", primaryId, secondary.id, counters);
       mergeNodeAttachments(
         "contact",
         primaryId,
         secondary.id,
-        counters.moved,
-        counters.dropped,
+        counters,
         primaryShowsAvatar,
       );
       // Persona jobs stay on the contact they ran for: moved, they would count as the survivor's
