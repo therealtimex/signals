@@ -1,6 +1,6 @@
 import { isRedundantHeadline } from "@/lib/contact-detail-format";
 import { formatPlatformHandle } from "@/lib/contact-identity-handle";
-import { isResearchHandle, withoutPrivateIdentifiers } from "@/lib/privacy/public-research";
+import { isResearchHandle, publicName, withoutPrivateIdentifiers } from "@/lib/privacy/public-research";
 
 export type ContactWebResearchQueryIdentityInput = {
   platform: string;
@@ -44,7 +44,7 @@ function activeIdentityTerms(input: ContactWebResearchQueryInput): string[] {
 /** Empty when there is no name, company or public handle: a place or a title alone finds nobody. */
 export function buildContactWebResearchQuery(input: ContactWebResearchQueryInput): string {
   const parts: string[] = [];
-  const name = clean(input.name);
+  const name = clean(publicName(input.name));
   const company = clean(input.company);
   const title = clean(input.title);
   const headline = clean(input.headline);
@@ -76,7 +76,7 @@ export function buildContactWebResearchQuery(input: ContactWebResearchQueryInput
 export function buildContactWebResearchRefinedQuery(
   input: ContactWebResearchQueryInput,
 ): string {
-  const terms = [clean(input.name), clean(input.company), ...activeIdentityTerms(input)].filter(Boolean);
+  const terms = [clean(publicName(input.name)), clean(input.company), ...activeIdentityTerms(input)].filter(Boolean);
   if (terms.length === 0) return "";
   return terms
     .map((part) => `"${part.replaceAll('"', "").trim()}"`)

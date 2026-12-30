@@ -23,7 +23,7 @@ describe("contactSnowballSeed", () => {
   });
 
   it("is the ID when nothing else is left", () => {
-    for (const name of ["+1 555 010 0222", "15550100222", "robin@example.com"]) {
+    for (const name of ["+1 555 010 0222", "15550100222", "robin@example.com", "X user 568879807"]) {
       expect(seed(name)).toBe("contact-1");
       expect(seed(name, account("whatsapp", "15550100222"))).toBe("contact-1");
     }

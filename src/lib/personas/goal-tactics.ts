@@ -1,6 +1,6 @@
 import { greetingName } from "@/lib/contacts/greeting-name";
 import { stripSeenPostCitations } from "@/lib/persona/citations";
-import { isResearchHandle, withoutPrivateIdentifiers } from "@/lib/privacy/public-research";
+import { isResearchHandle, publicName, RESEARCH_PRIVACY_RULE, withoutPrivateIdentifiers } from "@/lib/privacy/public-research";
 import {
   RELATIONSHIP_GOAL_LABELS,
   type RelationshipGoal,
@@ -203,12 +203,12 @@ const NOTE_EVIDENCE_MIN = 40;
 
 /**
  * A connection note within CONNECTION_NOTE_MAX. The evidence is shortened to the room the sentence
- * leaves, never the finished note; a name too long to leave room for it is dropped.
+ * leaves, never the finished note; a name too long to leave room for it is dropped. Without a name it greets with "Hi, ".
  */
-function connectionNote(name: string, evidence: string, sentence: (evidence: string) => string): string {
+function connectionNote(name: string | null, evidence: string, sentence: (evidence: string) => string): string {
   const roomFor = (greeting: string) => CONNECTION_NOTE_MAX - greeting.length - sentence("").length;
   const named = `Hi ${name}, `;
-  const greeting = roomFor(named) >= Math.min(evidence.length, NOTE_EVIDENCE_MIN) ? named : "Hi, ";
+  const greeting = name && roomFor(named) >= Math.min(evidence.length, NOTE_EVIDENCE_MIN) ? named : "Hi, ";
   return greeting + sentence(clipEvidenceText(evidence, roomFor(greeting)));
 }
 
@@ -265,6 +265,8 @@ function contactDataBlock(data: Record<string, unknown>, dispatched: boolean, is
     serializeUntrustedData(data),
     `</${CONTACT_DATA_TAG}>`,
     "END CONTACT DATA.",
+    // The brief of a workflow run has the sentence already.
+    ...(dispatched ? [] : [RESEARCH_PRIVACY_RULE]),
   ].join("\n");
 }
 
@@ -475,7 +477,7 @@ export function generateGoalTactic(
     ({ interactionType, direction: "outbound", platform: platformTarget, ...extra });
 
   const contactData = (extra: Record<string, unknown> = {}) => contactDataBlock({
-    name: withoutPrivateIdentifiers(name) ?? undefined,
+    name: publicName(name) ?? undefined,
     handle: hasPublicHandle ? handle : undefined,
     company: withoutPrivateIdentifiers(company) ?? undefined,
     tone,
@@ -498,9 +500,9 @@ export function generateGoalTactic(
           ? interests.slice(0, 2).join(" and ")
           : null;
       const note = seenPostQuote
-        ? connectionNote(name, seenPostQuote, (quote) => `I saw your post “${quote}” and would like to connect.`)
+        ? connectionNote(publicName(name), seenPostQuote, (quote) => `I saw your post “${quote}” and would like to connect.`)
         : noteTopic
-          ? connectionNote(name, noteTopic, (topic) => `I'd like to connect about ${topic}.`)
+          ? connectionNote(publicName(name), noteTopic, (topic) => `I'd like to connect about ${topic}.`)
           : "";
       const request = note
         ? seenPostQuote

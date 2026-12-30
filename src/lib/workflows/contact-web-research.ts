@@ -3,11 +3,13 @@ import { identityProfileHref } from "@/lib/contact-identity-handle";
 import { corporateEmailDomain } from "@/lib/contacts/corporate-domain";
 import { IDENTITY_PROVENANCE_KIND_ENUM } from "@/lib/identity-provenance";
 import type { ContactWithIdentities } from "@/lib/db/types";
-import { accountLabelForModel } from "@/lib/privacy/contact-labels";
+import { accountLabelForModel, NAME_NOT_KNOWN } from "@/lib/privacy/contact-labels";
 import {
   isResearchHandle,
   isResearchPage,
   isResearchPlatform,
+  pageAccountId,
+  publicName,
   RESEARCH_PRIVACY_RULE,
   withoutPrivateIdentifiers,
 } from "@/lib/privacy/public-research";
@@ -238,6 +240,12 @@ function candidateProfileHref(
   return pages.find((page) => page !== null && isResearchPage(page)) ?? null;
 }
 
+/** The platform's own ID of an account, unless it could be a phone number and the page doesn't show it as the ID. */
+function userIdForResearch({ platform, platformUserId }: BriefIdentity, page: string): string | null {
+  const isShown = isResearchHandle(platform, platformUserId) || (platformUserId !== null && platformUserId === pageAccountId(page));
+  return isShown ? accountLabelForModel(platform, platformUserId) : null;
+}
+
 export function resolveContactWebResearchKnownProfileCandidates(
   contact: ContactWebResearchBriefContact,
 ): ContactWebResearchKnownProfileCandidate[] {
@@ -265,7 +273,7 @@ export function resolveContactWebResearchKnownProfileCandidates(
     candidates.push({
       identityId: identity.id,
       platform: identity.platform,
-      platformUserId: accountLabelForModel(identity.platform, identity.platformUserId),
+      platformUserId: userIdForResearch(identity, url),
       platformHandle: isResearchHandle(identity.platform, identity.platformHandle) ? identity.platformHandle : null,
       url,
       isPrimary: Boolean(identity.isPrimary),
@@ -330,12 +338,13 @@ function buildIdentityProvenanceLines(
     ];
   }
 
-  const url = candidateProfileHref(identity) ?? "no profile URL recorded";
+  const page = candidateProfileHref(identity);
+  const url = page ?? (identity.platformUrl?.trim() ? "not given, because research doesn't open the recorded page" : "no profile URL recorded");
   const source = identity.provenanceSourceUrl && isResearchPage(identity.provenanceSourceUrl)
     ? `; declared on ${identity.provenanceSourceUrl}`
     : "";
   const aliases = (contact.aliases ?? []).flatMap((alias) => withoutPrivateIdentifiers(alias) ?? []);
-  const name = withoutPrivateIdentifiers(contact.name);
+  const name = publicName(contact.name);
   const knownAliases = aliases.length
     ? `Known aliases (already stored, do not resend): ${aliases.map((alias) => JSON.stringify(alias)).join(", ")}.`
     : "No aliases are stored yet.";
@@ -345,7 +354,9 @@ function buildIdentityProvenanceLines(
     provenanceUsed === "self_declared"
       ? "The person linked this account to a profile they control. It is their own account, which is stronger evidence than any name match."
       : "An agent already verified this account against corroborating evidence. Treat it as confirmed for identity purposes.",
-    "- Skip the name-match and same-human check for this identity. Open it and mine it directly: company, title, headline, About, Contact info and Experience, under the mining gate below.",
+    page
+      ? "- Skip the name-match and same-human check for this identity. Open it and mine it directly: company, title, headline, About, Contact info and Experience, under the mining gate below."
+      : "- There is no page of this identity to open. Go on with the other candidates and leave this identity as it is.",
     `- A visible display name that differs from ${name ? `"${name}"` : "the stored name"} (a nickname, initials, another surname) is not ambiguity. Never complete with ambiguous=true because of it.`,
     '- Record each different display name as an alias, in its own call: enrich_contact { "contactId": "<contact ID>", "aliases": ["<name exactly as shown>"] }. Duplicates are ignored by the server.',
     `  ${knownAliases}`,
@@ -383,7 +394,7 @@ function buildBusinessEmailLines(context: ContactWebResearchBriefContext): strin
     "- Budget of this step: at most 3 page visits, 2 registrable domains and about 60 seconds, and no search. Stop at the first address that fits.",
     "- Pages, in this order: the person's own website, if the verified profile links to it, with its contact or about page; then the contact or team page of the employer that the verified profile names.",
     ...(employer
-      ? [`- Employer on record: ${JSON.stringify(employer.name)} (organization ID ${employer.orgId}${employer.domain ? `, domain ${employer.domain}` : ", no domain of its own on record"}). Use it only if the verified profile names it as the current employer.`]
+      ? [`- Employer on record: ${JSON.stringify(withoutPrivateIdentifiers(employer.name) ?? NAME_NOT_KNOWN)} (organization ID ${employer.orgId}${employer.domain ? `, domain ${employer.domain}` : ", no domain of its own on record"}). Use it only if the verified profile names it as the current employer.`]
       : []),
     "- Store an address only when you see it in full on the page and the page gives it as this person's own: call enrich_contact with observedEmails (address, evidenceUrl = that page, evidenceText = the visible sentence). Leave out a shared mailbox such as info@ or sales@, and every address of somebody else. Don't put an address together from parts or from a pattern.",
     "- If a website doesn't open in this session, or asks for a login or a CAPTCHA, skip it: name it in message, not in visitedUrls, emailPagesVisited, blockedUrls or errors, and leave partial as it is.",

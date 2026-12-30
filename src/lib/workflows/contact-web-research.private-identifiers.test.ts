@@ -20,7 +20,7 @@ const DIGITS = "15550100222";
 const EMAIL = "robin@example.com";
 const NO_SEARCH =
   "No search is prepared: this contact has no name, company or public handle that may be searched for.";
-const RULE = "Never put a phone number or an email address of a person, whole or masked, into a web search";
+const RULE = "Never put a person's phone number or email address, whole or masked, into a web search";
 
 function identity(overrides: Partial<Identity>): Identity {
   return {
@@ -35,6 +35,12 @@ function identity(overrides: Partial<Identity>): Identity {
     ...overrides,
   } as Identity;
 }
+
+const TARGET = {
+  targetId: "target-linkedin", platform: "linkedin", source: "default", sessionName: "signals-publish",
+  startUrl: "https://www.linkedin.com/in/current", expectedHandle: "/in/current", verifiedHandle: "/in/current",
+  leaseId: "lease", leaseExpiresAt: 1_800_000_000, preparedAt: 1_799_999_400,
+} as const;
 
 const whatsApp = identity({
   platform: "whatsapp", platformUserId: `${DIGITS}@s.whatsapp.net`, platformHandle: PHONE, platformUrl: `https://wa.me/${DIGITS}`,
@@ -58,11 +64,7 @@ function brief(person: ContactWebResearchBriefContact): string {
     context: {
       contact: person,
       arppMissing: [],
-      researchTarget: {
-        targetId: "target-linkedin", platform: "linkedin", source: "default", sessionName: "signals-publish",
-        startUrl: "https://www.linkedin.com/in/current", expectedHandle: "/in/current", verifiedHandle: "/in/current",
-        leaseId: "lease", leaseExpiresAt: 1_800_000_000, preparedAt: 1_799_999_400,
-      },
+      researchTarget: TARGET,
     },
   });
 }
@@ -170,6 +172,20 @@ describe("the brief of Contact Web Research", () => {
     expectNothingPrivate(text);
   });
 
+  it("has nothing private from any field of a confirmed public account", () => {
+    const confirmed = identity({
+      platform: "x", platformUserId: DIGITS, platformHandle: "RobinSample", platformUrl: `https://x.com/search?q=${DIGITS}`, isPrimary: 1,
+      provenanceKind: "self_declared", provenanceSourceUrl: "https://t.me/robin_private",
+    });
+    const second = identity({ platform: "facebook", platformHandle: DIGITS, platformUrl: "https://www.facebook.com/robin.sample" });
+    const text = brief(contact({ name: `Robin Sample ${PHONE}`, company: `Acme ${EMAIL}`, aliases: [PHONE, EMAIL], identities: [confirmed, second] }));
+    expectNothingPrivate(text);
+    expect(text).toContain("platform: x; URL: https://x.com/RobinSample.");
+    expect(text).toContain('A visible display name that differs from "Robin Sample"');
+    expect(text).toContain("No aliases are stored yet.");
+    expect(text).toContain("handle: not recorded; URL (stored): https://www.facebook.com/robin.sample");
+  });
+
   it("names the page that declared a public account only when research may open it", () => {
     const declaredOn = (provenanceSourceUrl: string) =>
       brief(contact({ identities: [{ ...x, isPrimary: 1, provenanceKind: "self_declared", provenanceSourceUrl }] }));
@@ -183,6 +199,42 @@ describe("the brief of Contact Web Research", () => {
   it("falls back to the handle's own page when the stored address of a public account is private", () => {
     const person = contact({ identities: [{ ...x, platformUrl: `https://x.com/search?q=${DIGITS}` }] });
     expect(resolveContactWebResearchKnownProfileCandidates(person).map(({ url }) => url)).toEqual(["https://x.com/RobinSample"]);
+  });
+
+  it("shows a platform user ID only when it can't be taken for a phone number", () => {
+    const line = (overrides: Partial<Identity>) => brief(contact({ identities: [identity({ platform: "facebook", platformUrl: "https://www.facebook.com/robin.sample", ...overrides })] }));
+    for (const platformUserId of [DIGITS, "+1555****222"]) {
+      expect(line({ platformUserId, platformHandle: platformUserId })).toContain("platform user ID: not recorded; handle: not recorded; URL (stored): https://www.facebook.com/robin.sample");
+    }
+    expect(line({ platformUserId: "robin.sample" })).toContain("platform user ID: robin.sample;");
+    expect(line({ platformUserId: "568879807", platform: "x", platformUrl: "https://x.com/i/user/568879807" })).toContain("platform user ID: 568879807;");
+  });
+
+  it("has a sentence of its own for a confirmed account whose page is left out", () => {
+    const confirmed = { ...x, platformHandle: null, isPrimary: 1, provenanceKind: "self_declared" as const };
+    const leftOut = brief(contact({ identities: [{ ...confirmed, platformUrl: `https://x.com/search?q=${DIGITS}` }] }));
+    expect(leftOut).toContain("URL: not given, because research doesn't open the recorded page.");
+    expect(brief(contact({ identities: [confirmed] }))).toContain("URL: no profile URL recorded.");
+    for (const text of [leftOut, brief(contact({ identities: [confirmed] }))]) {
+      expect(text).toContain("There is no page of this identity to open.");
+      expect(text).not.toContain("Open it and mine it directly");
+    }
+    expect(brief(contact({ identities: [{ ...confirmed, platformHandle: "RobinSample" }] }))).toContain("Open it and mine it directly");
+  });
+
+  it("opens the page of an imported X follower without a name, and prepares no search", () => {
+    const platformUrl = "https://x.com/i/user/568879807";
+    const text = brief(contact({ name: "X user 568879807", company: null, identities: [identity({ platform: "x", platformUserId: "568879807", platformUrl })] }));
+    expect(text).toContain(platformUrl);
+    expect(text).toContain(NO_SEARCH);
+  });
+
+  it("cuts a number out of the employer's name", () => {
+    const text = buildContactWebResearchBriefSection({
+      workflowRunId: "run-743", config: {}, signalsBaseUrl: "http://127.0.0.1:3010",
+      context: { contact: contact(), arppMissing: [], employer: { orgId: "org-1", name: `Acme ${PHONE}`, domain: null }, researchTarget: TARGET },
+    });
+    expect(text).toContain('Employer on record: "Acme" (organization ID org-1');
   });
 
   it("says in one sentence why there is no search", () => {

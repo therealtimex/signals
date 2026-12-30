@@ -1,5 +1,5 @@
 import type { Contact, ContactIdentity, Org } from "@/lib/db/types";
-import { isResearchHandle, withoutPrivateIdentifiers } from "@/lib/privacy/public-research";
+import { isResearchHandle, publicName, withoutPrivateIdentifiers } from "@/lib/privacy/public-research";
 import { buildNetworkSnowballRunConfig, type NetworkSnowballConfig } from "@/lib/workflows/network-snowball";
 
 export function buildSnowballDialogRunConfig(config: NetworkSnowballConfig, orgId?: string) {
@@ -18,7 +18,7 @@ export function contactSnowballSeed({ id, name, identities }: SeedContact): stri
   const isPublic = (identity: SeedContact["identities"][number]) =>
     Boolean(identity.isActive) && isResearchHandle(identity.platform, identity.platformHandle);
   const profile = identities.find((identity) => identity.isPrimary && isPublic(identity)) ?? identities.find(isPublic);
-  return profile ? `@${profile.platformHandle!.replace(/^@/, "")}` : withoutPrivateIdentifiers(name) ?? id;
+  return profile ? `@${profile.platformHandle!.replace(/^@/, "")}` : publicName(name) ?? id;
 }
 
 /** The same on a company's page. */

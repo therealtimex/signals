@@ -1,7 +1,7 @@
 import type { WorkflowTemplate } from "@/lib/db/types";
 import { parseTemplateConfig } from "@/lib/workflows/template-config";
 import { NAME_NOT_KNOWN } from "@/lib/privacy/contact-labels";
-import { RESEARCH_PRIVACY_RULE, withoutPrivateIdentifiers } from "@/lib/privacy/public-research";
+import { publicName, RESEARCH_PRIVACY_RULE } from "@/lib/privacy/public-research";
 import { signalsCliCommand } from "@/lib/signals-pp-cli/command";
 import {
   buildSocialPatrolBriefSection,
@@ -185,7 +185,7 @@ function stripInternalConfigKeys(config: Record<string, unknown>): Record<string
     )
   );
   if (typeof visible.targetContactName === "string") {
-    visible.targetContactName = withoutPrivateIdentifiers(visible.targetContactName) ?? NAME_NOT_KNOWN;
+    visible.targetContactName = publicName(visible.targetContactName) ?? NAME_NOT_KNOWN;
   }
   if (isNetworkSnowballTemplateConfig(visible)) {
     const participantAccess = readNetworkSnowballConfig(visible).participantAccess;

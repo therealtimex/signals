@@ -438,7 +438,7 @@ the person, attach the identity to it with `upsert_contact_identity` instead of 
 
 ## Not exposed via agent-tools
 
-Browser scrape, web search, publish, engage — use RTX terminal agent capabilities (browser session, platform credentials) then write results into Signals via `enrich_contact` / `update_contact`. Never put a person's phone number or email address, whole or masked, into a web search or the address of a page.
+Browser scrape, web search, publish, engage — use RTX terminal agent capabilities (browser session, platform credentials) then write results into Signals via `enrich_contact` / `update_contact`. Never put a person's phone number or email address, whole or masked, into a web search or the address of a page, and don't search for a person's WhatsApp, Telegram or Google account.
 
 **Avatar file upload** — not an agent-tool. Use `scripts/upload-avatar.sh <contactId> <file>` in the skill (wraps `POST /api/media` + `role: avatar` attachment). Do **not** set `file://` or local paths on `identity.avatarUrl`.
 

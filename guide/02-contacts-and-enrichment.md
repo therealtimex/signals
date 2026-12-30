@@ -43,7 +43,7 @@ Scores break down intuitively:
 | 51-80 | Good | Multiple identities linked, most fields populated, tags applied. |
 | 81-100 | Rich | Fully enriched — bio, location, website, multiple platforms, notes. |
 
-The score isn't vanity. It drives agent behavior. The **Enrich Low-Score Contacts** agent specifically targets contacts with sparse or basic scores and fills in the gaps using web search and browser scraping. Agents search for people by name, company and the handles of public profiles, not by phone number or email address.
+The score isn't vanity. It drives agent behavior. The **Enrich Low-Score Contacts** agent specifically targets contacts with sparse or basic scores and fills in the gaps using web search and browser scraping. Signals tells the agents to search for people by name, company and the handles of public profiles, not by phone number or email address.
 
 ## Contact Detail
 
