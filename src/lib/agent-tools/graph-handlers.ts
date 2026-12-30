@@ -11,6 +11,7 @@ import {
   updateOrg,
 } from "@/lib/db/queries/orgs";
 import { getContactById } from "@/lib/db/queries/contacts";
+import { mergedIntoContactId, resolveSurvivingContactId } from "@/lib/contacts/dedupe/merge";
 import { getOrgRelationshipSummary } from "@/lib/db/queries/org-relationships";
 import { listOrgPeople } from "@/lib/db/queries/org-people";
 import {
@@ -318,7 +319,15 @@ export async function handleUnlinkContactFromOrg(
     eq(contactEmployments.contactId, input.contactId),
   )).all();
   if (!rows.length && !isRejection) throw new AgentToolError("NOT_FOUND", "Employment not found");
-  if (!rows.length && !getContactById(input.contactId)) throw new AgentToolError("NOT_FOUND", "Contact not found");
+  if (!rows.length) {
+    const contact = getContactById(input.contactId);
+    if (!contact) throw new AgentToolError("NOT_FOUND", "Contact not found");
+    // The person goes on in the contact that was kept, so an entry on this one would reject nothing.
+    const into = mergedIntoContactId(contact.metadata) && resolveSurvivingContactId(input.contactId);
+    if (into) {
+      throw new AgentToolError("NOT_FOUND", `Contact ${input.contactId} was merged into ${into}; use ${into} instead.`, { contactId: input.contactId, mergedIntoContactId: into });
+    }
+  }
   // One transaction, so that no job goes without its reason.
   db.transaction(() => {
     if (mode === "mark_former") {

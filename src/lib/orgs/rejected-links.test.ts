@@ -255,6 +255,30 @@ describe("a company that was rejected for a person (#747)", () => {
     expect(await readRejected(pair)).toBeUndefined();
   });
 
+  it("a form that only sends a job along doesn't end it either when the company was merged since", async () => {
+    const pair = await rejected();
+    const { id } = createContactEmployment({ ...pair, title: "Adviser", isCurrent: true, scope: "local_only", source: "agent" });
+    const kept = createOrg({ name: "Zenith" }).id;
+    mergeOrgs({ primaryOrgId: kept, secondaryOrgIds: [pair.orgId] });
+    const employments = [{ id, orgId: pair.orgId, orgName: "Acme", title: "Adviser" }, { orgName: "Birch" }];
+    expect((await put(pair.contactId, { employments, updatedVia: "manual" })).status).toBe(200);
+    expect(companies(pair)).toContain("Birch");
+    await call("update_contact", { contactId: pair.contactId, employments: [], includeLocalOnly: true });
+    expect(await readRejected(pair)).toMatchObject([{ orgId: kept, reason: REASON }]);
+  });
+
+  it("a person can change a job at a company that was merged away, when the one that was kept is rejected", async () => {
+    const pair = pairOf();
+    const kept = createOrg({ name: "Zenith" }).id;
+    mergeOrgs({ primaryOrgId: kept, secondaryOrgIds: [pair.orgId] });
+    await call("link_contact_to_org", { ...pair, title: "Adviser" });
+    await reject({ ...pair, orgId: kept });
+    const [{ id }] = listContactEmployments(pair.contactId);
+    const employments = [{ id, orgId: pair.orgId, orgName: "Acme", title: "Chair" }, { orgName: "Birch" }];
+    expect(await (await put(pair.contactId, { employments, updatedVia: "manual" })).json()).not.toHaveProperty("notStored");
+    expect(listContactEmployments(pair.contactId).find((job) => job.id === id)).toMatchObject({ title: "Chair" });
+  });
+
   it("names the pages that mark_former doesn't keep", async () => {
     const pair = pairOf();
     await call("link_contact_to_org", pair);
@@ -366,6 +390,23 @@ describe("a company that was rejected for a person (#747)", () => {
     expect(await readRejected(pair)).toMatchObject([{ orgId: kept, reason: REASON }]);
     await call("enrich_contact", { contactId: pair.contactId, company: "Zenith" });
     expect(companies(pair)).toEqual([]);
+  });
+
+  it("isn't rejected by the id of a contact that was merged away: the answer names the one that was kept", async () => {
+    const pair = pairOf();
+    await observe(pair, PAGE);
+    // Twelve merges in a row.
+    const row = [pair.contactId, ...Array.from({ length: 12 }, () => createContact({ name: "Ida Reed" }).id)];
+    for (let i = 1; i < row.length; i++) mergeContacts({ primaryContactId: row[i]!, secondaryContactIds: [row[i - 1]!] });
+    const kept = row.at(-1)!;
+    const survivor = { ...pair, contactId: kept };
+    for (const contactId of row.slice(0, -1)) {
+      await expect(reject({ ...pair, contactId })).rejects.toMatchObject({ code: "NOT_FOUND", details: { mergedIntoContactId: kept } });
+    }
+    expect(companies(survivor)).toEqual(["Acme"]);
+    await reject(survivor);
+    expect(companies(survivor)).toEqual([]);
+    expect(await readRejected(survivor)).toMatchObject([{ reason: REASON }]);
   });
 
   it("is stored for a new contact with the same name, and possibleDuplicates names the rejection", async () => {
@@ -488,7 +529,7 @@ describe("private entries", () => {
   };
   const READER: (typeof WRITERS)[number] = ["get_contact", ({ contactId }) => call("get_contact", { contactId })];
 
-  it.each([...WRITERS, READER])("the rejection of a private company is followed with the flag: %s without it", async (_name, act) => {
+  it.each([...WRITERS, READER])("the rejection of a private company: the answer of %s", async (_name, act) => {
     const plain = await world({ orgScope: "local_only", act });
     expect(await world({ orgScope: "local_only", reason: REASON, act })).toEqual({ ...plain, removal: expect.any(String) });
   });

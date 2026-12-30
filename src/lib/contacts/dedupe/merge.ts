@@ -250,15 +250,17 @@ export function mergedIntoContactId(metadata: string | null | undefined): string
 }
 
 /**
- * Follow a tombstone chain to the contact that is actually alive.
+ * Follow a tombstone chain to the contact that is actually alive, over any number of merges in a row.
  *
  * Needed because a staged dedup file can name a primary that a *previous* run
  * already merged away; without this, replaying the file would resurrect a
  * tombstone as a merge target.
  */
-export function resolveSurvivingContactId(contactId: string, maxHops = 10): string {
+export function resolveSurvivingContactId(contactId: string, maxHops = Infinity): string {
+  const seen = new Set<string>();
   let current = contactId;
-  for (let hop = 0; hop < maxHops; hop += 1) {
+  while (seen.size < maxHops) {
+    seen.add(current);
     const row = db
       .select({ metadata: contacts.metadata })
       .from(contacts)
@@ -267,6 +269,8 @@ export function resolveSurvivingContactId(contactId: string, maxHops = 10): stri
     if (!row) return current;
     const next = mergedIntoContactId(row.metadata);
     if (!next || next === current) return current;
+    // In a circle nobody is alive, so the answer is the contact that was asked for.
+    if (seen.has(next)) return contactId;
     current = next;
   }
   return current;

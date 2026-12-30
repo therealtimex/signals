@@ -249,9 +249,11 @@ export function leaveOutRejected<T extends JobFields>(
 ): { data: T; left: RejectedField[] } {
   const find = ({ id, orgId, orgName }: Company & { id?: string }) => {
     const company = orgId?.trim() || (orgName?.trim() ? findOrgByName(orgName)?.id : undefined);
-    // The form sends every job: one that was there already is no decision about its company.
-    const isByHand = options.isByHand && !(id && getContactEmploymentById(id)?.orgId === company);
-    return company ? checkRejection({ contactId, orgId: company }, { ...options, isByHand }) : undefined;
+    if (!company) return undefined;
+    // The form sends every job: one that was there already is no decision about its company, and stays.
+    const job = options.isByHand && id ? getContactEmploymentById(id) : undefined;
+    if (job && resolveSurvivingOrgId(job.orgId) === resolveSurvivingOrgId(company)) return undefined;
+    return checkRejection({ contactId, orgId: company }, options);
   };
   const kept = { ...data };
   const left: RejectedField[] = [];

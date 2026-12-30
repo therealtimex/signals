@@ -1344,8 +1344,9 @@ changed, 409 for the conflict. The person's `emailStatus` comes from shared addr
 
 - **What it does.** The jobs are removed as without a reason, and the company is rejected for this person. This works
   without a stored job, too. A shared `works_at` link goes as well, and its title isn't kept; a private one without a
-  job stays. A removal without a `reason`, and `mark_former`, reject nothing. A `reason` without text isn't stored,
-  and `warnings[]` says so. A version of Signals whose tool has no `reason` parameter removes and ignores it.
+  job stays. A removal without a `reason`, and `mark_former`, reject nothing; removing a stored job without a `reason` also ends
+  a rejection from before. A `reason` without text isn't stored, and `warnings[]` says so. A version of Signals whose
+  tool has no `reason` parameter removes and ignores it.
 - **Reading it.** `get_contact` has `rejectedCompanies[]` when there are some: `orgId`, `orgName`, `reason`,
   `evidenceUrls`, `rejectedAt` (unix seconds), `rejectedBy`, `scope` and the removed `jobs`. `list_org_activity` shows
   the reason as the `summary` of the entry. After several rejections the newest reason counts, with the pages of all.
@@ -1377,9 +1378,9 @@ changed, 409 for the conflict. The person's `emailStatus` comes from shared addr
 - **Private entries.** With `scope: "local_only"`, the rejection holds for every call, but the tools give the reason and
   the pages only with `includeLocalOnly: true`. The rejection of a private company is always `local_only`; send
   `includeLocalOnly: true` so that it is followed. `link_contact_to_org` and `create_contact` have no such flag and don't
-  follow it.
-- **Imports.** This version applies the rule to agents and scripts. A contact import, a sync, a mail scan and a merge with a
-  contact that has a job at the company can still add it. While the person has a job there, the rejection doesn't count; with
+  follow it, nor do the two routes above for a script.
+- **Imports.** This version applies the rule to agents and scripts. A contact import, a sync, a mail scan and a merge of
+  contacts or companies can still add it. While the person has a job there, the rejection doesn't count; with
   `includeLocalOnly`, a private job counts, too.
 - The company is known by its id: a rejection follows a renamed or merged company, also when a call has the id
   of the one that was merged away, and a merged contact. A new company with
