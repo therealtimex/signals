@@ -17,6 +17,7 @@ const AUTO_DISMISS_MS = 10_000;
  *
  * It closes itself 10 seconds after it appears, however often the parent
  * renders. Give each new toast its own `key` so it gets its own 10 seconds.
+ * With `stays` it is there until the user closes it.
  */
 export function ActionToast({
   message,
@@ -25,6 +26,7 @@ export function ActionToast({
   onAction,
   onDismiss,
   tone = "success",
+  stays = false,
 }: {
   message: string;
   /** Second line, for something the reader should know about the result. */
@@ -34,13 +36,16 @@ export function ActionToast({
   onAction?: () => void;
   onDismiss: () => void;
   tone?: SignalsMascotToastTone;
+  /** For a message with something to note down, such as line numbers. */
+  stays?: boolean;
 }) {
   const autoDismiss = useEffectEvent(() => onDismiss());
 
   useEffect(() => {
+    if (stays) return;
     const timer = setTimeout(() => autoDismiss(), AUTO_DISMISS_MS);
     return () => clearTimeout(timer);
-  }, []);
+  }, [stays]);
 
   return (
     <div
