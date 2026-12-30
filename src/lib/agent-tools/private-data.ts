@@ -27,6 +27,10 @@ export const PRIVATE_NICHE_NOTE = `Private niches, memberships, companies and jo
 export const PRIVATE_GOAL_MEMBERS_NOTE =
   "Private links and private companies are left out of members, total and counts. Pass includeLocalOnly: true to include them.";
 
+/** In every `upsert_goal` answer that removes members without `includeLocalOnly`, whatever is there. */
+export const PRIVATE_GOAL_MEMBER_REMOVAL_NOTE =
+  "notLinkedMembers names those without a link that this call may remove: a private link would stay. Private properties of a removed link would be deleted with it and aren't shown. A call with includeLocalOnly: true also removes private links, and shows the private properties of what it removes.";
+
 /** In every `audit_contact_evidence` answer without `includeLocalOnly`, whatever is left out. */
 export const PRIVATE_EVIDENCE_NOTE =
   "Private jobs, companies, niches and memberships are left out. Pass includeLocalOnly: true to include them.";

@@ -259,7 +259,12 @@ async function seed() {
     upsert_event: [{ name: "Dinner", sourceUrl: "https://example.com/dinner", scope: "shared", startsAt: 5, endsAt: 6 }],
     upsert_niche: [{ name: word("niche-name"), description: "Tools", scope: "shared" }],
     semantic_search: [{ query: "tea", nodeTypes: ["content"], kind: "body" }],
-    upsert_goal: [{ id: goal.id, currentValue: 1 }],
+    upsert_goal: [
+      { id: goal.id, currentValue: 1 },
+      { id: goal.id, members: [privateOrg.id, org.id].map((id) => ({ type: "org", id, role: "Cook" })) },
+      { id: goal.id, members: [{ type: "contact", id: insider.id, status: "asked", scope: "shared" }] },
+      { id: goal.id, removeMembers: [...[privateOrg.id, org.id].map((id) => ({ type: "org", id })), { type: "contact", id: insider.id }] },
+    ],
     get_contact: [{ contactId: person.id, runId: run.id }],
     record_next_step: [
       { runId: run.id, contactId: person.id, step: "wait", reason: "Nothing new", lookAgainWhen: "They post" },
