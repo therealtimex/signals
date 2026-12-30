@@ -370,7 +370,7 @@ describe("what create_contact answers", () => {
     expect(getContactById(id)).toMatchObject({ name: "Alice Hill", firstName: "Alice", lastName: "Hill" });
   });
 
-  it("naming a private address of a contact found by its platform account completes no name, and is answered like an unknown address", async () => {
+  it("which addresses in a call complete the short name of a contact found by its platform account", async () => {
     const { id } = createContact({ name: "Hill" });
     createIdentity({ contactId: id, platform: "x", platformUserId: "alice", platformHandle: "alice" });
     createContactChannel({ contactId: id, channelType: "email", value: HOME, scope: "local_only", source: "test" });
@@ -407,7 +407,7 @@ describe("what create_contact answers", () => {
     expect(await create({ name: "Alice Hill", email: HOME, ...byAccount[0] })).toMatchObject({ id, name: "Alice Hill" });
   });
 
-  it("a short name is completed when somebody else has the address only as a private one, so the answer says nothing about it", async () => {
+  it("whose address counts when somebody else has the full name", async () => {
     const { id } = createContact({ name: "Hill", email: HOME });
     createIdentity({ contactId: id, platform: "x", platformUserId: "alice", platformHandle: "alice" });
     createContactChannel({ contactId: createContact({ name: "Alice Hill" }).id, channelType: "email", value: HOME, scope: "local_only", source: "test" });

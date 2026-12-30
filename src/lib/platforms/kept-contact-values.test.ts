@@ -403,7 +403,7 @@ describe.each(WAYS)("$way: what was decided here stays", ({ bring, hasPhone }) =
     expect(jobs()).toEqual([`Birch, ${title} *`]);
   });
 
-  it("a private former job says nothing about a card with only a title", async () => {
+  it("which former jobs count for a card with only a title", async () => {
     await bring(A);
     createContactEmployment({ contactId: ida(), orgId: current().orgId, title: "CTO", isCurrent: false, scope: "local_only", source: "test" });
     await bring(card(undefined, "CTO"));

@@ -147,7 +147,7 @@ export function OrgPicker({
     <div ref={containerRef} className="grid gap-2">
       <Label htmlFor={id}>{label}</Label>
       <div className="relative">
-        <Building2 className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+        <Building2 className="pointer-events-none absolute left-3 top-4.5 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
         <Input
           id={id}
           value={query}
@@ -195,13 +195,15 @@ export function OrgPicker({
             type="button"
             variant="ghost"
             size="icon"
-            className="absolute right-1 top-1/2 h-7 w-7 -translate-y-1/2"
+            className="absolute right-1 top-4.5 h-7 w-7 -translate-y-1/2"
             onClick={clearSelection}
             aria-label="Clear organization"
           >
             <X className="h-4 w-4" />
           </Button>
         ) : null}
+        {/* Above the list, which stays open. */}
+        {error ? <p role="alert" className="mt-2 text-sm text-destructive">{error}</p> : null}
         {open ? (
           <div
             id={listId}
@@ -258,7 +260,6 @@ export function OrgPicker({
           </div>
         ) : null}
       </div>
-      {error ? <p className="text-sm text-destructive">{error}</p> : null}
     </div>
   );
 }

@@ -121,6 +121,9 @@ describe("the company of a role", () => {
     await click("Create “Birch”");
     await act(async () => answerCreate(500, { error: "Refused" }));
     expect([missing, document.body.textContent!.includes("Refused")]).toEqual([ASKS, true]);
+    // The list stays open and lies over what comes after the field, so the message stands above it. A screen reader hears it.
+    const [message, list] = ['[role="alert"]', '[role="listbox"]'].map((what) => document.querySelector(what)!);
+    expect([message!.textContent, message!.nextElementSibling === list]).toEqual(["Refused", true]);
   });
 
   it.each<[string, () => void]>([["no answer", () => loseCreate()], ["status 502", () => answerCreate(502, {})]])(
