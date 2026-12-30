@@ -89,7 +89,7 @@ const SEARCH_ENGINE = new RegExp(`^(?:${[
   String.raw`(?:[a-z0-9-]+\.)*(?:bing\.com|duckduckgo\.com|search\.brave\.com|search\.yahoo\.com|qwant\.com|search\.naver\.com)`,
   String.raw`(?:(?:www|m)\.)?baidu\.com`,
 ].join("|")})$`);
-const SEARCH_PAGE = /[/?&]search(?:_query)?(?:[/?=&]|$)/i;
+const SEARCH_PAGE = /[/?&]search(?:_query)?(?:[/?=&#]|$)/i;
 const MESSENGER_HOSTS = [...IDENTITY_PLATFORM_HOSTS.whatsapp, ...IDENTITY_PLATFORM_HOSTS.telegram];
 
 /** A search engine, the search of any site, a login or CAPTCHA page on the way to one, or a messenger's page for a number. */
@@ -146,7 +146,7 @@ export function cutPrivateSearches<T>(report: T, values: PrivateValues): { repor
     const names = new Map<string, number>();
     return Object.fromEntries(Object.entries(value).map(([key, entry]) => {
       const name = cutText(key, /^https?:/i.test(key), false);
-      // Two names can become the same: the second one gets a number, so that no entry is lost.
+      // Two names can become the same: the second one gets a number, which normally keeps both entries.
       const count = (names.get(name) ?? 0) + 1;
       names.set(name, count);
       return [count === 1 ? name : `${name} (${count})`, cut(entry, ADDRESS_FIELDS.has(key), isOpened || OPENED_FIELDS.has(key))];

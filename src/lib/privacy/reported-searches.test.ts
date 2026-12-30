@@ -18,7 +18,7 @@ describe("cutPrivateSearches (#743)", () => {
     "https://www.google.com/search?q=+1+555+010+0222&hl=en", "https://www.google.com/search?q=+1 555 010 0222", 'https://www.google.com/search?q="Robin Sample" (555) 010-0222 "Acme"', "https://www.google.com/search?q=Robin Sample robin@example.com&hl=en", "https://google.co.uk/search?q=robin@example.com",
     "https://duckduckgo.com/?q=robin%40example.com", "https://www.bing.com/search?q=15550100222", "https://search.brave.com/search?q=15550100222",
     "https://www.baidu.com/s?wd=15550100222", "https://www.qwant.com/?q=15550100222", "https://search.naver.com/search.naver?query=15550100222", "https://google.com/?q=15550100222", "https://news.google.com/?q=15550100222",
-    "https://x.com/search?q=15550100222", "https://www.linkedin.com/search/results/people/?keywords=robin%40example.com",
+    "https://acme.example/search#q=15550100222", "https://x.com/search?q=15550100222", "https://www.linkedin.com/search/results/people/?keywords=robin%40example.com",
     "https://www.youtube.com/results?search_query=15550100222", "https://wa.me/15550100222", "https://api.whatsapp.com/send?phone=15550100222",
     `https://www.google.com/sorry/index?continue=${encodeURIComponent(google("+1 555 010 0222"))}`,
     `https://consent.google.com/ml?continue=${encodeURIComponent(google("robin@example.com"))}`,

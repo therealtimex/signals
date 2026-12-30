@@ -102,6 +102,28 @@ describe("a reported search with the contact's own number or address", () => {
     expect((await report(runId, person.id, { visitedUrls: [search("15550100222")] })).errors).toEqual([CODE]);
   });
 
+  it.each(["robin+news@example.com", "Robin <robin+news@example.com>"])("reads the address in the name %s", async (name) => {
+    const { person, runId } = setup(name);
+
+    const { run, errors } = await report(runId, person.id, { visitedUrls: [search("robin+news@example.com")] });
+
+    expect(errors).toEqual([CODE]);
+    expect(run.result).not.toContain("news");
+  });
+
+  it("takes the value out of the names of the report's own entries", async () => {
+    const { person, runId } = setup();
+    createContactChannel({ contactId: person.id, channelType: "phone", value: "+15550100222", source: "test" });
+    createContactChannel({ contactId: person.id, channelType: "email", value: "robin@example.com", source: "test" });
+
+    const { run, everything } = await report(runId, person.id, {
+      visitedUrls: [PROFILE], "https://www.google.com/search?q=15550100222": "3 results", "mailto:robin@example.com": "found", note: "kept",
+    });
+
+    expect(JSON.parse(run.result!)).toMatchObject({ "https://www.google.com/search?q=removed": "3 results", "mailto:removed": "found", note: "kept", visitedUrls: [PROFILE] });
+    expect(everything).not.toMatch(VALUE);
+  });
+
   it("notices it in the address of a CAPTCHA page, and in an error that the agent wrote", async () => {
     const { person, runId } = setup("+1 555 010 0222");
     const captcha = `https://www.google.com/sorry/index?continue=${encodeURIComponent(search("+1 555 010 0222"))}`;
