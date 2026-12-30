@@ -163,14 +163,15 @@ export function AddContactDialog({
       ...(channels.length > 0 ? { channels } : {}),
       ...(employments.length > 0 ? { employments } : {}),
     };
-    // Two people can have one name, so only a contact with the same data is the same one. What was typed and taken out again doesn't count.
-    const typed = Object.entries(contact).filter(([, value]) => value !== "").sort();
-    const picture = pendingAvatar && [pendingAvatar.name, pendingAvatar.size, pendingAvatar.lastModified];
-    const save = startSave(`new contact ${JSON.stringify([typed, picture])}`);
+    // Two people can have one name, so only a contact with the same data is the same one. What was typed and taken out again doesn't count; tags are an empty list then.
+    const typed = Object.entries(contact).filter(([field, value]) => value !== "" && (field !== "tags" || value !== "[]")).sort();
+    // Two pictures can have one name, size and time, so with a picture no contact counts as the same.
+    const save = pendingAvatar ? undefined : startSave(`new contact ${JSON.stringify(typed)}`);
     const { id, refusal } = await sendContact(contact);
     if (refusal === undefined) news.current = id === undefined ? "unsure" : "created";
-    if (id !== undefined) settleLateNotices(save);
+    if (id !== undefined && save) settleLateNotices(save);
     let pictureError: string | undefined;
+    const pictureSave = startSave(`picture of ${id}`);
     if (id !== undefined && pendingAvatar) {
       pictureError = await storePicture(id, pendingAvatar);
       // Again, because the page can have been loaded without the picture meanwhile. A refusal stays open, and Signals can stop until it is closed.
@@ -179,7 +180,7 @@ export function AddContactDialog({
     if (formNumber.current !== savedForm) {
       const about = `New contact ${data.name}`;
       if (id === undefined) addLateNotice({ about, text: refusal ?? NO_ANSWER, save: refusal ? save : undefined });
-      else if (pictureError !== undefined) addLateNotice({ about, text: pictureError, contactId: id });
+      else if (pictureError !== undefined) addLateNotice({ about, text: pictureError, contactId: id, save: pictureSave });
       void announceNews();
       return;
     }

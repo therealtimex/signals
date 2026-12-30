@@ -6,6 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { ContactDetailClient } from "@/app/dashboard/contacts/[id]/contact-detail-client";
 import DashboardLayout from "@/app/dashboard/layout";
 import { AddContactDialog } from "@/components/add-contact-dialog";
+import { ContactAvatarUpload } from "@/components/contact-avatar-upload";
 import { ContactChannelsSection } from "@/components/contact-channels-section";
 import { IdentitiesSection } from "@/components/identities-section";
 import { createContactChannel, listContactChannels } from "@/lib/db/queries/contact-channels";
@@ -62,9 +63,9 @@ describe("a save whose form was closed before the answer came", () => {
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")!.set!.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  const choosePicture = () => act(async () => {
+  const choosePicture = (content = "a") => act(async () => {
     const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
-    Object.defineProperty(input, "files", { value: [new File(["a"], "a.png", { type: "image/png" })] });
+    Object.defineProperty(input, "files", { value: [new File([content], "a.png", { type: "image/png", lastModified: 123 })] });
     input.dispatchEvent(new Event("change", { bubbles: true }));
   });
   async function saveContact(withPicture = false) {
@@ -436,9 +437,10 @@ describe("a save whose form was closed before the answer came", () => {
     expect(notices()).toEqual([]);
   });
 
-  async function sendNew(fields: [string, string][]) {
+  async function sendNew(fields: [string, string][], picture?: string) {
     await click("Add Contact");
     for (const [field, value] of fields) await type(`#${field}`, value);
+    if (picture) await choosePicture(picture);
     await click("Save Contact");
     await click("Cancel");
   }
@@ -455,8 +457,8 @@ describe("a save whose form was closed before the answer came", () => {
       await reply(() => answer(201, { id: "contact-123" }));
       expect(notices()).toEqual(refused);
     }
-    // In another order, and with a field that was typed and taken out again.
-    await sendNew([["location", "Rome"], ["website", "x"], ["website", ""], ["firstName", "Ida"]]);
+    // In another order, and with a field and a tag that were typed and taken out again.
+    await sendNew([["location", "Rome"], ["website", "x"], ["website", ""], ["tags", "a"], ["tags", ""], ["firstName", "Ida"]]);
     await reply(() => answer(201, { id: "contact-456" }));
     expect(notices()).toEqual([]);
   });
@@ -474,6 +476,87 @@ describe("a save whose form was closed before the answer came", () => {
     await reply(() => answer(201, { id: "contact-456" }));
     await reply(lost, -2);
     expect(notices()).toEqual([`New contact Ida: ${NO_ANSWER}`]);
+  });
+
+  it.each<[string, () => Promise<void>, () => Promise<void>]>([
+    ["a text of two brackets, then without it", () => sendNew([...IDA, ["bio", "[]"]]), () => sendNew(IDA)],
+    ["a picture, then another one with the same name, size and time", () => sendNew(IDA, "a"), () => sendNew(IDA, "b")],
+    ["a picture, then without one", () => sendNew(IDA, "a"), () => sendNew(IDA)],
+    ["no picture, then one", () => sendNew(IDA), () => sendNew(IDA, "a")],
+  ])("a refused new contact with %s: the notice stays, whichever is answered first", async (_what, first, second) => {
+    await show(createElement(AddContactDialog));
+    for (const isLaterFirst of [true, false]) {
+      await first();
+      await second();
+      const at = settle.length;
+      const answers = [() => settle[at - 1]!(() => answer(201, { id: "contact-123" })), () => settle[at - 2]!(TOO_LONG)];
+      for (const give of isLaterFirst ? answers : answers.reverse()) await act(async () => give());
+      // The picture of the one that is saved, if it has one.
+      for (const how of [() => answer(201, { id: "asset-1" }), SAVED]) if (settle.length > at) await reply(how);
+      expect(notices()).toEqual(["New contact Ida: Could not save the contact: Too long"]);
+      await click("Dismiss");
+    }
+  });
+
+  it("Set as primary: the button takes away the notice on an edit that lacked only this", async () => {
+    const { id } = createContact({ name: "Ida Reed", email: "ida@example.com" });
+    for (const value of ["home@example.com", "work@example.com"]) createContactChannel({ contactId: id, channelType: "email", value, source: "test" });
+    await show(createElement(ContactChannelsSection, { contactId: id, contactName: "Ida Reed", channels: listContactChannels(id) }));
+    const sent = () => JSON.parse((fetchMock.mock.calls.at(-1) as [string, RequestInit])[1].body as string) as unknown;
+    const row = (value: string) => [...document.querySelectorAll("li")].find((one) => one.textContent!.includes(value))!;
+    const setAsPrimary = (value: string) => act(async () => [...row(value).querySelectorAll("button")].find((one) => one.textContent!.trim() === "Set as primary")!.click());
+    const refuse = async (from: string, to?: string) => {
+      await click(`Edit ${from}`);
+      if (to) await type('input[id$="-value"]', to);
+      await act(async () => document.querySelector<HTMLButtonElement>('[role="dialog"] [role="switch"]')!.click());
+      await act(async () => document.querySelector("form")!.requestSubmit());
+      expect(sent()).toEqual({ ...(to ? { value: to } : {}), isPrimary: true });
+      await click("Cancel");
+      await reply(TOO_LONG);
+    };
+    await refuse("home@example.com");
+    const home = [expect.stringContaining("home@example.com")];
+    await setAsPrimary("work@example.com");
+    await reply(SAVED);
+    expect(notices()).toEqual(home);
+    await setAsPrimary("home@example.com");
+    await reply(TOO_LONG);
+    expect(notices()).toEqual(home);
+    await setAsPrimary("home@example.com");
+    expect(sent()).toEqual({ isPrimary: true });
+    await reply(SAVED);
+    expect(notices()).toEqual([]);
+
+    // The address itself is still missing then.
+    await refuse("home@example.com", "home@example.org");
+    await setAsPrimary("home@example.com");
+    await reply(SAVED);
+    expect(notices()).toEqual([expect.stringContaining("home@example.org")]);
+  });
+
+  it("a picture that wasn't stored is named until one is stored on the page of the contact", async () => {
+    await saveContact(true);
+    await click("Cancel");
+    await reply(() => answer(201, { id: "contact-123" }));
+    await reply(() => answer(413, { error: "The file is too large" }));
+    expect(notices()).toHaveLength(1);
+    const onPageOf = async (contactId: string) => {
+      await show(createElement(ContactAvatarUpload, { key: contactId, contactId, currentAvatarUrl: null, name: "Ida" }));
+      await choosePicture();
+    };
+    await onPageOf("contact-456");
+    await reply(() => answer(201, { id: "asset-1" }));
+    await reply(() => answer(201, {}));
+    expect(notices()).toHaveLength(1);
+    await onPageOf("contact-123");
+    await reply(() => answer(413, { error: "The file is too large" }));
+    expect(notices()).toHaveLength(1);
+    await onPageOf("contact-456");
+    await onPageOf("contact-123");
+    await reply(() => answer(201, { id: "asset-2" }));
+    expect(notices()).toHaveLength(1);
+    await reply(() => answer(201, {}));
+    expect(notices()).toEqual([]);
   });
 
   it("the saved change of another address, or another new address or account, leaves the notice", async () => {

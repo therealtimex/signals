@@ -14,6 +14,7 @@ import {
   channelTypeLabels,
 } from "@/lib/contact-channel-draft";
 import type { ContactChannel } from "@/lib/db/types";
+import { settleLateNotices, startSave } from "@/lib/late-notices";
 
 interface ContactChannelsSectionProps {
   contactId: string;
@@ -108,16 +109,20 @@ export function ContactChannelsSection({ contactId, contactName, channels }: Con
     init: RequestInit,
     failure: string,
     afterSuccess: FocusTarget,
+    fields: readonly string[] = [],
   ) {
     if (busyId) return;
     setBusyId(channel.id);
     setActionError(null);
+    // As in the dialog: the notice on a refused edit goes once what it lacks is stored.
+    const save = startSave(`channel ${channel.id}`, fields);
     try {
       const res = await fetch(`/api/contacts/${contactId}/channels/${channel.id}`, init);
       if (!res.ok) {
         setActionError(failure);
         return;
       }
+      settleLateNotices(save);
       focusTarget(afterSuccess);
       pendingFocus.current = afterSuccess;
       router.refresh();
@@ -139,6 +144,7 @@ export function ContactChannelsSection({ contactId, contactName, channels }: Con
       `Could not make ${channel.value} primary. Try again.`,
       // The button disappears once the row is primary; keep the user on that row.
       { kind: "edit", channelId: channel.id },
+      ["isPrimary"],
     );
   }
 
