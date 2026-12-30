@@ -1,5 +1,6 @@
 import { greetingName } from "@/lib/contacts/greeting-name";
 import { stripSeenPostCitations } from "@/lib/persona/citations";
+import { isResearchHandle, withoutPrivateIdentifiers } from "@/lib/privacy/public-research";
 import {
   RELATIONSHIP_GOAL_LABELS,
   type RelationshipGoal,
@@ -421,6 +422,8 @@ export function generateGoalTactic(
   const readiness = computeGoalTacticReadiness(contact, persona, goal);
   const name = greetingName(contact) ?? "this contact";
   const handle = contact.platformHandle ? `@${contact.platformHandle.replace(/^@/, "")}` : name;
+  // The agent looks for the person's posts with these, so it gets public handles only (#743).
+  const hasPublicHandle = isResearchHandle((contact.platform || "x").toLowerCase(), contact.platformHandle);
   const company = known(contact.company);
   const role = known(contact.title) || known(persona?.archetype);
   const tone = known(persona?.tone) || "thoughtful and authentic";
@@ -472,9 +475,9 @@ export function generateGoalTactic(
     ({ interactionType, direction: "outbound", platform: platformTarget, ...extra });
 
   const contactData = (extra: Record<string, unknown> = {}) => contactDataBlock({
-    name,
-    handle: contact.platformHandle ? handle : undefined,
-    company: company ?? undefined,
+    name: withoutPrivateIdentifiers(name) ?? undefined,
+    handle: hasPublicHandle ? handle : undefined,
+    company: withoutPrivateIdentifiers(company) ?? undefined,
     tone,
     topics: interests.length > 0 ? interests.slice(0, 3) : undefined,
     conversionTrigger: trigger ?? undefined,

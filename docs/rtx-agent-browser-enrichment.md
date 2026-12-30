@@ -56,6 +56,13 @@ and experience). It is identity-first: an existing primary profile URL is opened
 Otherwise the generated brief provides a deterministic primary query and one quoted LinkedIn
 refinement.
 
+The queries and the list of pages use names, companies, titles and places, and the handles and pages
+of profiles on X, LinkedIn, Substack, Instagram, Facebook, Threads, TikTok, YouTube and Bluesky
+(`RESEARCH_PLATFORMS` in `src/lib/privacy/public-research.ts`; a new platform stays out until it is
+added there). A phone number, also a masked one, and an email address are cut out of a text, and a
+handle or page that has one is left out (#743). Without a name, a company or such a handle the brief
+has no query, and says so.
+
 Before opening any result, the agent must snapshot the SERP and write
 `workflow-runs/{runId}/serp-candidates.json`. Signals owns the scoring rules: LinkedIn `/in/`
 `+100`, X profile `+80`, matching company domain `+70`, Crunchbase person `+50`,

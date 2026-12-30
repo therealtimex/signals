@@ -41,7 +41,7 @@ import {
  * Bump this when seed template prompts change to trigger updates on existing installs, and add the
  * new version to seed-templates.version.test.ts, which fails when only one of the two changes.
  */
-export const SEED_VERSION = 49;
+export const SEED_VERSION = 50;
 
 /** The seed version that switched nurture's approval on for installs that had it off (#414). */
 const NURTURE_APPROVAL_SEED_VERSION = 30;
@@ -80,7 +80,7 @@ export const SEED_TEMPLATES: TemplateSeed[] = [
 ## Contract
 1. Read config.contactId and call get_contact, then get_contact_arpp with visibility=internal before browsing.
 2. Note signals.conformance and the v2 ARPP gaps: sameAs, biography/headline, and experience. A non-empty experience list is a gap signal only; it does not mean the verified LinkedIn career history has been mined.
-3. Identity-first: open an existing profileUrl or primary identity URL before Google. Search only if direct evidence fails or identity remains unlinked.
+3. Identity-first: open the known profiles that the brief lists before Google. Search only if direct evidence fails or identity remains unlinked, with the brief's queries or a full name you verified. Never search for a phone number or an email address, also not for one that get_contact shows.
 4. Use only the brief's exact Session name and attach with agent-browser to its already-running remoteDebugPort. Never create, start, stop, delete, or substitute a browser profile. Hop 0a opens the pre-filled Google URL in that attached session. Do not use Signals in-process Serper or Tavily.
 5. Hop 0b: snapshot the SERP, extract visible result and AI Overview cited URLs, write a scored workflow-runs/{runId}/serp-candidates.json candidate list, and apply the brief's deterministic URL and text scores before opening profiles.
 6. Hop 1: visit only candidates with totalScore >= 60, never mechanical SERP positions. Prefer LinkedIn /in/ or X and call upsert_contact_identity only after name plus company/role evidence confirms the same human. The one exception is the primary identity when the brief's "Primary identity provenance" section says self_declared or agent_verified: follow that section, treat a differing display name as an alias, not as ambiguity.
@@ -233,7 +233,7 @@ For each contact provided, search the web to find missing information:
 
 ## Process
 1. Review each contact's current data to identify gaps
-2. Search for the person by name + any known details (company, handle)
+2. Search for the person by name + known details (company, handle of a public profile). Never search for a phone number or an email address; skip a contact that has nothing else
 3. Fetch relevant profile pages (LinkedIn, company website, etc.)
 4. Use enrich_contact to fill in missing fields (including avatarUrl)
 5. Report progress after each contact
@@ -256,7 +256,7 @@ For each contact provided, search the web to find missing information:
 Find email addresses for contacts that don't have one.
 
 ## Process
-1. For each contact, search for their name + company + "email"
+1. For each contact, search for their name + company + "email". Never search for a phone number or an email address; skip a contact whose name is only one of them
 2. Look for email patterns on company websites (e.g., first.last@company.com)
 3. Check professional profiles for contact information
 4. Use enrich_contact to add found emails
