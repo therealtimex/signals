@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { parseLinkedInCsv, importLinkedInCsv } from "@/lib/platforms/linkedin/csv-import";
+import { readLinkedInCsv, importLinkedInCsv } from "@/lib/platforms/linkedin/csv-import";
 import {
   getImportKind,
   readConnectionsCsv,
@@ -31,7 +31,7 @@ export async function POST(req: NextRequest) {
     }
 
     const text = await readConnectionsCsv(file, kind);
-    const rows = parseLinkedInCsv(text);
+    const { rows, linesWithoutName } = readLinkedInCsv(text);
 
     if (rows.length === 0) {
       throw new Error(
@@ -46,7 +46,10 @@ export async function POST(req: NextRequest) {
       fileName: file.name,
       startedAt,
       totalRows: rows.length,
-    }, (runId) => importLinkedInCsv(rows, runId));
+    }, (runId) => ({
+      ...importLinkedInCsv(rows, runId),
+      ...(linesWithoutName.length > 0 ? { linesWithoutName } : {}),
+    }));
 
     return NextResponse.json({
       success: true,

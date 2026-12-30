@@ -22,8 +22,18 @@ export function importFailedEntirely(result: ImportCounts): boolean {
   return result.failed > 0 && result.added + result.updated === 0;
 }
 
+const LINES_SHOWN = 10;
+
+/** Which rows of the file were left out because they have no name. */
+function withoutNameNote(lines: number[] = []): string | undefined {
+  if (lines.length === 0) return undefined;
+  const more = lines.length > LINES_SHOWN ? ` and ${lines.length - LINES_SHOWN} more` : "";
+  const shown = lines.slice(0, LINES_SHOWN).join(", ");
+  return `Rows left out because they have no name: ${lines.length} (${lines.length === 1 ? "line" : "lines"} ${shown}${more}).`;
+}
+
 /** "Imported contacts.csv: 3 added, 0 updated, 0 skipped", with the failed rows when there are any. */
-export function importResultMessage(result: ImportCounts & Pick<SyncResult, "unclear" | "addedWithKnownAddress" | "rejectedCompanies"> & { fileName: string }): string {
+export function importResultMessage(result: ImportCounts & Pick<SyncResult, "unclear" | "addedWithKnownAddress" | "rejectedCompanies" | "linesWithoutName"> & { fileName: string }): string {
   const counts = [
     `${result.added} added`,
     `${result.updated} updated`,
@@ -33,7 +43,7 @@ export function importResultMessage(result: ImportCounts & Pick<SyncResult, "unc
   const message = importFailedEntirely(result)
     ? `Import failed. ${result.fileName}: ${counts}`
     : `Imported ${result.fileName}: ${counts}`;
-  const notes = sharedAddressNotes(result);
+  const notes = [sharedAddressNotes(result), withoutNameNote(result.linesWithoutName)].filter(Boolean).join(" ");
   return notes ? `${message}. ${notes}` : message;
 }
 

@@ -539,6 +539,17 @@ identity columns, a row can carry:
   `{contactId, outcome, action}`. `contactId` is null for a skipped row (a conflict or an archived
   owner) and for a row that failed before reaching a contact. In a dry run, a contact the file will
   create is `"row:<n>"`. Keys must be unique.
+- **Rows without a name** aren't sent to Signals and don't stop the others (#743). `rows` has each of them with
+  `outcome: "no_name"`, `action: "skip"` and a `reason`, `rowsWithoutName` counts them (`skipped` doesn't, nor do `total` and
+  `wouldSkip` in `reconcile`), and one entry in `notes` says where they are. Nothing else in such a row is checked.
+  - **CSV:** they come behind the other rows, which are numbered without them. So count only the rows with a name when you look
+    somebody up in `mapping` by number, or give the rows a `key`. `line` says for each row where it starts in the file.
+  - **JSON:** the row number is the place in the array. A file in which no row has a name is refused with exit 2.
+  - In `mapping` they have `contactId: null`, under their `key`, else their number. If a row with a name has the same one,
+    only that row is there.
+  - An empty line, or a CSV row in which every cell is empty, isn't a row and isn't reported.
+- **When the import stops** because the run given with `--workflow-run-id` can't be updated (exit 5), the rows after that place
+  are in `rows` and `mapping` with `outcome: "not_reached"`. Nothing was sent for them.
 - **Size.** One invocation takes up to 5,000 rows (a CLI guardrail; the server has no matching
   limit) and sends them in `--batch-size` chunks of up to 50. Without `--dedupe`, rows report
   `outcome: "unchecked"`.

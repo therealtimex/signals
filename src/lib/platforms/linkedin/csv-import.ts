@@ -44,12 +44,21 @@ export interface LinkedInCsvRow {
  * Position does. Handles an optional BOM and empty trailing lines.
  */
 export function parseLinkedInCsv(text: string): LinkedInCsvRow[] {
+  return readLinkedInCsv(text).rows;
+}
+
+/** The rows, and the lines of the file with a row that has something in it, but no name. */
+export function readLinkedInCsv(text: string): { rows: LinkedInCsvRow[]; linesWithoutName: number[] } {
   // Whitespace-only lines are skipped, as when this read the file line by line.
   const records: string[][] = [];
-  for (const { fields } of parseCsv(text).records) {
-    if (fields.length > 1 || fields[0].trim().length > 0) records.push(fields);
+  const lines: number[] = [];
+  for (const { fields, line } of parseCsv(text).records) {
+    if (fields.length === 1 && fields[0].trim().length === 0) continue;
+    records.push(fields);
+    lines.push(line);
   }
-  if (records.length < 2) return []; // Need at least header + one data row
+  const linesWithoutName: number[] = [];
+  if (records.length < 2) return { rows: [], linesWithoutName }; // Need at least header + one data row
 
   // LinkedIn CSVs may have a "Notes:" preamble before the actual header.
   // Scan for the real header line containing "First Name".
@@ -88,8 +97,11 @@ export function parseLinkedInCsv(text: string): LinkedInCsvRow[] {
     const firstName = (fields[firstNameIdx] ?? "").trim();
     const lastName = (fields[lastNameIdx] ?? "").trim();
 
-    // Skip rows with no name (LinkedIn CSVs sometimes have empty trailing rows)
-    if (!firstName && !lastName) continue;
+    // Skip rows with no name. LinkedIn CSVs sometimes have empty trailing rows: they are no rows at all.
+    if (!firstName && !lastName) {
+      if (fields.some((value) => value.trim())) linesWithoutName.push(lines[i]);
+      continue;
+    }
 
     rows.push({
       firstName,
@@ -102,7 +114,7 @@ export function parseLinkedInCsv(text: string): LinkedInCsvRow[] {
     });
   }
 
-  return rows;
+  return { rows, linesWithoutName };
 }
 
 /**

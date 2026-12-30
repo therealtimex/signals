@@ -276,19 +276,32 @@ func applyRowIdentities(row *contactRow, identities []rowIdentity) error {
 }
 
 // assignRowKeys gives every row its rowKey (its own `key`, else its 1-based row number) and
-// rejects duplicates, since the result's mapping is keyed by it.
+// rejects duplicates, since the result's mapping is keyed by it. A row without a name gets the key
+// only when no other row has it, and never makes one a duplicate.
 func assignRowKeys(rows []contactRow) error {
 	seen := make(map[string]int, len(rows))
-	for index := range rows {
-		key := rows[index].Key
-		if key == "" {
-			key = strconv.Itoa(index + 1)
+	keyOf := func(index int) string {
+		if rows[index].Key != "" {
+			return rows[index].Key
 		}
+		return strconv.Itoa(index + 1)
+	}
+	for index := range rows {
+		if rows[index].WithoutName != "" {
+			continue
+		}
+		key := keyOf(index)
 		if first, exists := seen[key]; exists {
 			return usageErr(fmt.Errorf("rows %d and %d share row key %q; keys must be unique", first, index+1, key))
 		}
 		seen[key] = index + 1
 		rows[index].RowKey = key
+	}
+	for index := range rows {
+		if _, exists := seen[keyOf(index)]; !exists {
+			seen[keyOf(index)] = index + 1
+			rows[index].RowKey = keyOf(index)
+		}
 	}
 	return nil
 }

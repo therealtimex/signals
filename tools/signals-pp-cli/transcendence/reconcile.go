@@ -29,6 +29,8 @@ type reconcileSummary struct {
 	NotesNotStored int `json:"notesNotStored,omitempty"`
 	// Notes says what this preview couldn't find out.
 	Notes []string `json:"notes,omitempty"`
+	// RowsWithoutName counts the rows that name nobody. Total and WouldSkip leave them out.
+	RowsWithoutName int `json:"rowsWithoutName,omitempty"`
 	// IdentitiesRejected counts identities dropped as import would drop them (#569).
 	IdentitiesRejected int         `json:"identitiesRejected,omitempty"`
 	Rows               []rowReport `json:"rows"`
@@ -109,11 +111,16 @@ func newReconcileCmd(flags *rootFlags) *cobra.Command {
 
 			summary := reconcileSummary{
 				Success: true,
-				Total:   len(rows),
 				Rows:    make([]rowReport, 0, len(rows)),
 			}
 
 			for index, row := range rows {
+				if row.WithoutName != "" {
+					summary.RowsWithoutName++
+					summary.Rows = append(summary.Rows, leftOutReport(index+1, row, rowOutcomeNoName, row.WithoutName))
+					continue
+				}
+				summary.Total++
 				match, err := classifyContactRow(row, invoke)
 				if err != nil {
 					return classifyAPIError(err, flags)
@@ -150,7 +157,7 @@ func newReconcileCmd(flags *rootFlags) *cobra.Command {
 				}
 			}
 
-			summary.Notes = takesNotes.addReason(summary.Notes)
+			summary.Notes = addWithoutNameNote(takesNotes.addReason(summary.Notes), rows)
 			payload, err := json.Marshal(summary)
 			if err != nil {
 				return err
