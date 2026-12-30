@@ -522,6 +522,26 @@ describe("AddContactDialog", () => {
     }
   });
 
+  it("a company that is still being created when its form closes doesn't come into the next form", async () => {
+    let created = (_org: unknown) => {};
+    fetchMock.mockImplementation((url: string, init?: RequestInit) =>
+      url === "/api/orgs" && init?.method === "POST" ? new Promise((resolve) => { created = (org) => resolve(answer(201, org)); })
+        : Promise.resolve(url.startsWith("/api/orgs") ? answer(200, { data: [] }) : answer(201, { id: "contact-123" })));
+    await fillIn(vi.fn());
+    for (const add of ["Add Role", "Add Role"]) await clickButton(add);
+    await typeIn("#employment-row-1-title", "CEO");
+    await act(async () => (document.querySelector("#employment-row-0-org") as HTMLInputElement).focus());
+    await typeIn("#employment-row-0-org", "Birch");
+    await clickButton("Create “Birch”");
+    await clickButton("Cancel");
+    await clickButton("Add Contact");
+    await typeIn("#firstName", "Ada");
+    await act(async () => created({ id: "org-birch", name: "Birch" }));
+    await clickButton("Save Contact");
+    const saves = fetchMock.mock.calls.filter(([url]) => url === "/api/contacts").map(([, init]) => JSON.parse(String(init.body)));
+    expect([alertText(), saves.map(({ name, employments }) => [name, employments])]).toEqual([undefined, [["Ada", undefined]]]);
+  });
+
   it("the page behind hears when the form opens and closes", async () => {
     const onOpenChange = vi.fn();
     await act(async () => root.render(createElement(AddContactDialog as ComponentType<{ onOpenChange: (open: boolean) => void }>, { onOpenChange })));
