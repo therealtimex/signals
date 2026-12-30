@@ -2,11 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getOrgById, recalcOrgEnrichment } from "@/lib/db/queries/orgs";
 import { getContactById } from "@/lib/db/queries/contacts";
-import { createContactEmployment } from "@/lib/db/queries/contact-employments";
+import { createContactEmployment, findRepeatedJob, listCurrentJobsAt } from "@/lib/db/queries/contact-employments";
 import { listOrgPeople } from "@/lib/db/queries/org-people";
-import { db } from "@/lib/db/client";
-import { contactEmployments } from "@/lib/db/schema";
-import { and, eq } from "drizzle-orm";
 import { logOrgActivity } from "@/lib/db/queries/org-activities";
 
 const linkSchema = z.object({
@@ -50,24 +47,18 @@ export async function POST(
   if (!getContactById(body.contactId)) {
     return NextResponse.json({ error: "Contact not found" }, { status: 404 });
   }
-  const current = db
-    .select()
-    .from(contactEmployments)
-    .where(
-      and(
-        eq(contactEmployments.orgId, id),
-        eq(contactEmployments.contactId, body.contactId),
-        eq(contactEmployments.isCurrent, true),
-      ),
-    )
-    .get();
-  if (current && (body.isCurrent ?? true)) {
+  const current = listCurrentJobsAt(body.contactId, id);
+  if (current.length > 0 && (body.isCurrent ?? true)) {
+    const job = findRepeatedJob(current.filter(({ scope }) => scope === "shared"), body);
+    const row = job && listOrgPeople(id, { pageSize: Number.MAX_SAFE_INTEGER }).data
+      .find((person) => person.employment.id === job.id);
+    if (row) return NextResponse.json(row);
     return NextResponse.json(
       { error: "A current employment already exists", code: "CONFLICT" },
       { status: 409 },
     );
   }
-  createContactEmployment({
+  const created = createContactEmployment({
     contactId: body.contactId,
     orgId: id,
     title: body.title,
@@ -84,8 +75,8 @@ export async function POST(
     source: "manual:link_contact_to_org",
     dedupeKey: `contact_linked:${id}:${body.contactId}:${Date.now()}`,
   });
-  const person = listOrgPeople(id, { employment: "all" }).data.find(
-    (row) => row.contact.id === body.contactId,
+  const person = listOrgPeople(id, { employment: "all", pageSize: Number.MAX_SAFE_INTEGER }).data.find(
+    (row) => row.employment.id === created.id,
   );
   return NextResponse.json(person, { status: 201 });
 }

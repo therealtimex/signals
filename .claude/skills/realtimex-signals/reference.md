@@ -87,7 +87,7 @@ Invoke body: `{ "tool": "<name>", "input": { ... } }`
 | `update_org` | Update company profile fields and attach cited field evidence |
 | `get_org_relationships` | Relationship strength, coverage, and introduction paths. Private rows count only with `includeLocalOnly: true` |
 | `list_org_contacts` | Company people with employment, strength, and email status |
-| `link_contact_to_org` / `unlink_contact_from_org` | Maintain structured employment links |
+| `link_contact_to_org` / `unlink_contact_from_org` | Maintain structured employment links. Repeating a link to a current job succeeds with `changed: false`; `CONFLICT` means that the current job there has another title or start, or that the job or the company is private and the call sent one. With `isCurrent: false`, every call adds a past job |
 | `get_org_email_intelligence` | Domains, patterns, and predicted-email counts |
 | `infer_org_email_pattern` / `set_org_email_pattern` | Learn or override the business-email rule |
 | `generate_org_email_candidates` | Generate non-sendable predicted addresses |

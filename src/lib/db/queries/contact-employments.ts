@@ -194,6 +194,24 @@ export function deleteContactEmployment(id: string): boolean {
   return true;
 }
 
+/** The contact's current jobs at this company, in the order in which they were stored. */
+export function listCurrentJobsAt(contactId: string, orgId: string): ContactEmployment[] {
+  return readEmploymentsAsStored([contactId]).filter((job) => job.isCurrent && job.orgId === orgId);
+}
+
+/**
+ * The job among `jobs` that a call to link the contact would only repeat (#628): it sends no title
+ * and no start, or those that this job has.
+ */
+export function findRepeatedJob(
+  jobs: ContactEmployment[],
+  sent: { title?: string | null; startedAt?: number | null },
+): ContactEmployment | undefined {
+  const title = sent.title?.trim();
+  return pickCurrentEmployment(jobs.filter((job) =>
+    (!title || job.title?.trim() === title) && (sent.startedAt == null || job.startedAt === sent.startedAt)));
+}
+
 /** Find employment by natural key (contact, org, title, started_at). */
 export function findEmploymentByNaturalKey(
   contactId: string,

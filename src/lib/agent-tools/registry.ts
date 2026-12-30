@@ -876,7 +876,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   },
   link_contact_to_org: {
     name: "link_contact_to_org",
-    description: "Link a contact to a company through structured employment. Do not write works_at edges directly.",
+    description: "Link a contact to a company through structured employment. Do not write works_at edges directly. If the contact has a current job there already: a call without title and startedAt succeeds with changed: false and writes nothing; so does one that repeats those of a shared job, if the company isn't private; any other title or start is a CONFLICT. A new link takes a title and a start, also at a private company. With isCurrent: false, nothing is compared and every call adds a past job. A works_at edge without a stored job doesn't count as a job: the call adds one, and its title and start replace those of the edge.",
     category: "graph",
     schema: linkContactToOrgSchema,
     parameters: zodToParameters(linkContactToOrgSchema),
