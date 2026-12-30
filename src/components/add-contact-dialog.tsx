@@ -38,7 +38,7 @@ async function sendContact(contact: object): Promise<{ id?: string; refusal?: st
     if (isGatewayError(res.status)) return {};
     if (!res.ok) return { refusal: saveErrorMessage(await res.json().catch(() => null)) };
     const created = (await res.json()) as { id?: unknown } | null;
-    return typeof created?.id === "string" ? { id: created.id } : {};
+    return typeof created?.id === "string" && created.id ? { id: created.id } : {};
   } catch {
     return {};
   }

@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { isGatewayError } from "@/lib/is-signals-there";
-import { SIGNALS_UNREACHABLE } from "@/lib/save-error-message";
+import { refusalSentence, SIGNALS_UNREACHABLE } from "@/lib/save-error-message";
 import { cn } from "@/lib/utils";
 import { Building2, Loader2, Plus, X } from "lucide-react";
 import type { Org } from "@/lib/db/types";
@@ -123,12 +123,12 @@ export function OrgPicker({
       });
       if (isGatewayError(res.status)) throw new Error("No answer from Signals");
       if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        const reason = typeof body.error === "string" ? body.error : "Failed to create organization";
+        const reason = refusalSentence(await res.json().catch(() => null), "Failed to create organization");
         if (choice.current === own) setCreation({ creating: false, error: reason });
         return;
       }
-      const org = (await res.json()) as Org;
+      const org = (await res.json()) as Org | null;
+      if (!org?.id) throw new Error("No company in the answer");
       if (choice.current === own) selectOrg(org);
     } catch {
       if (choice.current === own) setCreation({ creating: false, error: SIGNALS_UNREACHABLE });

@@ -1,5 +1,6 @@
 import { usableAvatarUrl } from "@/lib/avatars/avatar-url";
 import { isGatewayError } from "@/lib/is-signals-there";
+import { refusalSentence } from "@/lib/save-error-message";
 
 export function contactDisplayInitials(input: {
   name?: string;
@@ -42,7 +43,7 @@ export function validateIdentityAvatarUrl(avatarUrl: string | undefined): string
   );
 }
 
-/** Throws a TypeError, as `fetch` does, when no answer came: the picture can be stored all the same. */
+/** Throws a TypeError, as `fetch` does, when no answer came, or none with the picture's ID: the picture can be stored all the same. */
 export async function uploadAndAttachContactAvatar(
   contactId: string,
   file: File,
@@ -54,10 +55,10 @@ export async function uploadAndAttachContactAvatar(
   const uploadRes = await fetch("/api/media", { method: "POST", body: formData });
   if (isGatewayError(uploadRes.status)) throw new TypeError("Signals didn’t answer");
   if (!uploadRes.ok) {
-    const body = await uploadRes.json().catch(() => null);
-    throw new Error(body?.error ?? "Upload failed");
+    throw new Error(refusalSentence(await uploadRes.json().catch(() => null), "Upload failed"));
   }
-  const asset = (await uploadRes.json()) as { id: string };
+  const asset = (await uploadRes.json().catch(() => null)) as { id?: string } | null;
+  if (!asset?.id) throw new TypeError("Signals didn’t answer");
 
   const attachRes = await fetch("/api/media/attachments", {
     method: "POST",
@@ -71,7 +72,6 @@ export async function uploadAndAttachContactAvatar(
   });
   if (isGatewayError(attachRes.status)) throw new TypeError("Signals didn’t answer");
   if (!attachRes.ok) {
-    const body = await attachRes.json().catch(() => null);
-    throw new Error(body?.error ?? "Failed to attach avatar");
+    throw new Error(refusalSentence(await attachRes.json().catch(() => null), "Failed to attach avatar"));
   }
 }

@@ -169,8 +169,7 @@ export function VariantDialog({
         return;
       }
 
-      const response = (await res.json().catch(() => null)) as { error?: string } | null;
-      setSaveError(resolveVariantSaveErrorMessage(response));
+      setSaveError(resolveVariantSaveErrorMessage(await res.json().catch(() => null)));
     } catch {
       setSaveError(resolveVariantSaveErrorMessage(null));
     } finally {

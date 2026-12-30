@@ -566,7 +566,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   get_content: {
     name: "get_content",
     description:
-      "Read one content item by ID with an untruncated body. Private email, DM, and inbound content is redacted unless a matching persisted launch source carries context approval. An item of a private launch comes without title, and without text until it is published, unless includeLocalOnly: true.",
+      "Read one content item by ID with an untruncated body. Private email, DM, and inbound content is redacted unless a matching persisted launch source carries context approval. An item of a private launch comes without title, and without text until it is published, unless includeLocalOnly: true. noNote: true on a redacted item marks a LinkedIn connection request without a note.",
     category: "content",
     schema: getContentSchema,
     parameters: zodToParameters(getContentSchema),

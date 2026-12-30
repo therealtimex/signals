@@ -16,7 +16,7 @@ import type {
 import { isAwaitingReview, resolveProposalState, type ProposalDelivery } from "@/lib/writing/proposal-state";
 import type { AccountObjective } from "@/lib/writing/account-objective";
 import { RELATIONSHIP_GOAL_LABELS } from "@/lib/relationship-goals";
-import { isConnectionNote } from "@/lib/writing/connection-note";
+import { CONNECTION_REQUEST_LABEL, isConnectionNote, NO_NOTE } from "@/lib/writing/connection-note";
 import {
   OBJECTIVE_CHANGED_STATUS,
   sourcesChangedAnnouncement,
@@ -197,7 +197,7 @@ function ProposalCard({
         </div>
         <div className="flex flex-wrap gap-2">
           <Badge variant="outline">
-            {connectionNote ? "LinkedIn connection request" : surfaceLabel(proposal.surface)}
+            {connectionNote ? CONNECTION_REQUEST_LABEL : surfaceLabel(proposal.surface)}
           </Badge>
           <Badge variant="secondary">{capabilityLabel(proposal.capability.publish)}</Badge>
           <Badge
@@ -226,7 +226,7 @@ function ProposalCard({
 
       {connectionNote && proposal.body === "" ? (
         <p className="rounded-md bg-muted p-3 text-sm italic text-muted-foreground" data-testid="proposal-body">
-          No note
+          {NO_NOTE}
         </p>
       ) : (
         <pre
