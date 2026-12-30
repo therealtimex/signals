@@ -3,6 +3,7 @@ import { worksAtLinkedSql } from "@/lib/db/works-at-current";
 import { db } from "@/lib/db/client";
 import { graphEdges, orgs } from "@/lib/db/schema";
 import { orgNameKey } from "@/lib/contacts/dedupe/normalize";
+import { listDistinctPairs } from "@/lib/orgs/dedupe/distinct";
 
 /**
  * Duplicate org detection (#442).
@@ -234,6 +235,7 @@ export function findDuplicateOrgs(opts?: FindDuplicateOrgsOptions): OrgDuplicate
   const minConfidence = opts?.minConfidence ?? 0;
   const facts = [...loadOrgFacts(opts?.sharedOnly).values()];
 
+  const distinct = listDistinctPairs(opts?.sharedOnly);
   const candidates: OrgDuplicateCandidate[] = [];
   const seen = new Set<string>();
 
@@ -244,6 +246,7 @@ export function findDuplicateOrgs(opts?: FindDuplicateOrgsOptions): OrgDuplicate
       const evidence = evidenceFor(a, b);
       if (!evidence) continue;
       if (!tiers.has(evidence.tier) || evidence.confidence < minConfidence) continue;
+      if (distinct.find(a.id, b.id) !== undefined) continue;
 
       const key = a.id < b.id ? `${a.id} ${b.id}` : `${b.id} ${a.id}`;
       if (seen.has(key)) continue;

@@ -38,7 +38,7 @@ export function isGoalMemberEdge(edge: { edgeType: string; srcType: string; dstT
 
 /** Edges that are private with the niche, company or launch at one of their ends. */
 const EDGES_PRIVATE_WITH_AN_END = new Set([
-  "belongs_to_niche", "works_at", "targets", "contributes_to", "organized", "sponsored",
+  "belongs_to_niche", "works_at", "targets", "contributes_to", "organized", "sponsored", "distinct_from",
 ]);
 
 /** These, and any type between a goal and a member (#628), also one that leads to the goal. */
