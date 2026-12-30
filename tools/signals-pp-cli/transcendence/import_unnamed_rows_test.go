@@ -90,7 +90,7 @@ var importModes = []struct {
 }
 
 const unnamedCSV = "key,name,email\n" +
-	"a,Ann Hill,ann@example.com\n" +
+	"a,Ann Hill,\n" +
 	"b,,nobody@example.com\n" +
 	"\n" +
 	",Bob Reed,\n" +

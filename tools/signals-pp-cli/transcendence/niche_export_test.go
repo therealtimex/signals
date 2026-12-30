@@ -362,8 +362,8 @@ func TestNicheExportReadByTheImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	if want := []contactRow{
-		{Name: "Trần Đức An", Company: `Tea "House", Ltd`, Tags: []string{"speaker", "tea", "cake"}},
-		{Name: "'=1+1"},
+		{Line: 2, Name: "Trần Đức An", Company: `Tea "House", Ltd`, Tags: []string{"speaker", "tea", "cake"}},
+		{Line: 4, Name: "'=1+1"}, // the title before it has two lines
 	}; !reflect.DeepEqual(rows, want) {
 		t.Fatalf("rows = %+v\nwant %+v", rows, want)
 	}
