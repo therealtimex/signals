@@ -45,6 +45,9 @@ const channelsOfOne = prepareOnce(() => channelsOf([id]).prepare());
 const avatarsOfOne = prepareOnce(() => avatarsOf([id]).prepare());
 const oneOrg = prepareOnce(() => orgsOf([id]).prepare());
 
+/** A contact that was merged into another one gave its private entries to that one; its stored score still counts them. */
+const MERGED_AWAY = '"mergedIntoContactId"';
+
 export function attachContactDtos(rows: Contact[], opts?: ContactDtoOptions): ContactDTO[] {
   if (rows.length === 0) return [];
   const ids = rows.map((row) => row.id);
@@ -109,7 +112,7 @@ export function attachContactDtos(rows: Contact[], opts?: ContactDtoOptions): Co
       employmentMap.get(row.id) ?? [],
       avatarAssetByContact.get(row.id) ?? null,
     );
-    if (!withPrivateRows.has(row.id)) return contact;
+    if (!withPrivateRows.has(row.id) && !(opts?.sharedOnly && row.metadata?.includes(MERGED_AWAY))) return contact;
     const { identities, channels, currentEmployment, profile, resolvedAvatarUrl } = contact;
     return {
       ...contact,
@@ -120,7 +123,10 @@ export function attachContactDtos(rows: Contact[], opts?: ContactDtoOptions): Co
 
 const SCORE_PAGE = 500;
 
-/** The enrichment scores from shared entries of those contacts that have a private channel or job; for the others it is the stored one. */
+/**
+ * The enrichment scores from shared entries of those contacts that have a private channel or job, or were merged into another one;
+ * for the others it is the stored one.
+ */
 export function readSharedScores(contactIds: string[]): Map<string, number> {
   const withPrivateRows = new Set(
     [
@@ -131,6 +137,7 @@ export function readSharedScores(contactIds: string[]): Map<string, number> {
         .innerJoin(orgs, eq(orgs.id, contactEmployments.orgId))
         .where(or(ne(contactEmployments.scope, "shared"), eq(orgs.scope, "local_only")))
         .all(),
+      ...db.select({ contactId: contacts.id }).from(contacts).where(sql`instr(${contacts.metadata}, ${MERGED_AWAY}) > 0`).all(),
     ].map(({ contactId }) => contactId),
   );
   const ids = contactIds.filter((contactId) => withPrivateRows.has(contactId));
