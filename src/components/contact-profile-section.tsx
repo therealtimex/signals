@@ -5,35 +5,8 @@ import { BriefcaseBusiness, Pencil } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { formatEmploymentPeriod } from "@/lib/employment-period";
 import type { ContactWithIdentities } from "@/lib/db/types";
-
-const MONTH_NAMES = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-] as const;
-
-function formatEmploymentDate(value: number | null): string | null {
-  if (!value) return null;
-  const date = new Date(value * 1_000);
-  return `${MONTH_NAMES[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
-}
-
-function formatEmploymentPeriod(employment: ContactWithIdentities["employments"][number]): string {
-  const start = formatEmploymentDate(employment.startedAt);
-  const end = employment.isCurrent ? "Present" : formatEmploymentDate(employment.endedAt);
-  if (!start && !end) return employment.isCurrent ? "Current role" : "Dates not recorded";
-  return `${start ?? "Start unknown"} – ${end ?? "End unknown"}`;
-}
 
 export function ContactProfileSection({
   contact,

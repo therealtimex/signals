@@ -14,7 +14,7 @@ import {
 import type { ContactDTO } from "@/lib/db/queries/contact-dto";
 import type { DraftContactIdentity } from "@/lib/contact-identity-draft";
 import type { DraftContactChannel } from "@/lib/contact-channel-draft";
-import type { DraftContactEmployment } from "@/lib/contact-employment-draft";
+import type { DraftContactEmployment, LinkAgain } from "@/lib/contact-employment-draft";
 import { OrgPicker } from "@/components/org-picker";
 import { ContactIdentitiesInput } from "@/components/contact-identities-input";
 import { ContactChannelsInput } from "@/components/contact-channels-input";
@@ -35,6 +35,7 @@ interface ContactFormProps {
    */
   onChannelsChange?: (channels: DraftContactChannel[]) => void;
   onEmploymentsChange?: (employments: DraftContactEmployment[], missing: string) => void;
+  linkAgain?: LinkAgain;
   /** Profile fields the last save could not store, because the contact has no account (#754). */
   notStoredFields?: string[];
 }
@@ -62,6 +63,7 @@ export function ContactForm({
   onIdentitiesChange,
   onChannelsChange,
   onEmploymentsChange,
+  linkAgain,
   notStoredFields = NO_FIELDS,
 }: ContactFormProps) {
   function handleChange(field: string, value: string) {
@@ -108,6 +110,7 @@ export function ContactForm({
               defaultCompany={defaultValues?.company}
               defaultTitle={defaultValues?.title}
               defaultOrgId={defaultValues?.orgId}
+              linkAgain={linkAgain}
               onChange={onEmploymentsChange}
             />
           </div>

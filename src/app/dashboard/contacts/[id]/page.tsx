@@ -8,6 +8,7 @@ import { getWorkflowRun } from "@/lib/db/queries/workflows";
 import { CONTACT_PROFILE_PIPELINE_TEMPLATE_NAME } from "@/lib/db/seed-templates";
 import { loadAndProjectContactToArpp } from "@/lib/arpp/load";
 import { listContactEvents } from "@/lib/db/queries/events";
+import { listRejectedForPage } from "@/lib/orgs/rejected-links";
 import { ContactDetailClient } from "./contact-detail-client";
 
 export default async function ContactDetailPage({
@@ -43,6 +44,7 @@ export default async function ContactDetailPage({
     <ContactDetailClient
       contact={contact}
       privateJobIds={contact.employments.flatMap((job) => (isSharedEmployment(job) ? [] : [job.id]))}
+      rejectedCompanies={listRejectedForPage(id)}
       tasks={tasks}
       explore={explore}
       createdTemplateName={createdTemplateName}

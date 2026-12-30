@@ -136,8 +136,9 @@ function end(entry: Entry, by: Omit<NonNullable<StoredRejection["ended"]>, "at">
 /** The keys of the names under which cards brought the company for these jobs, or for what they were before. */
 const namesOnCards = (orgId: string, jobs: ContactEmployment[]) => jobs.flatMap(({ metadata }) => listNamesOnCards(metadata, orgId));
 
-const toRemovedJob = ({ title, startedAt, endedAt, isCurrent, scope, source }: ContactEmployment): RemovedJob =>
-  ({ title, startedAt, endedAt, isCurrent, scope, source });
+/** At a private company every job is private, whatever its own row says, also after the company became part of another one. */
+const toRemovedJob = ({ orgId, title, startedAt, endedAt, isCurrent, scope, source }: ContactEmployment): RemovedJob =>
+  ({ title, startedAt, endedAt, isCurrent, scope: getOrgById(orgId)?.scope === "local_only" ? "local_only" : scope, source });
 
 /** Parameters that tell where a visitor came from. The page is the same without them. */
 const TRACKING = /^(utm_.+|trk|trkInfo|lipi|originalSubdomain|fbclid|gclid|msclkid|mc_cid|mc_eid|igshid)$/i;
@@ -186,13 +187,47 @@ function endByPage(entries: Entry[], pages: string[], showPrivate: boolean): boo
   return added.length > 0;
 }
 
-/** The companies that are rejected for this contact now, the newest rejection first. */
-export function listRejectedCompanies(contactId: string, { showPrivate }: { showPrivate: boolean }): RejectedCompany[] {
+function mapHolding<T>(contactId: string, showPrivate: boolean, show: (holding: Entry, entries: Entry[]) => T): T[] {
   const byOrg = Map.groupBy(listEntries({ contactId }), ({ orgId }) => orgId);
   return [...byOrg.values()].flatMap((all) => {
     const entries = noticeable(all, showPrivate);
     const holding = pickHolding(entries, showPrivate);
-    return holding ? [describe(holding, entries, showPrivate)] : [];
+    return holding ? [show(holding, entries)] : [];
+  });
+}
+
+/** The companies that are rejected for this contact now, the newest rejection first. */
+export function listRejectedCompanies(contactId: string, { showPrivate }: { showPrivate: boolean }): RejectedCompany[] {
+  return mapHolding(contactId, showPrivate, (holding, entries) => describe(holding, entries, showPrivate));
+}
+
+export type RejectedOnPage = Pick<Entry, "orgId" | "orgName"> & {
+  reason: string;
+  pages: string[];
+  rejectedAt: number;
+  isByAgent: boolean;
+  isPrivate: boolean;
+  /** Of all rejections since the company was last linked, each once and with its scope, so that it comes back as it was. */
+  jobs: Omit<RemovedJob, "source">[];
+};
+
+/** For the contact's page, which shows private entries. */
+export function listRejectedForPage(contactId: string): RejectedOnPage[] {
+  return mapHolding(contactId, true, ({ orgId, orgName, isOrgPrivate, row }, entries) => {
+    const back = entries.findIndex(({ rejection }) => rejection.ended);
+    const since = back < 0 ? entries : entries.slice(0, back);
+    const jobs = since.flatMap(({ rejection }) =>
+      rejection.jobs.map(({ title, startedAt, endedAt, isCurrent, scope }) => ({ title, startedAt, endedAt, isCurrent, scope })));
+    return {
+      orgId,
+      orgName,
+      reason: row.summary ?? "",
+      pages: [...new Set(listPages(entries, true))],
+      rejectedAt: row.occurredAt,
+      isByAgent: row.actor === "agent",
+      isPrivate: isOrgPrivate || row.scope === "local_only",
+      jobs: [...new Map(jobs.map((job) => [JSON.stringify(job), job])).values()],
+    };
   });
 }
 
