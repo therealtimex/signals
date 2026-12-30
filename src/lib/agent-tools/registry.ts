@@ -1041,7 +1041,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   },
   query_niches: {
     name: "query_niches",
-    description: "List or search niche clusters with member counts. search matches the name or slug; unknown filters are rejected. Private niches excluded unless includeLocalOnly is true.",
+    description: "List or search niche clusters with memberCount: the people and member companies that query_niche_report counts with the same includeLocalOnly. search matches the name or slug; unknown filters are rejected. Private niches excluded unless includeLocalOnly is true.",
     category: "graph",
     schema: queryNichesSchema,
     parameters: zodToParameters(queryNichesSchema),
@@ -1050,7 +1050,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   query_niche_report: {
     name: "query_niche_report",
     description:
-      "Read how complete a niche is, in counts. contacts: total, accounts (people with an account, per platform), fit (people per fitTier) and missing (people who lack a value). companies: total, member (with a membership of its own), employer (a member of the niche has a current job there; a company can be both) and missing. tags: the 50 most frequent, tagCount all. evidence: the counts of audit_contact_evidence. The rows behind missing: query_contacts or query_orgs with the same nicheId, missing and includeLocalOnly. Archived contacts and platform actors are left out, and memberCount in query_niches counts the memberships of companies too, so it can be higher than contacts.total. An unknown niche answers niche: null, and a private one does too without includeLocalOnly.",
+      "Read how complete a niche is, in counts. contacts: total, accounts (people with an account, per platform), fit (people per fitTier) and missing (people who lack a value). companies: total, member (with a membership of its own), employer (a member of the niche has a current job there; a company can be both) and missing. tags: the 50 most frequent, tagCount all. memberships: how many contacts and companies name each stored source (sources: the 50 most frequent, sourceCount all) and how many name none (withoutSource); a source is a stored text: a later upsert_edge normally replaces it, a persona only that of another persona; it names a run only if the text does. evidence: the counts of audit_contact_evidence. The rows behind missing: query_contacts or query_orgs with the same nicheId, missing and includeLocalOnly. Archived contacts and platform actors are left out; memberCount in query_niches is contacts.total plus companies.member. An unknown niche answers niche: null, and a private one does too without includeLocalOnly.",
     category: "graph",
     schema: queryNicheReportSchema,
     parameters: zodToParameters(queryNicheReportSchema),

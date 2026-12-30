@@ -321,7 +321,8 @@ To store a field only with evidence, name it and give the page that shows it:
   - a company's fields with `update_org.fieldSources`.
 
 **How complete is a niche?** Report, lists, correction, report, export:
-1. `query_niche_report` has the counts: people, companies, and in `missing` how many lack a value.
+1. `query_niche_report` has the counts: people, companies, in `missing` how many lack a value, and in `memberships` how many
+   name each stored `source` (the 50 most frequent) or none. A source is a stored text, such as `import` or `persona:<run id>`.
 ```json
 { "nicheId": "<id>" }
 ```
@@ -378,8 +379,8 @@ Checked companies of a niche without the tag `contacted`:
 { "nicheId": "<nicheId>", "nicheLink": "member", "tags": ["status:checked"], "excludeTags": ["contacted"], "pageSize": 100 }
 ```
 Without `nicheLink`, the list also has companies where a member of the niche has a current job. Capital letters count.
-Outer spaces of a stored tag count for `tags`, not for `excludeTags`. Any other difference in characters counts for both.
-An older Signals ignores `nicheId`, `nicheLink`, `tags` and `excludeTags` here **and lists the other companies, too**: check that the tool has them. Read all
+Outer spaces of a stored tag don't. Any other difference in characters counts. An older Signals ignores `nicheId`, `nicheLink`,
+`tags` and `excludeTags` here **and lists the other companies, too**: check that the tool has them. Read all
 pages before you tag rows of the list: a tagged row can leave it or change its place, which moves the pages.
 
 **score_contact_fit**

@@ -1,10 +1,12 @@
+import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it } from "vitest";
+import { GET } from "@/app/api/orgs/route";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { db, sqlite } from "@/lib/db/client";
 import { archiveContact, createContact } from "@/lib/db/queries/contacts";
 import { upsertGraphEdge } from "@/lib/db/queries/graph";
 import { upsertNiche } from "@/lib/db/queries/niches";
-import { createOrg } from "@/lib/db/queries/orgs";
+import { createOrg, listOrgs } from "@/lib/db/queries/orgs";
 import { contactEmployments, contacts, graphEdges, orgs } from "@/lib/db/schema";
 import { mergeOrgs } from "@/lib/orgs/dedupe/merge";
 import { resetCoreTables } from "@/test/db";
@@ -64,6 +66,19 @@ describe("filters by tags (#864)", () => {
     expect(await names("query_orgs", call)).toEqual(["Employer", "Open"]);
   });
 
+  it("GET /api/orgs finds a tag with outer spaces, sent or stored", async () => {
+    both("tea", '["tea"]');
+    both("spaced", '[" tea "]');
+    both("capital", '["Tea"]');
+    both("blank", '[" "]');
+    const all = ["blank", "capital", "spaced", "tea"];
+    for (const [tag, found] of [["tea", ["spaced", "tea"]], [" tea ", ["spaced", "tea"]], ["\ttea", ["spaced", "tea"]], ["", all], [" ", all]] as const) {
+      const answer = await (await GET(new NextRequest(`http://localhost/api/orgs?tag=${encodeURIComponent(tag)}`))).json() as { data: { name: string }[]; total: number };
+      expect([tag, answer.total, answer.data.map(({ name }) => name).sort()]).toEqual([tag, found.length, found]);
+    }
+    expect(listOrgs({ excludeTags: [" tea "] }).data.map(({ name }) => name).sort()).toEqual(["blank", "capital"]);
+  });
+
   describe.each(TOOLS)("%s", (tool) => {
     it("tags needs every listed tag, excludeTags none of them", async () => {
       both("tea", '["tea"]');
@@ -79,7 +94,7 @@ describe("filters by tags (#864)", () => {
       expect(await names(tool, { tags: ["tea"], excludeTags: ["tea"] })).toEqual([]);
     });
 
-    it("compares capital letters, and only excludeTags ignores outer spaces of a stored tag", async () => {
+    it("compares capital letters, and ignores outer spaces of a stored tag", async () => {
       both("exact", '["contacted"]');
       both("spaced", JSON.stringify([" contacted "]));
       both("other spaces", JSON.stringify(["\u00a0\t\u2003contacted\n\ufeff"]));
@@ -87,9 +102,10 @@ describe("filters by tags (#864)", () => {
       both("inside", '["con tacted"]');
       both("number", "[5]");
       for (const sent of ["contacted", "  contacted\u2003"]) {
-        expect(await names(tool, { tags: [sent] })).toEqual(["exact"]);
+        expect(await names(tool, { tags: [sent] })).toEqual(["exact", "other spaces", "spaced"]);
         expect(await names(tool, { excludeTags: [sent] })).toEqual(["capital", "inside", "number"]);
       }
+      expect(await names(tool, { tags: ["5"] })).toEqual([]);
       expect(await names(tool, { excludeTags: ["5"] })).toHaveLength(6);
       expect(await names(tool, { excludeTags: ["it's", '"', "%"] })).toHaveLength(6);
     });
@@ -118,16 +134,16 @@ describe("filters by tags (#864)", () => {
     });
   });
 
-  it("tag of query_orgs works alone and with the new filters, and compares as before", async () => {
+  it("tag of query_orgs works alone and with the other filters, and compares in the same way", async () => {
     both("tea", '["tea"]');
     both("tea and milk", '["tea","milk"]');
     both("spaced", '[" tea "]');
     for (const [name, stored] of FORMS) both(name, stored);
     both("text", "tea, milk");
     const forms = FORMS.map(([name]) => name);
-    expect(await names("query_orgs", { tag: " tea " })).toEqual([...forms, "tea", "tea and milk"].sort());
+    expect(await names("query_orgs", { tag: " tea " })).toEqual([...forms, "spaced", "tea", "tea and milk"].sort());
     expect(await names("query_orgs", { tag: "tea", tags: ["milk"] })).toEqual(["tea and milk"]);
-    expect(await names("query_orgs", { tag: "tea", excludeTags: ["milk"] })).toEqual([...forms, "tea"].sort());
+    expect(await names("query_orgs", { tag: "tea", excludeTags: ["milk"] })).toEqual([...forms, "spaced", "tea"].sort());
   });
 
   it("leaves out archived contacts and merged companies, and finds an archived contact by its ID", async () => {
@@ -181,8 +197,7 @@ describe("filters by tags (#864)", () => {
     const TAGS = [[], ["tea"], ["tea", "milk"], [" milk "], ["Tea", "tea"], ["milk", "x"]];
     const COUNT = 120;
     const tagsOf = (n: number) => TAGS[Math.floor(n / 2) % TAGS.length]!;
-    const carries = (n: number, tag: string) => tagsOf(n).includes(tag);
-    const leftOut = (n: number, tag: string) => tagsOf(n).some((stored) => stored.trim() === tag);
+    const carries = (n: number, tag: string) => tagsOf(n).some((stored) => stored.trim() === tag);
     const isPrivate = (n: number) => n % 7 === 0;
     const isArchived = (n: number) => n % 13 === 0;
     const inNiche = (n: number) => n % 4 > 0;
@@ -249,7 +264,7 @@ describe("filters by tags (#864)", () => {
       const filters: Filter[] = [
         { input: { tag: "tea" }, fits: (n) => carries(n, "tea") },
         { input: { tags: ["tea"] }, fits: (n) => carries(n, "tea") },
-        { input: { excludeTags: ["milk", "x"] }, fits: (n) => !leftOut(n, "milk") && !leftOut(n, "x") },
+        { input: { excludeTags: ["milk", "x"] }, fits: (n) => !carries(n, "milk") && !carries(n, "x") },
         { input: { stage: "prospect" }, fits: (n) => n % 2 === 1 },
         { input: { search: "y 1" }, fits: (n) => String(n).startsWith("1") },
         { input: { owner }, fits: (n) => n % 5 > 0 },
@@ -263,7 +278,7 @@ describe("filters by tags (#864)", () => {
     it("contacts", async () => {
       const filters: Filter[] = [
         { input: { tags: ["tea"] }, fits: (n) => carries(n, "tea") },
-        { input: { excludeTags: ["milk", "x"] }, fits: (n) => !leftOut(n, "milk") && !leftOut(n, "x") },
+        { input: { excludeTags: ["milk", "x"] }, fits: (n) => !carries(n, "milk") && !carries(n, "x") },
         { input: { funnelStage: "qualified" }, fits: (n) => n % 2 === 1 },
         { input: { search: "Person" }, fits: () => true },
         { input: { nicheId }, fits: member },

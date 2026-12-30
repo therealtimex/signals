@@ -21,7 +21,7 @@ export type OrgListFilterChip = { id: string; label: string; key: "tags" | "excl
 const all = (value: OrgListParams[string]) => (value === undefined ? [] : [value].flat());
 const first = (value: OrgListParams[string]) => all(value)[0] || undefined;
 const oneOf = <T extends string>(values: readonly T[], value: string | undefined) => values.find((one) => one === value);
-const tagList = (tags: string[]) => [...new Set(tags.filter((tag) => tag.trim() !== ""))].slice(0, ORG_LIST_TAGS_MAX);
+const tagList = (value: OrgListParams[string]) => [...new Set(all(value).flatMap((tag) => tag.trim() || []))].slice(0, ORG_LIST_TAGS_MAX);
 
 /** The filters in an address of the Companies page. A value that the page doesn't offer counts as left out. */
 export function parseOrgListFilters(params: OrgListParams): OrgListFilters {
@@ -30,9 +30,8 @@ export function parseOrgListFilters(params: OrgListParams): OrgListFilters {
     people: oneOf(["multiple", "unlinked"], first(params.people)),
     source: oneOf(["import", "agent"], first(params.source)),
     sort: oneOf(["people", "name"], first(params.sort)),
-    // A tag stored with outer spaces is offered with them. `excludeTags` compares without them.
-    tags: tagList(all(params.tags)),
-    excludeTags: tagList(all(params.excludeTags).map((tag) => tag.trim())),
+    tags: tagList(params.tags),
+    excludeTags: tagList(params.excludeTags),
     nicheId: first(params.niche),
   };
 }

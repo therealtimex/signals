@@ -310,9 +310,9 @@ export function listContacts(opts?: {
   minEnrichmentScore?: number;
   maxEnrichmentScore?: number;
   hasRelationshipGoal?: boolean;
-  /** Contact must carry every listed tag (exact match on the JSON `tags` array). */
+  /** Contact must carry every listed tag of the JSON `tags` array; outer spaces of a stored tag don't count. */
   tags?: string[];
-  /** Contact must carry none of these tags; outer spaces of a stored tag don't count (#864). */
+  /** Contact must carry none of these tags, compared in the same way (#864). */
   excludeTags?: string[];
   /** Contact must belong to this niche through a `belongs_to_niche` edge (any scope, unless `sharedOnly`). */
   nicheId?: string;

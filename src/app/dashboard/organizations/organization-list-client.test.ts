@@ -50,7 +50,7 @@ describe("the filters above the companies (#864)", () => {
     const params: OrgListParams = Object.fromEntries([...new Set(query.keys())].map((key) => [key, query.getAll(key)]));
     await act(async () => root.render(createElement(OrganizationListClient, {
       orgs, total: orgs.length, page: 1, pageSize: 25, filters: parseOrgListFilters(params), nicheName,
-      tagOptions: [" b ", "a", "b", "c, d"], nicheOptions: [{ id: "n1", name: "Tea fair" }],
+      tagOptions: ["a", "b", "c, d"], nicheOptions: [{ id: "n1", name: "Tea fair" }],
     })));
   }
   const button = (text: string) => [...container.querySelectorAll("button")].find((one) => (one.getAttribute("aria-label") ?? one.textContent) === text)!;
@@ -68,19 +68,19 @@ describe("the filters above the companies (#864)", () => {
   it("applies several tags once, when the menu closes, from the first page", async () => {
     await show("search=x&tags=a&page=3");
     await openMenu("Tags (1)");
-    expect(boxes().map((box) => [box.textContent, box.ariaChecked ?? box.getAttribute("aria-checked")])).toEqual([["a", "true"], [" b ", "false"], ["b", "false"], ["c, d", "false"]]);
+    expect(boxes().map((box) => [box.textContent, box.ariaChecked ?? box.getAttribute("aria-checked")])).toEqual([["a", "true"], ["b", "false"], ["c, d", "false"]]);
     await click(boxes()[0]!);
     await click(boxes()[1]!);
-    await click(boxes()[3]!);
+    await click(boxes()[2]!);
     expect(nav.push).not.toHaveBeenCalled();
     await closeMenu();
-    expect(nav.push.mock.calls).toEqual([["/dashboard/organizations?search=x&tags=+b+&tags=c%2C+d"]]);
+    expect(nav.push.mock.calls).toEqual([["/dashboard/organizations?search=x&tags=b&tags=c%2C+d"]]);
   });
 
-  it("goes nowhere when nothing was changed, and offers a tag to leave out without its spaces", async () => {
+  it("goes nowhere when nothing was changed, and offers the same tags to leave out", async () => {
     await show("");
     await openMenu("Without tags");
-    expect(boxes().map((box) => box.textContent)).toEqual(["b", "a", "c, d"]);
+    expect(boxes().map((box) => box.textContent)).toEqual(["a", "b", "c, d"]);
     await click(boxes()[0]!);
     await click(boxes()[0]!);
     await closeMenu();
@@ -91,7 +91,7 @@ describe("the filters above the companies (#864)", () => {
     await show("tags=a");
     await openMenu("Tags (1)");
     await click(boxes()[0]!);
-    await click(boxes()[2]!);
+    await click(boxes()[1]!);
     await closeMenu();
     expect(nav.push.mock.calls).toEqual([["/dashboard/organizations?tags=b"]]);
   });
@@ -133,7 +133,7 @@ describe("the filters above the companies (#864)", () => {
     const field = container.querySelector("input")!;
     expect(field.value).toBe("x");
     await openMenu("Without tags");
-    await click(boxes()[0]!);
+    await click(boxes()[1]!);
     await closeMenu();
     await click(button("Clear filters"));
     expect(nav.push.mock.calls).toEqual([["/dashboard/organizations?tags=a&search=x&excludeTags=b"], ["/dashboard/organizations?"]]);

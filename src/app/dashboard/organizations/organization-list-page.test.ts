@@ -9,7 +9,7 @@ import { upsertNiche } from "@/lib/db/queries/niches";
 import { createOrg } from "@/lib/db/queries/orgs";
 import { contactEmployments } from "@/lib/db/schema";
 import { mergeOrgs } from "@/lib/orgs/dedupe/merge";
-import type { OrgListParams } from "@/lib/orgs/org-list-filters";
+import type { OrgListFilters, OrgListParams } from "@/lib/orgs/org-list-filters";
 import { resetCoreTables } from "@/test/db";
 
 const shown = vi.hoisted(() => ({ props: undefined as unknown }));
@@ -22,7 +22,7 @@ vi.mock("./organization-list-client", () => ({
 const { default: OrganizationsPage } = await import("@/app/dashboard/organizations/page");
 
 type Props = {
-  orgs: { id: string; name: string }[]; total: number; nicheName?: string; tagOptions: string[]; nicheOptions: { name: string }[];
+  orgs: { id: string; name: string }[]; total: number; nicheName?: string; tagOptions: string[]; nicheOptions: { name: string }[]; filters: OrgListFilters;
 };
 async function open(params: OrgListParams = {}) {
   renderToStaticMarkup((await OrganizationsPage({ searchParams: Promise.resolve(params) })) as ReactElement);
@@ -84,13 +84,16 @@ describe("filters of the Companies page (#864)", () => {
     }
   });
 
-  it("offers the tags and niches of what it shows, and a tag as it is stored finds its company", async () => {
+  it("offers the tags and niches of what it shows, and a tag finds the companies that it is stored at with spaces, too", async () => {
     upsertNiche({ name: "Apple fair" });
     const { tagOptions, nicheOptions } = await open();
-    expect(tagOptions).toEqual([" contacted ", "checked", "contacted", "tea"]);
+    expect(tagOptions).toEqual(["checked", "contacted", "tea"]);
     expect(nicheOptions.map(({ name }) => name)).toEqual(["Apple fair", "Tea fair"]);
-    expect((await open({ tags: " contacted " })).names).toEqual(["Elsewhere"]);
+    for (const tags of ["contacted", " contacted "]) expect((await open({ tags })).names).toEqual(["Elsewhere", "Written to"]);
     expect((await open({ excludeTags: " contacted " })).names).toEqual(["Employer", "Open", "Unchecked"]);
+    // As they are offered, so that the menu ticks them.
+    const { filters } = await open({ tags: [" contacted ", "contacted"], excludeTags: " tea " });
+    expect([filters.tags, filters.excludeTags]).toEqual([["contacted"], ["tea"]]);
   });
 
   it("shows a private niche like an unknown one", async () => {

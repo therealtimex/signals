@@ -42,7 +42,7 @@ import { listOrgIdentities, upsertOrgIdentity } from "@/lib/db/queries/org-ident
 import { getLaunchById, listLaunches, toLaunchVariantSummary, upsertLaunch } from "@/lib/db/queries/launches";
 import { fillPrivateNicheByName, listNiches, upsertNiche } from "@/lib/db/queries/niches";
 import { exportNicheMembers } from "@/lib/niches/niche-export";
-import { readNicheCompanies, reportNiche } from "@/lib/niches/niche-report";
+import { countNicheMembers, giveWay, readNicheCompanies, reportNiche } from "@/lib/niches/niche-report";
 import { UNTRUSTED_TEXT_NOTICE } from "@/lib/runbook/research-brief";
 import { fillPrivateEntry, listPrivateIds, listPrivateLaunchItemIds } from "@/lib/db/queries/private-entries";
 import { semanticSearch } from "@/lib/db/queries/embeddings";
@@ -894,18 +894,21 @@ export async function handleQueryNiches(input: z.infer<typeof queryNichesSchema>
     includeLocalOnly: input.includeLocalOnly ?? false,
   });
 
-  return {
-    total: result.total,
-    niches: result.data.map((niche) => ({
+  const niches = [];
+  for (const niche of result.data) {
+    niches.push({
       id: niche.id,
       name: niche.name,
       slug: niche.slug,
       nicheType: niche.nicheType,
       status: niche.status,
       scope: niche.scope,
-      memberCount: niche.memberCount,
-    })),
-  };
+      memberCount: countNicheMembers({ nicheId: niche.id, includeLocalOnly: input.includeLocalOnly }),
+    });
+    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- each count blocks, and other requests get their turn before the next one
+    await giveWay();
+  }
+  return { total: result.total, niches };
 }
 
 export async function handleUpsertNiche(input: z.infer<typeof upsertNicheSchema>) {
