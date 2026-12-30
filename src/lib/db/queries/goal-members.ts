@@ -46,6 +46,17 @@ function parseProperties(raw: string | null): Record<string, unknown> {
   }
 }
 
+/** Stored text that is no object, as in a row changed by hand: it is left as it is. */
+function isUnreadable(raw: string): boolean {
+  if (!raw.trim()) return false;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return !parsed || typeof parsed !== "object" || Array.isArray(parsed);
+  } catch {
+    return true;
+  }
+}
+
 function readText(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
@@ -149,4 +160,42 @@ export function countGoalMembers(members: GoalMember[]): GoalMemberCounts {
     byRole: group(members.map((member) => member.role)).map(([role, count]) => ({ role, count })),
     byStatus: group(members.map((member) => member.status)).map(([status, count]) => ({ status, count })),
   };
+}
+
+/** The stored values, and those of `others` that aren't there or are empty. */
+function fillValues(stored: string | null, others: Record<string, unknown>): string {
+  if (stored && isUnreadable(stored)) return stored;
+  const values = parseProperties(stored);
+  for (const [key, value] of Object.entries(others)) {
+    if (values[key] == null || values[key] === "") values[key] = value;
+  }
+  return JSON.stringify(values);
+}
+
+/** A note there is no list of values: then the stored one stays whole. */
+function fillPrivateValues(stored: string | null, other: string | null): string | null {
+  if (!stored || !other) return stored || other;
+  return isUnreadable(other) ? stored : fillValues(stored, parseProperties(other));
+}
+
+/**
+ * Two duplicates were linked to the same goal by the same edge type, and `dropped` goes. The link
+ * left is private if either was, and its values stay; what it lacks normally comes from the other one.
+ */
+export function foldGoalLink(keptId: string, dropped: Pick<GraphEdge, "scope" | "weight" | "properties" | "propertiesPrivate">): void {
+  const kept = db.select().from(graphEdges).where(eq(graphEdges.id, keptId)).get();
+  if (!kept) return;
+  const theirs = parseProperties(dropped.properties);
+  // The survivor's role can be a proposedRole, which the other one's role would hide.
+  if (readRole(kept)) delete theirs.role;
+  db.update(graphEdges)
+    .set({
+      weight: kept.weight ?? dropped.weight,
+      properties: fillValues(kept.properties, theirs),
+      propertiesPrivate: fillPrivateValues(kept.propertiesPrivate, dropped.propertiesPrivate),
+      scope: dropped.scope === "local_only" ? "local_only" : kept.scope,
+      updatedAt: Math.floor(Date.now() / 1000),
+    })
+    .where(eq(graphEdges.id, keptId))
+    .run();
 }
