@@ -103,11 +103,15 @@ describe("a reported search with the contact's own number or address", () => {
 
   it("takes the value out of what an earlier report stored", async () => {
     const { person, runId } = setup();
-    await report(runId, person.id, { visitedUrls: [CLEAN], blockedUrls: [search("15550100222")] });
+    await report(runId, person.id, { visitedUrls: [CLEAN], serpCandidates: [{ url: "https://acme.example/15550100222", totalScore: 70, reason: "Name" }] });
     expect(getWorkflowRun(runId)!.result).toMatch(VALUE);
     createContactChannel({ contactId: person.id, channelType: "phone", value: "+15550100222", source: "test" });
 
-    expect((await report(runId, person.id, { visitedUrls: [CLEAN] })).everything).not.toMatch(VALUE);
+    const later = await report(runId, person.id, { visitedUrls: [CLEAN] });
+    expect(later.everything).not.toMatch(VALUE);
+    expect(later.state.serpCandidates).toMatchObject([{ url: "https://acme.example/removed" }]);
+    // The page was no search.
+    expect(later.errors).toEqual([]);
   });
 });
 

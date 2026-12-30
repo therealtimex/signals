@@ -11,8 +11,7 @@ export function listPrivateValues(contactId: string): PrivateValues {
     // A name can have numbers of another kind in it, such as years.
     withoutPrivateIdentifiers(name) === name ? null : name,
     ...listContactChannels(contactId).map((channel) => channel.value),
-    ...listIdentitiesByContact(contactId)
-      .filter((identity) => !isResearchPlatform(identity.platform))
-      .flatMap((identity) => [identity.platformHandle, identity.platformUserId, identity.platformUrl]),
+    ...listIdentitiesByContact(contactId).flatMap((identity) =>
+      isResearchPlatform(identity.platform) ? [] : [identity.platformHandle, identity.platformUserId, identity.platformUrl]),
   ]);
 }
