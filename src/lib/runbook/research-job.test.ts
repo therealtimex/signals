@@ -8,6 +8,7 @@ import { db } from "@/lib/db/client";
 import { createContact, updateContact } from "@/lib/db/queries/contacts";
 import { getContactRunbookState } from "@/lib/db/queries/contact-runbooks";
 import { createIdentity } from "@/lib/db/queries/identities";
+import { assembleRunbookEvidence } from "@/lib/db/queries/runbook-evidence";
 import { getRunbookJobById, RUNBOOK_JOB_DEADLINE_SEC } from "@/lib/db/queries/runbook-jobs";
 import { logSeenPost } from "@/lib/db/queries/seen-posts";
 import { getWorkflowRun, listWorkflowRuns } from "@/lib/db/queries/workflows";
@@ -857,6 +858,20 @@ describe("runbook research job", () => {
       host.state.down = false;
       await eventually(() => expect(host.state.sessions).toEqual([]));
     });
+  });
+
+  it("shows the agent public details only, and keeps the stored facts and the runbook's freshness (#743)", async () => {
+    const { host, contact, job } = await startedJob({}, { name: "Robin +1 555 ••• ••22", bio: "Baker. Call +1 555 010 0222" });
+
+    expect(readBrief(host)).toContain('"name": "Robin"');
+    expect(readBrief(host)).toContain('"bio": "Baker. Call"');
+    expect(JSON.stringify(await invoke("get_runbook_job", { jobId: job.id }))).not.toMatch(/555|••22/);
+    const stored = assembleRunbookEvidence(contact.id, "connect")!;
+    expect(stored.evidence).toMatchObject({ name: "Robin +1 555 ••• ••22" });
+    expect(job.evidence).toEqual(stored.evidence);
+
+    await complete(job.id, runbookSynthesis());
+    expect(getContactRunbookState(contact.id, "connect").freshness).toBe("fresh");
   });
 
   it("does not let research change the contact, or make its own runbook stale", async () => {
