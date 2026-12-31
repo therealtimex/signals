@@ -1,15 +1,16 @@
 // @vitest-environment happy-dom
 
 import { describe, expect, it, vi } from "vitest";
-import { act, createElement } from "react";
+import { act, createElement, Fragment } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ContactListClient } from "@/app/dashboard/contacts/contact-list-client";
 import type { ContactDTO } from "@/lib/db/queries/contact-dto";
 
+const nav = vi.hoisted(() => ({ push: vi.fn(), address: "" }));
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }),
-  useSearchParams: () => new URLSearchParams(),
+  useRouter: () => ({ refresh: vi.fn(), push: nav.push }),
+  useSearchParams: () => new URLSearchParams(nav.address),
 }));
 
 vi.mock("next/link", () => ({
@@ -30,23 +31,16 @@ vi.mock("@/components/contact-list-saved-views-toolbar", () => ({
   ContactListSavedViewsToolbar: () => null,
 }));
 
-vi.mock("@/components/contact-list-filter-chips", () => ({
-  ContactListFilterChips: () => null,
-}));
-
+// The Radix select can't be driven in happy-dom. In this native one, the placeholder is the entry without a value.
 vi.mock("@/components/ui/select", () => {
-  function passthrough(tag: string) {
-    function SelectStub({ children }: { children?: React.ReactNode }) {
-      return createElement(tag, null, children);
-    }
-    return SelectStub;
-  }
+  const Children = ({ children }: { children?: React.ReactNode }) => createElement(Fragment, null, children);
   return {
-    Select: passthrough("div"),
-    SelectContent: passthrough("div"),
-    SelectItem: passthrough("option"),
-    SelectTrigger: passthrough("div"),
-    SelectValue: passthrough("span"),
+    Select: ({ value, onValueChange, children }: { value: string; onValueChange: (value: string) => void; children: React.ReactNode }) =>
+      createElement("select", { value, onChange: (event: { target: { value: string } }) => onValueChange(event.target.value) }, children),
+    SelectTrigger: Children,
+    SelectContent: Children,
+    SelectValue: ({ placeholder }: { placeholder: string }) => createElement("option", { value: "" }, placeholder),
+    SelectItem: ({ value, children }: { value: string; children: React.ReactNode }) => createElement("option", { value }, children),
   };
 });
 
@@ -75,7 +69,8 @@ describe("ContactListClient", () => {
     const container = document.createElement("div");
     const root = createRoot(container);
     const show = (contacts: ContactDTO[]) => act(async () => root.render(createElement(ContactListClient, {
-      contacts, total: contacts.length, page: 1, pageSize: 25, filters: {}, provenanceTemplates: [], provenanceWorkflowRuns: [],
+      contacts, total: contacts.length, page: 1, pageSize: 25, filters: {}, nicheOptions: [],
+        provenanceTemplates: [], provenanceWorkflowRuns: [],
     })));
     await show([]);
     const form = container.querySelector("form")!;
@@ -88,6 +83,42 @@ describe("ContactListClient", () => {
     vi.unstubAllGlobals();
   });
 
+  it("shows the niche, what is missing and the fit tier, and puts each choice in the address (#748)", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    nav.address = "niche=n1&missing=email&fitTier=A&page=3";
+    const container = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(container);
+    await act(async () => root.render(createElement(ContactListClient, {
+      contacts: [listContact], total: 1, page: 1, pageSize: 25, filters: { niche: "n1", missing: "email", fitTier: "A" },
+      nicheName: "Tea fair", nicheOptions: [{ id: "n1", name: "Tea fair" }, { id: "n2", name: "Coffee week" }],
+      provenanceTemplates: [], provenanceWorkflowRuns: [],
+    })));
+    const field = (unchosen: string) => [...container.querySelectorAll("select")].find((one) => one.textContent!.includes(unchosen))!;
+    const shown = (unchosen: string) => field(unchosen).options[field(unchosen).selectedIndex]!.textContent;
+    const choose = (unchosen: string, value: string) => act(async () => {
+      const select = field(unchosen);
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(["Any niche", "Missing or not", "Any fit"].map(shown)).toEqual(["Tea fair", "Missing: Email address", "Fit: A"]);
+    expect([...container.querySelectorAll("button")].flatMap((one) => one.getAttribute("aria-label") ?? []).filter((label) => label.startsWith("Remove")))
+      .toEqual(["Remove Niche: Tea fair", "Remove Missing: Email address", "Remove Fit: A"]);
+    await choose("Any niche", "n2");
+    await choose("Missing or not", "current_job");
+    await choose("Any fit", "unknown");
+    await choose("Any niche", "all");
+    expect(nav.push.mock.calls).toEqual([
+      ["/dashboard/contacts?niche=n2&missing=email&fitTier=A"],
+      ["/dashboard/contacts?niche=n1&missing=current_job&fitTier=A"],
+      ["/dashboard/contacts?niche=n1&missing=email&fitTier=unknown"],
+      ["/dashboard/contacts?missing=email&fitTier=A"],
+    ]);
+    act(() => root.unmount());
+    container.remove();
+    nav.address = "";
+    vi.unstubAllGlobals();
+  });
+
   it("renders platform marks instead of raw slugs and drops empty company dashes", () => {
     const html = renderToStaticMarkup(
       createElement(ContactListClient, {
@@ -96,6 +127,7 @@ describe("ContactListClient", () => {
         page: 1,
         pageSize: 25,
         filters: {},
+        nicheOptions: [],
         provenanceTemplates: [],
         provenanceWorkflowRuns: [],
       }),

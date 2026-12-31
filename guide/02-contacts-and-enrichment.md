@@ -21,9 +21,14 @@ Key features of the contacts list:
 
 - **Search** — Find contacts by name, company, or headline
 - **Stage filter** — Filter by funnel stage (All Stages, Prospect, Engaged, Qualified, Opportunity, Customer, Advocate)
+- **Any niche** — Show the contacts that belong to a niche. Niches and memberships marked as private don't show here.
+- **Missing or not** — Show the contacts without an account, a current job, an email address, a fit score or tags, or those with neither a headline nor a bio. An address that is only the ID or handle of a Gmail account, or only predicted, doesn't count as an email address.
+- **Any fit** — Show the contacts with fit tier A, B, C or Unknown, as your agent scored them. Unknown means scored, but the fit couldn't be told; contacts that were never scored are under **Missing: Fit score**.
 - **Show Archived** toggle — Reveal contacts that agents have flagged for pruning (hidden by default)
 - **Add Contact** — Manually create a contact or let agents discover them automatically
 - **Enrichment scores** — Each contact shows a score from 0-100 indicating data completeness
+
+An email address or a job that is marked as private counts as there on this page. Your agent leaves private entries out unless it asks for them, so it can name more contacts without an email address or a current job than you see here.
 
 ### Understanding Enrichment Scores
 
@@ -218,13 +223,14 @@ Events come in through your terminal agent: it creates them with `upsert_event` 
 
 ## Companies
 
-**Companies** in the sidebar lists your companies, funds and teams, also the ones without linked people. Above the list you can choose, once there are tags or niches:
+**Companies** in the sidebar lists your companies, funds and teams, also the ones without linked people. Above the list you can choose, with tags and niches only once there are any:
 
 - **Tags** — companies that have every tag you tick
 - **Without tags** — companies that have none of the tags you tick, for example the ones that aren't tagged as contacted yet
-- **Any niche** — companies that belong to a niche, or where a member of it has a current job stored in Signals
+- **Any niche** — companies that belong to a niche, or where a member of it has a current job stored in Signals. With a niche chosen, you can list only one of the two; a company can be in both.
+- **Any domain** — choose **Missing: Domain** for the companies without a primary web domain, also when they have a mail domain alias
 
-The filters work together with the search and with each other. The tags and the niche show below as chips: remove one there, or all filters and the search with **Clear filters**. Entries marked as private don't show here, and a private membership or job doesn't count.
+The filters work together with the search and with each other. These choices show below as chips: remove one there, or all filters and the search with **Clear filters**. Entries marked as private don't show here, and a private membership or job doesn't count.
 
 ## Multi-Platform Golden Record
 

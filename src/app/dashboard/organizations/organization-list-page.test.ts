@@ -96,6 +96,29 @@ describe("filters of the Companies page (#864)", () => {
     expect([filters.tags, filters.excludeTags]).toEqual([["contacted"], ["tea"]]);
   });
 
+  it("lists the companies without a domain, together with the other filters (#748)", async () => {
+    sqlite.prepare("update orgs set domain = 'open.example' where name = 'Open'").run();
+    sqlite.prepare("update orgs set domain = '  ' where name = 'Unchecked'").run();
+    expect((await open({ missing: "domain" })).names).toEqual(["Elsewhere", "Employer", "Unchecked", "Written to"]);
+    expect((await open({ missing: "domain", niche: fair, tags: "checked" })).names).toEqual(["Employer", "Written to"]);
+    const { total, filters } = await open({ missing: "shoes" });
+    expect([total, filters.missing]).toEqual([5, undefined]);
+  });
+
+  it("lists the companies that belong to a niche, or those where a member works; one can be both (#748)", async () => {
+    const ben = createContact({ name: "Ben" }).id;
+    join("contact", ben, fair);
+    const { id: orgId } = sqlite.prepare("select id from orgs where name = 'Open'").get() as { id: string };
+    db.insert(contactEmployments).values({ id: "job-2", contactId: ben, orgId, isCurrent: true, source: "test" }).run();
+    expect((await open({ niche: fair, link: "member" })).names).toEqual(["Open", "Unchecked", "Written to"]);
+    expect((await open({ niche: fair, link: "employer" })).names).toEqual(["Employer", "Open"]);
+    expect((await open({ niche: fair, link: "guest" })).total).toBe(4);
+    // Without a niche there is nothing to be linked to.
+    const { total, filters } = await open({ link: "employer" });
+    expect([total, filters.link]).toEqual([5, undefined]);
+    expect((await open({ niche: quiet, link: "member" })).total).toBe(0);
+  });
+
   it("shows a private niche like an unknown one", async () => {
     const [secret, unknown] = [await open({ niche: quiet }), await open({ niche: "no-such-id" })];
     expect([secret.total, secret.nicheName]).toEqual([0, undefined]);

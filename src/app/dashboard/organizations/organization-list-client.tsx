@@ -32,6 +32,8 @@ import { orgInitials, peopleSummary } from "@/lib/orgs/org-list-display";
 import {
   describeOrgListFilterChips,
   ORG_LIST_TAGS_MAX,
+  ORG_NICHE_LINK_LABELS,
+  ORG_NICHE_LINKS,
   orgListHasFilters,
   withOrgListFilter,
   withoutOrgListFilters,
@@ -65,6 +67,47 @@ export function OrganizationListClient(props: OrganizationListClientProps) {
   );
 }
 
+/** The fields for a niche, for how a company belongs to it, and for a missing domain. */
+function NicheAndDomainFields({ filters, nicheOptions, onChange }: Pick<OrganizationListClientProps, "filters" | "nicheOptions"> & {
+  onChange: (key: string, value: string) => void;
+}) {
+  return (
+    <>
+      {nicheOptions.length > 0 ? (
+        <Select
+          // Empty for a niche that isn't offered: the field then says "Another niche".
+          value={filters.nicheId ? (nicheOptions.find(({ id }) => id === filters.nicheId)?.id ?? "") : "any"}
+          onValueChange={(value) => onChange("niche", value === "any" ? "" : value)}
+        >
+          <SelectTrigger className="w-44" aria-label="Niche"><SelectValue placeholder="Another niche" /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="any">Any niche</SelectItem>
+            {nicheOptions.map(({ id, name }) => <SelectItem key={id} value={id}>{name}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      ) : null}
+
+      {filters.nicheId ? (
+        <Select value={filters.link ?? "any"} onValueChange={(value) => onChange("link", value === "any" ? "" : value)}>
+          <SelectTrigger className="w-64" aria-label="Link to the niche"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="any">Members and employers</SelectItem>
+            {ORG_NICHE_LINKS.map((link) => <SelectItem key={link} value={link}>{ORG_NICHE_LINK_LABELS[link]}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      ) : null}
+
+      <Select value={filters.missing ?? "any"} onValueChange={(value) => onChange("missing", value === "any" ? "" : value)}>
+        <SelectTrigger className="w-44" aria-label="Domain"><SelectValue /></SelectTrigger>
+        <SelectContent>
+          <SelectItem value="any">Any domain</SelectItem>
+          <SelectItem value="domain">Missing: Domain</SelectItem>
+        </SelectContent>
+      </Select>
+    </>
+  );
+}
+
 function OrganizationListInner({
   orgs,
   total,
@@ -90,7 +133,7 @@ function OrganizationListInner({
   }
 
   function removeChip({ key, value }: OrgListFilterChip) {
-    updateParams(key, ...(key === "niche" ? [] : filters[key].filter((tag) => tag !== value)));
+    updateParams(key, ...(key === "tags" || key === "excludeTags" ? filters[key].filter((tag) => tag !== value) : []));
   }
 
   const createPageUrl = useCallback(
@@ -185,19 +228,7 @@ function OrganizationListInner({
           </>
         ) : null}
 
-        {nicheOptions.length > 0 ? (
-          <Select
-            // Empty for a niche that isn't offered: the field then says "Another niche".
-            value={filters.nicheId ? (nicheOptions.find(({ id }) => id === filters.nicheId)?.id ?? "") : "any"}
-            onValueChange={(value) => updateParams("niche", value === "any" ? "" : value)}
-          >
-            <SelectTrigger className="w-44" aria-label="Niche"><SelectValue placeholder="Another niche" /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="any">Any niche</SelectItem>
-              {nicheOptions.map(({ id, name }) => <SelectItem key={id} value={id}>{name}</SelectItem>)}
-            </SelectContent>
-          </Select>
-        ) : null}
+        <NicheAndDomainFields filters={filters} nicheOptions={nicheOptions} onChange={updateParams} />
 
         <Select
           value={filters.sort ?? "updated"}

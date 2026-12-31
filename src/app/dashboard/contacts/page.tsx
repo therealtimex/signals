@@ -4,6 +4,8 @@ import {
   listContactProvenanceTemplates,
   listContactProvenanceWorkflowRuns,
 } from "@/lib/db/queries/contact-list-provenance";
+import { listNicheChoices } from "@/lib/db/queries/niches";
+import { readShownNiche } from "@/lib/niches/niche-report";
 import { pageOrLast, parsePaginationParams } from "@/lib/pagination";
 import {
   enrichmentTierToScoreRange,
@@ -22,9 +24,10 @@ import { notFound } from "next/navigation";
 export default async function ContactsPage({
   searchParams,
 }: {
-  searchParams: Promise<Record<string, string | undefined>>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const params = await searchParams;
+  // An address can name a filter twice: the first one counts.
+  const params = Object.fromEntries(Object.entries(await searchParams).map(([key, value]) => [key, [value].flat()[0]]));
   const filters = parseContactListFilterState(params);
   const { page: asked, pageSize } = parsePaginationParams(params);
   const includeArchived = filters.archived === true;
@@ -52,6 +55,11 @@ export default async function ContactsPage({
       createdSourceDetail: filters.createdSourceDetail,
       createdTemplateId: filters.createdTemplateId,
       hasRelationshipGoal: filters.hasRelationshipGoal,
+      // Private niches and memberships stay out, as on the Companies page. Private addresses and jobs count: this is the user's own screen.
+      nicheId: filters.niche,
+      sharedNicheOnly: true,
+      ...(filters.missing ? { missing: [filters.missing] } : {}),
+      fitTier: filters.fitTier,
       ...(filters.createdSource ? { createdSource: filters.createdSource as CreatedSource } : {}),
       ...(filters.minEnrichmentScore && !tierRange
         ? { minEnrichmentScore: parseInt(filters.minEnrichmentScore, 10) }
@@ -96,6 +104,8 @@ export default async function ContactsPage({
           page={page}
           pageSize={pageSize}
           filters={filters}
+          nicheName={filters.niche ? readShownNiche({ nicheId: filters.niche })?.name : undefined}
+          nicheOptions={listNicheChoices()}
           provenanceTemplates={provenanceTemplates}
           provenanceWorkflowRuns={provenanceWorkflowRuns}
         />

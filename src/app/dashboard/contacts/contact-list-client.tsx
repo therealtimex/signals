@@ -50,10 +50,13 @@ import {
   CONTACT_LIST_SORT_OPTIONS,
   ENRICHMENT_TIERS,
   ENRICHMENT_TIER_LABELS,
+  FIT_TIER_LABELS,
   RELATIONSHIP_GOAL_FILTER_OPTIONS,
   RELATIONSHIP_GOAL_STATUS_FILTER_OPTIONS,
   contactListSortValue,
 } from "@/lib/contacts/list-filters";
+import { CONTACT_FIT_TIER_ENUM } from "@/lib/contact-fit";
+import { CONTACT_GAP_LABELS, CONTACT_GAPS } from "@/lib/contacts/gaps";
 import { CREATION_TAG_LABELS } from "@/lib/db/creation-sources";
 import type {
   ContactProvenanceTemplateOption,
@@ -80,6 +83,9 @@ interface ContactListClientProps {
   page: number;
   pageSize: number;
   filters: ContactListFilterState;
+  /** The name of the chosen niche, unless the page doesn't show it. */
+  nicheName?: string;
+  nicheOptions: { id: string; name: string }[];
   provenanceTemplates: ContactProvenanceTemplateOption[];
   provenanceWorkflowRuns: ContactProvenanceWorkflowRunOption[];
 }
@@ -90,6 +96,8 @@ export function ContactListClient({
   page,
   pageSize,
   filters,
+  nicheName,
+  nicheOptions,
   provenanceTemplates,
   provenanceWorkflowRuns,
 }: ContactListClientProps) {
@@ -123,8 +131,9 @@ export function ContactListClient({
       describeContactListFilterChips(filters, {
         templateNames,
         workflowRunLabels,
+        nicheName,
       }),
-    [filters, templateNames, workflowRunLabels],
+    [filters, templateNames, workflowRunLabels, nicheName],
   );
 
   const navigateWithFilters = useCallback(
@@ -363,6 +372,51 @@ export function ContactListClient({
               {ENRICHMENT_TIERS.map((tier) => (
                 <SelectItem key={tier} value={tier}>
                   {ENRICHMENT_TIER_LABELS[tier]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {nicheOptions.length > 0 ? (
+            <Select
+              // Empty for a niche that isn't offered: the field then says "Another niche".
+              value={filters.niche ? (nicheOptions.find(({ id }) => id === filters.niche)?.id ?? "") : "all"}
+              onValueChange={(v) => updateParams("niche", v)}
+            >
+              <SelectTrigger className="w-[180px]" aria-label="Niche">
+                <SelectValue placeholder="Another niche" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Any niche</SelectItem>
+                {nicheOptions.map(({ id, name }) => (
+                  <SelectItem key={id} value={id}>
+                    {name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : null}
+          <Select value={filters.missing ?? "all"} onValueChange={(v) => updateParams("missing", v)}>
+            <SelectTrigger className="w-[210px]" aria-label="What is missing">
+              <SelectValue placeholder="Missing" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Missing or not</SelectItem>
+              {CONTACT_GAPS.map((gap) => (
+                <SelectItem key={gap} value={gap}>
+                  Missing: {CONTACT_GAP_LABELS[gap]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select value={filters.fitTier ?? "all"} onValueChange={(v) => updateParams("fitTier", v)}>
+            <SelectTrigger className="w-[140px]" aria-label="Fit tier">
+              <SelectValue placeholder="Fit tier" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Any fit</SelectItem>
+              {CONTACT_FIT_TIER_ENUM.map((tier) => (
+                <SelectItem key={tier} value={tier}>
+                  Fit: {FIT_TIER_LABELS[tier]}
                 </SelectItem>
               ))}
             </SelectContent>

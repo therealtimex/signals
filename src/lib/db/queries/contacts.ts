@@ -322,6 +322,8 @@ export function listContacts(opts?: {
    * `email` don't match private channels and employments, and each contact comes without them.
    */
   sharedOnly?: boolean;
+  /** Only the niche and the membership must be shared, as on the Contacts page: private addresses and jobs count there. */
+  sharedNicheOnly?: boolean;
   fitTier?: NonNullable<Contact["fitTier"]>;
   /** Inclusive; unscored contacts (null fitScore) never match. */
   minFitScore?: number;
@@ -517,6 +519,7 @@ export function listContacts(opts?: {
   }
   if (opts?.excludeTags?.length) conditions.push(carriesNoTagOf(readableContactTagsSql, opts.excludeTags));
   if (opts?.nicheId) {
+    const sharedNiche = opts.sharedOnly || opts.sharedNicheOnly;
     conditions.push(
       exists(
         db
@@ -529,12 +532,12 @@ export function listContacts(opts?: {
               eq(graphEdges.srcId, contacts.id),
               eq(graphEdges.dstType, "niche"),
               eq(graphEdges.dstId, opts.nicheId),
-              opts.sharedOnly ? eq(graphEdges.scope, "shared") : undefined,
+              sharedNiche ? eq(graphEdges.scope, "shared") : undefined,
             ),
           ),
       ),
     );
-    if (opts.sharedOnly) {
+    if (sharedNiche) {
       conditions.push(
         exists(
           db

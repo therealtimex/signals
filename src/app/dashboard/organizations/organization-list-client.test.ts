@@ -117,6 +117,26 @@ describe("the filters above the companies (#864)", () => {
     ]);
   });
 
+  it("asks for the kind of link only with a niche, and for a missing domain always (#748)", async () => {
+    const field = (unchosen: string) => [...container.querySelectorAll("select")].find((one) => one.textContent!.includes(unchosen));
+    const choose = (unchosen: string, value: string) => act(async () => {
+      field(unchosen)!.value = value;
+      field(unchosen)!.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await show("page=2");
+    expect(field("Members and employers")).toBeUndefined();
+    await choose("Any domain", "domain");
+    await show("niche=n1&link=member&missing=domain&page=2", [acme], "Tea fair");
+    expect([field("Members and employers")!.value, field("Any domain")!.value]).toEqual(["member", "domain"]);
+    await choose("Members and employers", "employer");
+    await choose("Any domain", "any");
+    expect(nav.push.mock.calls).toEqual([
+      ["/dashboard/organizations?missing=domain"],
+      ["/dashboard/organizations?niche=n1&missing=domain&link=employer"],
+      ["/dashboard/organizations?niche=n1&link=member"],
+    ]);
+  });
+
   it("says that nothing matches with any filter, and that there are no companies without one", async () => {
     for (const address of ["tags=a", "excludeTags=a", "niche=gone", "people=unlinked", "source=import", "search=x"]) {
       await show(address, []);
