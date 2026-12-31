@@ -1,6 +1,6 @@
 import type {
   SnowballCandidateStats,
-  SnowballCandidateView,
+  SnowballCardView,
 } from "@/lib/workflows/snowball-candidates";
 import type { CandidateStatusParam } from "@/lib/workflows/snowball-candidate-filter";
 import type { SnowballCandidatePromotionPreview } from "@/lib/workflows/snowball-candidate-bulk";
@@ -8,8 +8,7 @@ import type { WorkflowRunAgentThread } from "@/lib/workflows/workflow-run-agent-
 
 export type QuarantineStatusFilter = CandidateStatusParam;
 
-export type QuarantineCandidateItem = SnowballCandidateView & {
-  version: string;
+export type QuarantineCandidateItem = SnowballCardView & {
   promotion: SnowballCandidatePromotionPreview;
   runStatus: string | null;
   agentThread: WorkflowRunAgentThread;

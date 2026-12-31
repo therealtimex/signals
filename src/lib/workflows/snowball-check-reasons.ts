@@ -1,4 +1,4 @@
-import type { SnowballCandidateView } from "@/lib/workflows/snowball-candidates";
+import type { SnowballCard } from "@/lib/workflows/snowball-candidate-cards";
 import type { SnowballIdentityEvidenceErrorReason } from "@/lib/workflows/snowball-identity-evidence";
 
 /** Every reason an identity check can fail with. The last one stands for any unexpected error. */
@@ -43,9 +43,9 @@ export function isUnfinishedCheckReason(reason: string): boolean {
 
 /** The two kinds of open candidate: those a person can decide, and those nobody could check. */
 export function countOpenCandidates(
-  candidates: Array<Pick<SnowballCandidateView, "status" | "checkFinished">>,
+  candidates: Array<Pick<SnowballCard, "status" | "checkFinished">>,
 ): { awaiting: number; unfinished: number } {
-  const open = candidates.filter(({ status }) => status === "identity_unverified");
+  const open = candidates.filter(({ status }) => status === "open");
   const unfinished = open.filter(({ checkFinished }) => !checkFinished).length;
   return { awaiting: open.length - unfinished, unfinished };
 }

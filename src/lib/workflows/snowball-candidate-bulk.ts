@@ -1,31 +1,37 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { inArray } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { findLinkedInProfileClaims, type ContactPlatformClaimant } from "@/lib/db/identity-claims";
 import { contacts, snowballCandidates } from "@/lib/db/schema";
 import type { SnowballCandidate } from "@/lib/db/types";
+import {
+  readSnowballCards,
+  readSnowballCardsOf,
+  type SnowballCard,
+} from "@/lib/workflows/snowball-candidate-cards";
 import { canonicalLinkedInProfile } from "@/lib/workflows/snowball-identity-evidence";
 import {
   promoteSnowballCandidate,
   SnowballCandidatePromoteError,
 } from "@/lib/workflows/snowball-candidate-promote";
 import {
-  listOpenSnowballCandidatesByProfile,
   normalizeSnowballCandidateProfile,
+  setProfileStatus,
   SnowballCandidateTransitionError,
-  snowballCandidateVersion,
   type SnowballCandidateStatus,
 } from "@/lib/workflows/snowball-candidates";
 
 export type SnowballCandidateReviewAction = "dismiss" | "reopen";
 
-/** `version` is the row as the caller saw it. Without one, only the status protects the row. */
+/** `version` is the card as the caller saw it. Without one, only the status protects it. */
 export type SnowballCandidateTarget = { id: string; version?: string };
 
 export type SnowballCandidatePromotionBlocker =
   | "dismissed"
   | "name_missing"
   | "profile_address"
-  | "company_profile";
+  | "company_profile"
+  /** Only on the page: promoting would add a second contact for this person. */
+  | "in_contacts";
 
 type NamedCandidate = { id: string; name: string };
 
@@ -38,7 +44,7 @@ export type SnowballCandidatePromotionPreview =
       profileKey: string;
       /** The contact that already has this profile. Promotion adds none then. */
       contact: { id: string; name: string; archived: boolean } | null;
-      /** The other open rows that promotion closes with this one. */
+      /** The other open cards that promotion closes with this one, such as one with a country's address. */
       closes: NamedCandidate[];
     };
 
@@ -56,6 +62,8 @@ export type SnowballCandidateReviewResult = {
   /** The status after the action, null when the row doesn't exist. */
   status: SnowballCandidateStatus | null;
   outcome: SnowballCandidateReviewOutcome;
+  /** The rows of other runs that found the same profile and changed with it, unless they were sent, too. */
+  alsoChanged?: string[];
 };
 
 export type SnowballCandidatePromoteResult = {
@@ -71,7 +79,7 @@ export type SnowballCandidatePromoteResult = {
     | "changed"
     | "not_found";
   contactId?: string | null;
-  /** For promoted: open rows of the same profile that were not in the request and are closed too. */
+  /** For promoted: other open cards of the same profile that were not in the request and are closed too. */
   alsoPromoted?: NamedCandidate[];
   /** For promoted_together: the name on the row that made the contact. */
   togetherWith?: string;
@@ -90,13 +98,23 @@ function loadCandidates(targets: SnowballCandidateTarget[]): Map<string, Snowbal
   return new Map(rows.map((row) => [row.id, row]));
 }
 
-function changedSince(target: SnowballCandidateTarget, row: SnowballCandidate): boolean {
-  return target.version !== undefined && target.version !== snowballCandidateVersion(row);
+function changedSince(target: SnowballCandidateTarget, card: SnowballCard | undefined): boolean {
+  return target.version !== undefined && target.version !== card?.version;
+}
+
+/** The cards of these profiles that have open rows and aren't promoted, under the row that stands for each. */
+function openCards(profileKeys: string[]): Array<NamedCandidate & { profileKey: string }> {
+  return readSnowballCards(profileKeys).flatMap(({ status, shown, rows }) =>
+    status !== "promoted" && rows.some((row) => row.status === "identity_unverified")
+      ? [{ id: shown.id, name: shown.proposedName, profileKey: shown.profileKey }]
+      : []
+  );
 }
 
 /**
- * Dismisses or reopens many rows, with one result per distinct id in the order given. Rows that are
- * promoted, gone, or no longer what the caller saw are reported and left as they are.
+ * Dismisses or reopens many profiles, with one result per distinct id in the order given. A decision
+ * counts for the rows of every run that found the profile. Rows that are promoted, gone, or no longer
+ * what the caller saw are reported and left as they are.
  */
 export function reviewSnowballCandidates(
   action: SnowballCandidateReviewAction,
@@ -108,24 +126,26 @@ export function reviewSnowballCandidates(
   const unique = uniqueTargets(targets);
   return db.transaction(() => {
     const rows = loadCandidates(unique);
+    const cards = readSnowballCardsOf([...rows.keys()]);
+    const sent = new Set(rows.keys());
     const results = unique.map((target): SnowballCandidateReviewResult => {
       const row = rows.get(target.id);
       if (!row) return { id: target.id, name: null, status: null, outcome: "not_found" };
       const kept = { id: row.id, name: row.proposedName, status: row.status };
       if (row.status === "promoted") return { ...kept, outcome: "already_promoted" };
-      if (row.status === next) return { ...kept, outcome: "unchanged" };
-      if (changedSince(target, row)) return { ...kept, outcome: "changed" };
-      return { ...kept, status: next, outcome: done };
+      const card = cards.get(row.id);
+      const changes = card?.rows.filter(({ status }) => status !== next && status !== "promoted") ?? [];
+      if (changes.length === 0) return { ...kept, outcome: "unchanged" };
+      if (changedSince(target, card)) return { ...kept, outcome: "changed" };
+      const others = changes.flatMap(({ id }) => sent.has(id) ? [] : [id]);
+      return {
+        ...kept,
+        status: next,
+        outcome: done,
+        ...(others.length > 0 ? { alsoChanged: others } : {}),
+      };
     });
-    const ids = results.flatMap(({ id, outcome }) => outcome === done ? [id] : []);
-    if (ids.length > 0) {
-      db.update(snowballCandidates).set({ status: next, updatedAt: now })
-        .where(and(
-          inArray(snowballCandidates.id, ids),
-          eq(snowballCandidates.status, action === "dismiss" ? "identity_unverified" : "dismissed"),
-        ))
-        .run();
-    }
+    setProfileStatus(results.flatMap(({ id, outcome }) => outcome === done ? [id] : []), next, now);
     return results;
   }, { behavior: "immediate" });
 }
@@ -182,11 +202,13 @@ function checkPromotions(candidates: PromotionRow[]): PromotionCheck[] {
 
 /** What promoting each row on its own would do, for the confirmation. In the order given. */
 export function previewSnowballCandidatePromotions(
-  candidates: Array<Pick<SnowballCandidate, "id" | "status" | "proposedName" | "profileUrl">>,
+  candidates: Array<
+    Pick<SnowballCandidate, "id" | "status" | "proposedName" | "profileUrl" | "profileKey">
+  >,
 ): SnowballCandidatePromotionPreview[] {
   const checks = checkPromotions(candidates);
   const ready = checks.flatMap((check) => check.blocker === null ? [check] : []);
-  const open = listOpenSnowballCandidatesByProfile(ready.map(({ profileKey }) => profileKey));
+  const open = openCards(ready.map(({ profileKey }) => profileKey));
   const nameById = new Map(
     db.select({ id: contacts.id, name: contacts.name }).from(contacts)
       .where(inArray(
@@ -208,7 +230,7 @@ export function previewSnowballCandidatePromotions(
         archived: claimant.archived,
       },
       closes: open.flatMap((row) =>
-        row.profileKey === profileKey && row.id !== candidates[index].id
+        row.profileKey === profileKey && row.profileKey !== candidates[index].profileKey
           ? [{ id: row.id, name: row.name }]
           : []
       ),
@@ -222,6 +244,7 @@ function promoteOne(
   options: {
     now: number | undefined;
     selected: ReadonlyMap<string, unknown>;
+    cards: ReadonlyMap<string, SnowballCard>;
     /** Per profile, the first row that was promoted and the address it was promoted with. */
     firstByProfile: Map<string, { name: string; profileUrl: string }>;
   },
@@ -231,7 +254,8 @@ function promoteOne(
   if (row.status === "promoted") {
     return { ...kept, outcome: "already_promoted", contactId: row.promotedContactId };
   }
-  if (changedSince(target, row)) return { ...kept, outcome: "changed" };
+  const card = options.cards.get(row.id);
+  if (changedSince(target, card)) return { ...kept, outcome: "changed" };
   let promotedAs: { profileKey: string; profileUrl: string } | undefined;
   try {
     const result = db.transaction((): SnowballCandidatePromoteResult => {
@@ -240,12 +264,15 @@ function promoteOne(
       if (check.blocker !== null) return { ...kept, outcome: "left_out", blocker: check.blocker };
       const profileUrl = options.firstByProfile.get(check.profileKey)?.profileUrl ??
         check.profileUrl;
-      const alsoPromoted = listOpenSnowballCandidatesByProfile([check.profileKey])
-        .flatMap(({ id, name }) => options.selected.has(id) ? [] : [{ id, name }]);
+      const alsoPromoted = openCards([check.profileKey]).flatMap(({ id, name, profileKey }) =>
+        options.selected.has(id) || profileKey === row.profileKey ? [] : [{ id, name }]
+      );
       const promoted = promoteSnowballCandidate(row.id, {
         confirmed: true,
         now: options.now,
         profileUrl,
+        // What the card showed, also when its row has no company and no title of its own.
+        ...(card?.shown.id === row.id ? { company: card.company, title: card.title } : {}),
       });
       promotedAs = { profileKey: check.profileKey, profileUrl };
       return {
@@ -289,7 +316,7 @@ export function promoteSnowballCandidates(
   const unique = uniqueTargets(targets);
   const before = loadCandidates(unique);
   const firstByProfile = new Map<string, { name: string; profileUrl: string }>();
-  const options = { now, selected: before, firstByProfile };
+  const options = { now, selected: before, cards: readSnowballCardsOf([...before.keys()]), firstByProfile };
   const results = unique.map((target) => {
     const row = before.get(target.id);
     const profile = row && row.status !== "promoted" ? promotionProfile(row) : null;

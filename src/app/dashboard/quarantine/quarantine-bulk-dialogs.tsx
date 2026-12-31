@@ -72,7 +72,7 @@ export function ReviewConfirmDialog({
         <AlertDialogDescription>
           {dismiss
             ? "They leave the queue. You can reopen them from Dismissed at any time."
-            : "They go back to the queue and need verification again."}
+            : "They are no longer dismissed. Those who aren't in your contacts need verification again."}
         </AlertDialogDescription>
       </AlertDialogHeader>
       <AlertDialogFooter>

@@ -30,6 +30,7 @@ import {
 import { cn } from "@/lib/utils";
 import type { SnowballCandidateReasonCount } from "@/lib/workflows/snowball-candidates";
 import { CandidateReviewDialog } from "./candidate-review-dialog";
+import { KnownContactLink } from "./known-contact-link";
 import { QuarantineBulkBar } from "./quarantine-bulk-bar";
 import {
   buildQuarantineFilterParams,
@@ -38,6 +39,8 @@ import {
   countCandidates,
   failureReasonLabel,
   failureReasonFilterParam,
+  formatCandidateTimestamp,
+  foundInRunsText,
   groupReasonCounts,
   quarantineFiltersActive,
   quarantinePageUrl,
@@ -60,10 +63,11 @@ const STATUS_FILTERS: Array<{
   { value: "unfinished", label: "Not checked", count: (stats) => stats.unfinished },
   { value: "promoted", label: "Promoted", count: (stats) => stats.promoted },
   { value: "dismissed", label: "Dismissed", count: (stats) => stats.dismissed },
+  { value: "known", label: "Already in contacts", count: (stats) => stats.known },
   {
     value: "all",
     label: "All",
-    count: (stats) => stats.identity_unverified + stats.promoted + stats.dismissed,
+    count: (stats) => stats.identity_unverified + stats.promoted + stats.dismissed + stats.known,
   },
 ];
 
@@ -89,7 +93,9 @@ export function CandidateCard({
   onSelect?: (candidate: QuarantineCandidateItem) => void;
   onReview: (candidate: QuarantineCandidateItem) => void;
 }) {
-  const needsCheck = candidate.status === "identity_unverified" && !candidate.checkFinished;
+  const { knownContact } = candidate;
+  const needsCheck = candidate.status === "identity_unverified" && !candidate.checkFinished && !knownContact;
+  const found = foundInRunsText(candidate);
   return (
     <Card
       className={cn("gap-4 p-5", selected && "border-primary")}
@@ -129,6 +135,13 @@ export function CandidateCard({
             Source: {candidate.seedValue}
           </p>
         ) : null}
+        {found ? <p>{found}</p> : null}
+        {candidate.foundAgainAt !== null ? (
+          <p className="sm:col-span-2">
+            Found again after the dismissal: {formatCandidateTimestamp(candidate.foundAgainAt)}
+          </p>
+        ) : null}
+        {knownContact ? <p className="sm:col-span-2"><KnownContactLink contact={knownContact} /></p> : null}
         {needsCheck ? (
           <p className="sm:col-span-2">{checkAgainHint(candidate.failureReason)}</p>
         ) : null}
@@ -301,6 +314,19 @@ function UnfinishedChecksNotice({ unopened }: { unopened: number }) {
   );
 }
 
+/** The lists of open people leave these out, so they say where they are. */
+function KnownPeopleNotice({ count, href }: { count: number; href: string }) {
+  return (
+    <p role="note" className="text-sm text-muted-foreground">
+      {count === 1 ? "1 person who was found is" : `${count.toLocaleString("en-US")} people who were found are`}{" "}
+      already in your contacts, so there is nothing to decide.{" "}
+      <Link href={href} className="text-primary hover:underline">
+        Show {count === 1 ? "this person" : "these people"}
+      </Link>
+    </p>
+  );
+}
+
 function QuarantineCandidateResults({
   candidates,
   uncheckedMatches,
@@ -429,6 +455,7 @@ export function QuarantinePageClient({
   selectableTotal,
   reasonCounts,
   uncheckedMatches,
+  knownMatches,
   currentStatus,
   currentSearch,
   currentFailureReason,
@@ -443,6 +470,8 @@ export function QuarantinePageClient({
   reasonCounts: SnowballCandidateReasonCount[];
   /** With an empty list for decisions: how many under "Not checked" match the same filters. */
   uncheckedMatches: number;
+  /** How many people in contacts match the same filters. */
+  knownMatches: number;
   currentStatus: QuarantineStatusFilter;
   currentSearch?: string;
   currentFailureReason?: string;
@@ -485,6 +514,10 @@ export function QuarantinePageClient({
         <UnfinishedChecksNotice
           unopened={reasonCounts.find(({ reason }) => reason === "check_paused")?.count ?? 0}
         />
+      ) : null}
+
+      {knownMatches > 0 && (currentStatus === "identity_unverified" || currentStatus === "unfinished") ? (
+        <KnownPeopleNotice count={knownMatches} href={updateQuarantineFilterUrl(filterParams, "status", "known")} />
       ) : null}
 
       <QuarantineQueue

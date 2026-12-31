@@ -56,10 +56,11 @@ export function checkAgainHint(reason: string): string {
 }
 
 export function candidateStatusBadge(
-  candidate: Pick<QuarantineCandidateItem, "status" | "checkFinished">,
+  candidate: Pick<QuarantineCandidateItem, "status" | "checkFinished" | "knownContact">,
 ): { label: string; variant: "success" | "neutral" | "warning" } {
   if (candidate.status === "promoted") return { label: "Promoted", variant: "success" };
   if (candidate.status === "dismissed") return { label: "Dismissed", variant: "neutral" };
+  if (candidate.knownContact) return { label: "Already in contacts", variant: "success" };
   return candidate.checkFinished
     ? { label: "Needs verification", variant: "warning" }
     : { label: "Not checked", variant: "neutral" };
@@ -96,7 +97,13 @@ export const PROMOTION_BLOCKER_LABELS: Record<SnowballCandidatePromotionBlocker,
   name_missing: "it has no name",
   profile_address: "its address is not a LinkedIn profile",
   company_profile: "a company already uses this LinkedIn profile",
+  in_contacts: "already in your contacts",
 };
+
+/** Null for the usual case of one run. */
+export function foundInRunsText({ foundInRuns }: Pick<QuarantineCandidateItem, "foundInRuns">): string | null {
+  return foundInRuns.length > 1 ? `Found in ${foundInRuns.length.toLocaleString("en-US")} runs` : null;
+}
 
 export function countCandidates(count: number): string {
   return `${count.toLocaleString("en-US")} ${count === 1 ? "candidate" : "candidates"}`;
@@ -104,11 +111,11 @@ export function countCandidates(count: number): string {
 
 const NAMED_OTHERS = 5;
 
-/** The open rows a promotion closes although they were not selected. */
+/** The cards a promotion closes although they were not selected. One that was dismissed and found again is among them. */
 export function describeAlsoPromoted(rows: Array<{ name: string }>): string {
   const names = rows.slice(0, NAMED_OTHERS).map(({ name }) => name).join(", ");
   const more = rows.length > NAMED_OTHERS ? ` and ${rows.length - NAMED_OTHERS} more` : "";
-  return `${rows.length} other open ${rows.length === 1 ? "candidate" : "candidates"} with the same LinkedIn profile: ${names}${more}`;
+  return `${rows.length} other ${rows.length === 1 ? "candidate" : "candidates"} with the same LinkedIn profile: ${names}${more}`;
 }
 
 export type PromotePreview = {

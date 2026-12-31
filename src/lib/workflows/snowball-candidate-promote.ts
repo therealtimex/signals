@@ -1,10 +1,11 @@
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { recalcContactEnrichment } from "@/lib/db/contact-enrichment-recalc";
 import { resolvePlatformClaim } from "@/lib/db/identity-claims";
 import { snowballCandidates } from "@/lib/db/schema";
 import { createContact, getContactById } from "@/lib/db/queries/contacts";
 import { createIdentity, getIdentityById, updateIdentity } from "@/lib/db/queries/identities";
+import { linkedInHandleIn } from "@/lib/workflows/snowball-candidate-cards";
 import {
   canonicalLinkedInProfile,
   humanQuarantinePromotionPlatformData,
@@ -124,18 +125,11 @@ export function promoteSnowballCandidate(
   };
 
   return db.transaction(() => {
-    const colliding = db.select().from(snowballCandidates).where(and(
-      eq(snowballCandidates.workflowRunId, candidate.workflowRunId),
-      eq(snowballCandidates.platform, "linkedin"),
-      eq(snowballCandidates.profileKey, profile.profileKey),
-    )).get();
-    const canRewriteProfile = !colliding || colliding.id === candidate.id;
     db.update(snowballCandidates).set({
       proposedName: confirmedName,
       proposedNameKey: normalizeSnowballCandidateText(confirmedName),
       proposedCompany: confirmedCompany,
       proposedTitle: confirmedTitle,
-      ...(canRewriteProfile ? profile : {}),
       updatedAt: now,
     }).where(eq(snowballCandidates.id, candidate.id)).run();
 
@@ -184,7 +178,11 @@ export function promoteSnowballCandidate(
     recalcContactEnrichment(contactId);
     const orgId = getContactById(contactId)?.currentEmployment?.orgId ?? null;
     markUnverifiedSnowballCandidatesPromotedByProfile({
-      profileUrl: identity.platformUrl,
+      profile,
+      cardProfileKey: candidate.profileKey,
+      corrected: linkedInHandleIn(candidate.profileKey) !== identity.platformUserId.toLowerCase(),
+      name: confirmedName,
+      company: confirmedCompany,
       contactId,
       identityId,
       orgId,

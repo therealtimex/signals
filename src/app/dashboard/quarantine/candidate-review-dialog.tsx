@@ -31,7 +31,9 @@ import {
   checkAgainHint,
   failureReasonLabel,
   formatCandidateTimestamp,
+  foundInRunsText,
 } from "./quarantine-utils";
+import { KnownContactLink } from "./known-contact-link";
 import type { QuarantineCandidateItem } from "./types";
 import type { LinkedInObservedProfileSnapshot } from "@/lib/workflows/snowball-identity-evidence";
 
@@ -130,6 +132,7 @@ function CandidateDialogHeader({ candidate }: { candidate: QuarantineCandidateIt
 
 function CandidateIdentityContext({ candidate }: { candidate: QuarantineCandidateItem }) {
   const observedProfile = readObservedProfile(candidate.failureDetails);
+  const found = foundInRunsText(candidate);
   return (
     <div className="grid gap-4 sm:grid-cols-2">
       <section className="min-w-0 rounded-lg border p-4 sm:col-span-2">
@@ -190,11 +193,26 @@ function CandidateIdentityContext({ candidate }: { candidate: QuarantineCandidat
         ) : (
           <p className="text-sm text-muted-foreground">No seed recorded</p>
         )}
-        <Button variant="outline" size="sm" asChild>
-          <Link href={`/dashboard/workflows/${candidate.workflowRunId}`}>
-            <GitBranch /> View source run
-          </Link>
-        </Button>
+        {found ? (
+          <div className="text-sm">
+            <p>{found}</p>
+            <ul className="mt-1 max-h-32 space-y-1 overflow-y-auto">
+              {candidate.foundInRuns.map(({ workflowRunId, at }) => (
+                <li key={workflowRunId}>
+                  <Link href={`/dashboard/workflows/${workflowRunId}`} className="text-primary hover:underline">
+                    Run of {formatCandidateTimestamp(at)}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : (
+          <Button variant="outline" size="sm" asChild>
+            <Link href={`/dashboard/workflows/${candidate.workflowRunId}`}>
+              <GitBranch /> View source run
+            </Link>
+          </Button>
+        )}
       </section>
     </div>
   );
@@ -202,6 +220,13 @@ function CandidateIdentityContext({ candidate }: { candidate: QuarantineCandidat
 
 function CandidateRetryPanel({ candidate }: { candidate: QuarantineCandidateItem }) {
   if (candidate.status !== "identity_unverified") return null;
+  if (candidate.knownContact) {
+    return (
+      <p className="rounded-lg border p-4 text-sm">
+        <KnownContactLink contact={candidate.knownContact} />
+      </p>
+    );
+  }
   return (
     <section className="min-w-0 rounded-lg border border-warning/30 bg-warning/5 p-4">
       {candidate.checkFinished ? (
@@ -406,13 +431,15 @@ function CandidateReviewFooter({
             <Button variant="outline" disabled={updating} onClick={onDismiss}>
               Dismiss candidate
             </Button>
-            <Button
-              data-testid="quarantine-promote-submit"
-              disabled={updating || !canPromote}
-              onClick={onPromote}
-            >
-              Promote to contact
-            </Button>
+            {candidate.knownContact ? null : (
+              <Button
+                data-testid="quarantine-promote-submit"
+                disabled={updating || !canPromote}
+                onClick={onPromote}
+              >
+                Promote to contact
+              </Button>
+            )}
           </>
         ) : null}
         {candidate.status === "dismissed" ? (
@@ -486,7 +513,7 @@ function CandidateReviewDialogBody({
         <CandidateDialogHeader candidate={candidate} />
         <CandidateIdentityContext candidate={candidate} />
         <CandidateRetryPanel candidate={candidate} />
-        {candidate.status === "identity_unverified" ? (
+        {candidate.status === "identity_unverified" && !candidate.knownContact ? (
           <CandidatePromoteFields
             name={form.name}
             title={form.title}

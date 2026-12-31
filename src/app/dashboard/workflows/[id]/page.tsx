@@ -19,7 +19,7 @@ import { WorkflowRunLive } from "./workflow-run-live";
 import { resolveWorkflowRunSubjectsForDetail } from "@/lib/workflows/workflow-run-subjects";
 import { summarizeWorkflowRunProposals } from "@/lib/writing/workflow-run-proposals";
 import { resolveWorkflowRunAgentThread } from "@/lib/workflows/workflow-run-agent-thread";
-import { listSnowballCandidates } from "@/lib/workflows/snowball-candidates";
+import { listRunSnowballCandidates } from "@/lib/workflows/snowball-candidates";
 import { resolveRunNavigationDenials } from "@/lib/workflows/run-navigation-denials";
 import { buildNurtureNextStepsView } from "@/lib/workflows/nurture-next-steps-view";
 import { withoutStoredStop } from "@/lib/workflows/snowball-stop";
@@ -107,10 +107,7 @@ export default async function WorkflowDetailPage({
 
   const title = await resolveWorkflowTitle(run);
   const nextSteps = buildNurtureNextStepsView(run);
-  const snowballCandidates = listSnowballCandidates({
-    workflowRunId: id,
-    pageSize: 100,
-  }).data;
+  const snowballCandidates = listRunSnowballCandidates(id, 100);
 
   return (
     <div className="space-y-6 overflow-hidden">

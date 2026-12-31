@@ -1,4 +1,4 @@
-import { and, count, desc, eq, inArray, ne, notInArray, or, sql } from "drizzle-orm";
+import { and, count, desc, eq, inArray, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import { snowballCandidates } from "@/lib/db/schema";
@@ -7,19 +7,21 @@ import { isExpiredLinkedInPhotoUrl } from "@/lib/platforms/linkedin/profile-phot
 import { readNetworkSnowballConfig } from "@/lib/workflows/network-snowball";
 import type { SnowballCandidateFilter } from "@/lib/workflows/snowball-candidate-filter";
 import {
-  countOpenCandidates,
-  isUnfinishedCheckReason,
-  UNFINISHED_CHECK_REASONS,
-} from "@/lib/workflows/snowball-check-reasons";
+  readSnowballCards,
+  readSnowballCardsOf,
+  type SnowballCard,
+} from "@/lib/workflows/snowball-candidate-cards";
+import { isUnfinishedCheckReason } from "@/lib/workflows/snowball-check-reasons";
 import type { ObservedProfilePicture } from "@/lib/workflows/snowball-identity-evidence";
 import { pageOffset } from "@/lib/pagination";
 
 export type SnowballCandidateStatus = SnowballCandidate["status"];
 
-/** `identity_unverified` counts every open row, `unfinished` those of them nobody could check. */
-export type SnowballCandidateStats = Record<SnowballCandidateStatus, number> & {
-  unfinished: number;
-};
+/**
+ * `identity_unverified` counts every open card, `unfinished` those of them nobody could check.
+ * `known` counts the undecided ones that are on a contact in use.
+ */
+export type SnowballCandidateStats = Record<SnowballCandidateStatus | "known" | "unfinished", number>;
 
 export type SnowballCandidateView = Omit<
   SnowballCandidate,
@@ -215,7 +217,8 @@ export function recordSnowballCandidateFailure(input: {
     const history = [...parseFailureHistory(existing.failureHistory), failure]
       .slice(-MAX_FAILURE_HISTORY);
     db.update(snowballCandidates).set({
-      profileUrl: profile.profileUrl,
+      // A promoted row keeps the address that a person confirmed.
+      profileUrl: existing.status === "promoted" ? existing.profileUrl : profile.profileUrl,
       proposedName,
       proposedNameKey: normalizeSnowballCandidateText(proposedName),
       proposedCompany: input.candidateCompany?.trim() || null,
@@ -226,8 +229,8 @@ export function recordSnowballCandidateFailure(input: {
       failureHistory: JSON.stringify(history),
       attemptCount: existing.attemptCount + 1,
       lastAttemptAt: now,
-      ...(existing.status === "promoted" ? {} : { status: "identity_unverified" as const }),
-      updatedAt: now,
+      // Of a dismissed row this stays the time of the decision, which the check doesn't change.
+      updatedAt: existing.status === "dismissed" ? existing.updatedAt : now,
     }).where(eq(snowballCandidates.id, existing.id)).run();
     return serializeSnowballCandidate(
       db.select().from(snowballCandidates).where(eq(snowballCandidates.id, existing.id)).get()!,
@@ -315,40 +318,20 @@ export function readUnavailableStreaks(
   };
 }
 
-function snowballCandidateConditions(filter: SnowballCandidateFilter) {
-  const search = filter.search?.trim();
-  return and(
-    filter.workflowRunId
-      ? eq(snowballCandidates.workflowRunId, filter.workflowRunId)
-      : undefined,
-    filter.status ? eq(snowballCandidates.status, filter.status) : undefined,
-    filter.checkFinished === undefined
-      ? undefined
-      : filter.checkFinished
-        ? notInArray(snowballCandidates.failureReason, [...UNFINISHED_CHECK_REASONS])
-        : inArray(snowballCandidates.failureReason, [...UNFINISHED_CHECK_REASONS]),
-    filter.failureReason
-      ? eq(snowballCandidates.failureReason, filter.failureReason)
-      : undefined,
-    search
-      ? or(
-          sql`instr(lower(${snowballCandidates.proposedName}), lower(${search})) > 0`,
-          sql`instr(lower(coalesce(${snowballCandidates.proposedCompany}, '')), lower(${search})) > 0`,
-          sql`instr(lower(coalesce(${snowballCandidates.proposedTitle}, '')), lower(${search})) > 0`,
-          sql`instr(lower(coalesce(${snowballCandidates.seedValue}, '')), lower(${search})) > 0`,
-        )
-      : undefined,
-  );
-}
-
 // A bulk action gives all its rows the same updated_at, so pages need a second, fixed order.
 const NEWEST_FIRST = [desc(snowballCandidates.updatedAt), sql`${snowballCandidates}.rowid desc`];
 
-export function listSnowballCandidates(options: SnowballCandidateFilter & {
+/** The rows as the runs wrote them. A profile that several runs found has several. */
+export function listSnowballCandidates(options: {
+  workflowRunId?: string;
+  status?: SnowballCandidateStatus;
   page?: number;
   pageSize?: number;
 } = {}): { data: SnowballCandidateView[]; total: number } {
-  const where = snowballCandidateConditions(options);
+  const where = and(
+    options.workflowRunId ? eq(snowballCandidates.workflowRunId, options.workflowRunId) : undefined,
+    options.status ? eq(snowballCandidates.status, options.status) : undefined,
+  );
   const page = options.page ?? 1;
   const pageSize = options.pageSize ?? 50;
   const total = db.select({ value: count() }).from(snowballCandidates).where(where).get()?.value ?? 0;
@@ -362,11 +345,90 @@ export function listSnowballCandidates(options: SnowballCandidateFilter & {
   return { data, total };
 }
 
-/** Changes whenever a check, a person or an agent changes the row. */
-export function snowballCandidateVersion(
-  candidate: Pick<SnowballCandidate, "status" | "updatedAt" | "attemptCount">,
-): string {
-  return `${candidate.status}:${candidate.updatedAt}:${candidate.attemptCount}`;
+/** The rows of a run, each with how its person stands now: a decision may have come from another run. */
+export type SnowballRunCandidate = SnowballCandidateView & {
+  person: Pick<SnowballCard, "status" | "checkFinished" | "contact">;
+};
+
+export function listRunSnowballCandidates(workflowRunId: string, pageSize: number): SnowballRunCandidate[] {
+  const { data } = listSnowballCandidates({ workflowRunId, pageSize });
+  const cards = readSnowballCardsOf(data.map(({ id }) => id));
+  return data.map((row) => {
+    const { status, checkFinished, contact } = cards.get(row.id)!;
+    // A promoted row can stand beside open ones of somebody else, or of the same person after the contact was archived.
+    return row.status === "promoted"
+      ? { ...row, person: { status: "promoted", checkFinished, contact: null } }
+      : { ...row, person: { status, checkFinished, contact } };
+  });
+}
+
+/** The status a card has in the filters, where `known` stands beside the stored ones. */
+function cardFilterStatus({ status }: SnowballCard): SnowballCandidateStatus | "known" {
+  return status === "open" ? "identity_unverified" : status;
+}
+
+function matchesFilter(card: SnowballCard, filter: SnowballCandidateFilter): boolean {
+  const search = filter.search?.trim().toLowerCase();
+  const { shown } = card;
+  return (!filter.workflowRunId || card.rows.some((row) => row.workflowRunId === filter.workflowRunId))
+    && (!filter.status || cardFilterStatus(card) === filter.status)
+    && (filter.checkFinished === undefined || card.checkFinished === filter.checkFinished)
+    && (!filter.failureReason || shown.failureReason === filter.failureReason)
+    // What any run found, so that a person is found under each name, company and seed.
+    && (!search || card.rows.some((row) =>
+      [row.proposedName, row.proposedCompany, row.proposedTitle, row.seedValue]
+        .some((text) => text?.toLowerCase().includes(search))));
+}
+
+/** One LinkedIn profile as a person decides it. `id` and what was found are those of the shown row. */
+export type SnowballCardView = SnowballCandidateView & {
+  /** Null while no contact in use has the profile, and for a card that is decided. */
+  knownContact: SnowballCard["contact"];
+  foundAgainAt: number | null;
+  /** The runs that found the profile, the newest first. */
+  foundInRuns: Array<{ workflowRunId: string; at: number }>;
+  version: string;
+};
+
+/** A profile that several runs found is one card. */
+export function listSnowballCards(
+  options: SnowballCandidateFilter & { page?: number; pageSize?: number } = {},
+  cards = readSnowballCards(),
+): { data: SnowballCardView[]; total: number } {
+  const matching = cards.filter((card) => matchesFilter(card, options));
+  const pageSize = options.pageSize ?? 50;
+  const offset = pageOffset(options.page ?? 1, pageSize);
+  const onPage = matching.slice(offset, offset + pageSize);
+  const rows = new Map(
+    db.select().from(snowballCandidates)
+      .where(inArray(snowballCandidates.id, onPage.flatMap((card) => card.rows.map(({ id }) => id))))
+      .all()
+      .map((row) => [row.id, row]),
+  );
+  return {
+    total: matching.length,
+    data: onPage.flatMap((card): SnowballCardView[] => {
+      const shown = rows.get(card.shown.id);
+      if (!shown) return [];
+      const status = cardFilterStatus(card);
+      return [{
+        ...serializeSnowballCandidate(shown),
+        status: status === "known" ? "identity_unverified" : status,
+        proposedCompany: card.company,
+        proposedTitle: card.title,
+        lastAttemptAt: card.rows[0].lastAttemptAt,
+        attemptCount: card.rows.reduce((sum, { attemptCount }) => sum + attemptCount, 0),
+        failureHistory: card.rows
+          .flatMap(({ id }) => parseFailureHistory(rows.get(id)?.failureHistory))
+          .sort((a, b) => a.at - b.at)
+          .slice(-MAX_FAILURE_HISTORY),
+        knownContact: card.contact,
+        foundAgainAt: card.foundAgainAt,
+        foundInRuns: card.rows.map(({ workflowRunId, lastAttemptAt }) => ({ workflowRunId, at: lastAttemptAt })),
+        version: card.version,
+      }];
+    }),
+  };
 }
 
 export type SnowballCandidateRef = {
@@ -375,26 +437,17 @@ export type SnowballCandidateRef = {
   version: string;
 };
 
-/** Every row the filter matches, except promoted ones: those can't be changed from quarantine. */
+/** Every card the filter matches, except promoted ones: those can't be changed from quarantine. */
 export function listSelectableSnowballCandidates(
   filter: SnowballCandidateFilter,
+  cards = readSnowballCards(),
 ): SnowballCandidateRef[] {
-  return db.select({
-    id: snowballCandidates.id,
-    status: snowballCandidates.status,
-    updatedAt: snowballCandidates.updatedAt,
-    attemptCount: snowballCandidates.attemptCount,
-  }).from(snowballCandidates)
-    .where(and(snowballCandidateConditions(filter), ne(snowballCandidates.status, "promoted")))
-    .orderBy(...NEWEST_FIRST)
-    .all()
-    .map((row) => ({ id: row.id, status: row.status, version: snowballCandidateVersion(row) }));
-}
-
-export function countSelectableSnowballCandidates(filter: SnowballCandidateFilter): number {
-  return db.select({ value: count() }).from(snowballCandidates)
-    .where(and(snowballCandidateConditions(filter), ne(snowballCandidates.status, "promoted")))
-    .get()?.value ?? 0;
+  return cards.flatMap((card) => {
+    const status = cardFilterStatus(card);
+    return status === "promoted" || !matchesFilter(card, filter)
+      ? []
+      : [{ id: card.shown.id, status: status === "known" ? "identity_unverified" as const : status, version: card.version }];
+  });
 }
 
 export function getSnowballCandidate(id: string): SnowballCandidateView | undefined {
@@ -404,40 +457,36 @@ export function getSnowballCandidate(id: string): SnowballCandidateView | undefi
   return candidate ? serializeSnowballCandidate(candidate) : undefined;
 }
 
-export function getSnowballCandidateStats(): SnowballCandidateStats {
+/** Cards, not rows. */
+export function getSnowballCandidateStats(cards = readSnowballCards()): SnowballCandidateStats {
   const stats: SnowballCandidateStats = {
     identity_unverified: 0,
     promoted: 0,
     dismissed: 0,
+    known: 0,
     unfinished: 0,
   };
-  for (const row of db.select({
-    status: snowballCandidates.status,
-    reason: snowballCandidates.failureReason,
-    value: count(),
-  }).from(snowballCandidates)
-    .groupBy(snowballCandidates.status, snowballCandidates.failureReason)
-    .all()) {
-    stats[row.status] += row.value;
-    if (row.status === "identity_unverified" && isUnfinishedCheckReason(row.reason)) {
-      stats.unfinished += row.value;
-    }
+  for (const card of cards) {
+    stats[cardFilterStatus(card)] += 1;
+    if (card.status === "open" && !card.checkFinished) stats.unfinished += 1;
   }
   return stats;
 }
 
 export type SnowballCandidateReasonCount = { reason: string; count: number };
 
-/** Rows per failure reason under the other filters: the number you get when you pick that reason. */
+/** Cards per failure reason under the other filters: the number you get when you pick that reason. */
 export function countSnowballCandidateFailureReasons(
   filter: Omit<SnowballCandidateFilter, "failureReason"> = {},
+  cards = readSnowballCards(),
 ): SnowballCandidateReasonCount[] {
-  return db.select({ reason: snowballCandidates.failureReason, count: count() })
-    .from(snowballCandidates)
-    .where(snowballCandidateConditions({ ...filter, failureReason: undefined }))
-    .groupBy(snowballCandidates.failureReason)
-    .orderBy(snowballCandidates.failureReason)
-    .all();
+  const counts = new Map<string, number>();
+  for (const card of cards) {
+    if (!matchesFilter(card, { ...filter, failureReason: undefined })) continue;
+    counts.set(card.shown.failureReason, (counts.get(card.shown.failureReason) ?? 0) + 1);
+  }
+  return [...counts].map(([reason, value]) => ({ reason, count: value }))
+    .sort((a, b) => a.reason < b.reason ? -1 : 1);
 }
 
 export class SnowballCandidateTransitionError extends Error {
@@ -461,10 +510,32 @@ export function updateSnowballCandidateReviewStatus(
       "Promoted candidates are canonical CRM records and cannot be dismissed from quarantine.",
     );
   }
-  db.update(snowballCandidates).set({ status, updatedAt: now })
-    .where(eq(snowballCandidates.id, id))
-    .run();
+  setProfileStatus([id], status, now);
   return getSnowballCandidate(id);
+}
+
+/**
+ * Dismisses or reopens the profiles of these rows, which counts for the rows of every run that found
+ * them. Promoted rows stay. Returns the rows it changed, by the ID of each row that was asked for.
+ */
+export function setProfileStatus(
+  ids: string[],
+  status: Extract<SnowballCandidateStatus, "identity_unverified" | "dismissed">,
+  now: number,
+): Map<string, string[]> {
+  const from = status === "dismissed" ? "identity_unverified" : "dismissed";
+  const cards = readSnowballCardsOf(ids);
+  const changed = new Map(ids.map((id) => [
+    id,
+    (cards.get(id)?.rows ?? []).flatMap((row) => row.status === from ? [row.id] : []),
+  ]));
+  db.update(snowballCandidates).set({ status, updatedAt: now })
+    .where(and(
+      inArray(snowballCandidates.id, [...new Set([...changed.values()].flat())]),
+      eq(snowballCandidates.status, from),
+    ))
+    .run();
+  return changed;
 }
 
 function applySnowballCandidatePromotion(
@@ -517,65 +588,80 @@ export function markSnowballCandidatePromoted(
   return getSnowballCandidate(id);
 }
 
-/** The open rows that a promotion to one of these profiles closes. */
-export function listOpenSnowballCandidatesByProfile(
-  profileKeys: string[],
-): Array<{ id: string; name: string; profileKey: string }> {
-  return db.select({
-    id: snowballCandidates.id,
-    name: snowballCandidates.proposedName,
-    profileKey: snowballCandidates.profileKey,
-  }).from(snowballCandidates)
-    .where(and(
-      eq(snowballCandidates.platform, "linkedin"),
-      inArray(snowballCandidates.profileKey, profileKeys),
-      eq(snowballCandidates.status, "identity_unverified"),
-    ))
-    .orderBy(...NEWEST_FIRST)
-    .all();
-}
-
+/**
+ * Closes the open rows of the profile that a person confirmed and of the card they promoted, whichever
+ * runs wrote them. When the person corrected the address, the old one can belong to somebody else: then
+ * only rows with the confirmed name and no other company go along. They normally get the confirmed
+ * address, so that the person has one card.
+ */
 export function markUnverifiedSnowballCandidatesPromotedByProfile(input: {
-  profileUrl: string;
+  profile: { profileUrl: string; profileKey: string };
+  /** The profile of the card before the promotion. */
+  cardProfileKey: string;
+  /** Whether that is another profile, not only another address of the same one. */
+  corrected: boolean;
+  name: string;
+  company: string | null;
   contactId: string;
   identityId: string;
   orgId?: string | null;
-  now?: number;
-}): string[] {
-  const profile = normalizeSnowballCandidateProfile(input.profileUrl);
-  if (!profile) return [];
-  const matches = listOpenSnowballCandidatesByProfile([profile.profileKey]);
-  if (matches.length === 0) return [];
-  const now = input.now ?? Math.floor(Date.now() / 1_000);
-  for (const candidate of matches) {
-    applySnowballCandidatePromotion(candidate.id, {
-      contactId: input.contactId,
-      identityId: input.identityId,
-      orgId: input.orgId,
-      now,
-    });
+  now: number;
+}): void {
+  const { profileKey, profileUrl } = input.profile;
+  const companyKey = normalizeSnowballCandidateText(input.company ?? "");
+  const rows = db.select().from(snowballCandidates).where(and(
+    eq(snowballCandidates.platform, "linkedin"),
+    inArray(snowballCandidates.profileKey, [profileKey, input.cardProfileKey]),
+    eq(snowballCandidates.status, "identity_unverified"),
+  )).all().filter((row) => row.profileKey === profileKey || !input.corrected ||
+    (row.proposedNameKey === normalizeSnowballCandidateText(input.name) &&
+      ["", companyKey].includes(normalizeSnowballCandidateText(row.proposedCompany ?? ""))));
+  for (const row of rows) {
+    applySnowballCandidatePromotion(row.id, input);
+    // A run has one row for each key. When another one has this key, only the address of the row changes.
+    const taken = db.select({ id: snowballCandidates.id }).from(snowballCandidates).where(and(
+      eq(snowballCandidates.workflowRunId, row.workflowRunId),
+      eq(snowballCandidates.platform, "linkedin"),
+      eq(snowballCandidates.profileKey, profileKey),
+    )).get();
+    db.update(snowballCandidates).set(taken && taken.id !== row.id ? { profileUrl } : { profileUrl, profileKey })
+      .where(eq(snowballCandidates.id, row.id)).run();
   }
-  return matches.map((candidate) => candidate.id);
 }
 
+/** The people a run found, as they stand now: a decision may have come from another run. */
 export function summarizeSnowballCandidates(workflowRunId: string): {
   total: number;
-  /** Every open row, whether its check finished or not. */
+  /** Every open one, whether its check finished or not. */
   awaitingVerification: number;
   /** Those of them nobody could check. */
   checkUnfinished: number;
   promoted: number;
   dismissed: number;
+  /** Neither dismissed nor promoted by this row, but promoted in another run or on a contact in use. */
+  known: number;
 } {
-  const candidates = listSnowballCandidates({ workflowRunId, pageSize: 500 }).data;
-  const { awaiting, unfinished } = countOpenCandidates(candidates);
-  return {
-    total: candidates.length,
-    awaitingVerification: awaiting + unfinished,
-    checkUnfinished: unfinished,
-    promoted: candidates.filter((candidate) => candidate.status === "promoted").length,
-    dismissed: candidates.filter((candidate) => candidate.status === "dismissed").length,
+  const summary = {
+    total: 0, awaitingVerification: 0, checkUnfinished: 0, promoted: 0, dismissed: 0, known: 0,
   };
+  const found = db.select({ id: snowballCandidates.id }).from(snowballCandidates)
+    .where(eq(snowballCandidates.workflowRunId, workflowRunId))
+    .all()
+    .map(({ id }) => id);
+  const cards = readSnowballCardsOf(found);
+  for (const id of found) {
+    const card = cards.get(id)!;
+    const row = card.rows.find((candidate) => candidate.id === id)!;
+    summary.total += 1;
+    if (row.status === "promoted") summary.promoted += 1;
+    else if (row.status === "dismissed" || card.status === "dismissed") summary.dismissed += 1;
+    else if (card.status !== "open") summary.known += 1;
+    else {
+      summary.awaitingVerification += 1;
+      if (!card.checkFinished) summary.checkUnfinished += 1;
+    }
+  }
+  return summary;
 }
 
 export function markMatchingSnowballCandidatesPromoted(input: {
