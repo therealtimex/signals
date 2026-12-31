@@ -1,7 +1,7 @@
 "use client";
 
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
-import { axisLabel, barName, barNameWidth } from "@/components/charts/axis-label";
+import { barName, barNameWidth, standingBarAxis } from "@/components/charts/axis-label";
 import {
   Card,
   CardContent,
@@ -88,7 +88,7 @@ export function BarChartCard({
                 tickLine={false}
                 axisLine={false}
                 tickMargin={8}
-                tickFormatter={axisLabel}
+                {...standingBarAxis(data.map((row) => row[xAxisKey]))}
               />
             )}
             {isVertical ? (

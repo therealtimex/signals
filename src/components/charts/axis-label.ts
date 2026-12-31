@@ -16,3 +16,16 @@ export function barName(value: unknown): string {
 export function barNameWidth(values: unknown[]): number {
   return Math.max(80, ...values.map((value) => barName(value).length * 7 + 16));
 }
+
+/**
+ * How to label standing bars. Days or weeks in a row may lose labels where they don't fit, names may not:
+ * a few short ones fit side by side in the narrowest card, the others are slanted.
+ */
+export function standingBarAxis(values: unknown[]) {
+  const names = values.map(barName);
+  if (names.some((name) => /^\d{4}-/.test(name))) return { tickFormatter: axisLabel };
+  const longest = Math.max(0, ...names.map((name) => name.length));
+  return names.length <= 5 && longest <= 6
+    ? { tickFormatter: barName, interval: 0, tick: { fontSize: 10 } }
+    : { tickFormatter: barName, interval: 0, angle: -35, textAnchor: "end", height: longest * 4 + 24 };
+}
