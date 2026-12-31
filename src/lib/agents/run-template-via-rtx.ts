@@ -912,6 +912,10 @@ export async function runTemplateViaRtx(
                 partial: sourcePreparation.partial,
                 errors: sourcePreparation.errors,
               }),
+              // The page of the run shows a step's error in place of its output, so the link goes with it.
+              ...(sourcePreparation.publicSource === null && sourcePreparation.errors.length > 0
+                ? { url: sourcePreparation.resolvedSource.canonicalUrl, error: sourcePreparation.errors.join(" ") }
+                : {}),
               durationMs: 0,
             });
             if (sourcePreparation.accessPlan.reason) {

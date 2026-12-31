@@ -20,6 +20,7 @@ import {
   type PublicSourceTransport,
 } from "@/lib/workflows/snowball-sources/public-fetch";
 import { upsertPublicSnowballSource } from "@/lib/workflows/snowball-sources/repository";
+import { isSignInPage, SIGN_IN_PAGE_MESSAGE } from "@/lib/workflows/snowball-sources/sign-in-page";
 import type {
   PublicSnowballSourceEnvelope,
   SnowballSourcePreparation,
@@ -203,6 +204,14 @@ export async function previewSnowballSource(input: {
       resolved: extracted.resolvedSource,
       publicSource: extracted.envelope,
     });
+    if (!unreadable && isSignInPage({ finalUrl: response.url, publicSource: extracted.envelope })) {
+      return {
+        resolvedSource: source,
+        accessPlan: sourceAccessPlan(source, input.signedInRequested === true),
+        publicSource: null,
+        errors: [`${SIGN_IN_PAGE_MESSAGE} Signals tries again at launch.`],
+      };
+    }
     return {
       resolvedSource: extracted.resolvedSource,
       accessPlan: sourceAccessPlan(extracted.resolvedSource, input.signedInRequested === true),
@@ -356,13 +365,18 @@ export async function prepareNetworkSnowballSource(input: {
           resolved: extracted.resolvedSource,
           publicSource: extracted.envelope,
         });
+        // Nor is a sign-in page. The run keeps the link that was given, not the address of that page.
+        const isSignIn = !unreadable
+          && isSignInPage({ finalUrl: response.url, publicSource: extracted.envelope });
+        const resolvedSource = isSignIn ? initialSource : extracted.resolvedSource;
+        const isUsable = !unreadable && !isSignIn;
         preparation = {
-          resolvedSource: extracted.resolvedSource,
-          accessPlan: sourceAccessPlan(extracted.resolvedSource, input.participantAccess.enabled),
-          publicSource: unreadable ? null : extracted.envelope,
-          contentItemIds: unreadable ? [] : [upsertPublicSnowballSource(extracted.envelope)],
-          errors: unreadable ? [X_POST_NO_TEXT.message] : [],
-          partial: unreadable,
+          resolvedSource,
+          accessPlan: sourceAccessPlan(resolvedSource, input.participantAccess.enabled),
+          publicSource: isUsable ? extracted.envelope : null,
+          contentItemIds: isUsable ? [upsertPublicSnowballSource(extracted.envelope)] : [],
+          errors: isUsable ? [] : [isSignIn ? SIGN_IN_PAGE_MESSAGE : X_POST_NO_TEXT.message],
+          partial: !isUsable,
           ...(unreadable ? { unreadable: X_POST_NO_TEXT } : {}),
         };
       }
