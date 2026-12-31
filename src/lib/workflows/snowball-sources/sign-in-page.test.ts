@@ -89,6 +89,7 @@ describe("#921 a source that ends at a sign-in page", () => {
     // Other words of an address that only run together to such a word.
     ["https://www.linkedin.com/company/design-institute", "Sign Up | LinkedIn"],
     ["https://www.linkedin.com/company/backlog-inc", "Sign Up | LinkedIn"],
+    ["https://www.linkedin.com/company/blog-in-example", "Sign Up | LinkedIn"],
     ["https://www.linkedin.com/company/example-sign-inc", "Sign Up | LinkedIn"],
     ["https://www.linkedin.com/company/signing-example", "Sign Up | LinkedIn"],
     ["https://www.linkedin.com/company/joinery-example", "Sign Up | LinkedIn"],
