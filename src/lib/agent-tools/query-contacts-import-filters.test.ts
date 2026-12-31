@@ -172,6 +172,7 @@ describe("update_contact tags shape (#583)", () => {
     const { tags } = (tool.parameters as { properties: Record<string, Record<string, unknown>> }).properties;
     expect(tags!.anyOf).toEqual([{ type: "array", items: { type: "string", minLength: 1 } }, { type: "string" }]);
     expect(tags!.description).toContain("read as comma-separated tags");
+    expect(tags!.description).toContain("at most 200 characters");
   });
 
   // Main accepted any string for tags, so no string may be rejected now (L7); each one is stored
