@@ -216,6 +216,29 @@ describe("what a contact is found by", () => {
   });
 });
 
+it("a name that is just what was searched for comes first, so a short list shows it", () => {
+  // "Lê" is part of all of them, and all the others are newer.
+  const others = Array.from({ length: 30 }, (_, index) => ({ id: `other-${index}`, name: `Alexa Sample ${index}` }));
+  db.insert(contacts).values([{ id: "exact", name: "Lê", createdAt: 1, enrichmentScore: 90 }, ...others.map((one) => ({ ...one, createdAt: 2 }))]).run();
+  db.insert(orgs).values([{ id: "exact", name: "Lê", updatedAt: 1 }, ...others.map((one) => ({ ...one, updatedAt: 2 }))]
+    .map((one) => ({ ...one, orgType: "company" as const, source: "test" }))).run();
+  for (const search of ["Lê", " LE ", "lê"]) {
+    expect(listOrgs({ search, pageSize: 10 }), search).toMatchObject({ total: 31, data: [{ id: "exact" }, ...Array(9).fill({})] });
+    expect(listContacts({ search, pageSize: 8 }), search).toMatchObject({ total: 31, data: [{ id: "exact" }, ...Array(7).fill({})] });
+    expect(listContacts({ search, sharedOnly: true, minEnrichmentScore: 0, pageSize: 8 }).data[0]?.id, search).toBe("exact");
+    // An order that somebody chose stays as it is.
+    expect(listOrgs({ search, sort: "name", pageSize: 40 }).data.at(-1)?.id, search).toBe("exact");
+    expect(listContacts({ search, sort: "enrichmentScore", pageSize: 40 }).data.at(-1)?.id, search).toBe("exact");
+  }
+  expect(listOrgs({ search: "sample", pageSize: 40 }).total).toBe(30);
+  expect(listOrgs({ pageSize: 10 }).data.map(({ id }) => id)).not.toContain("exact");
+});
+
+it("the own contact stays in front of an exact name", () => {
+  db.insert(contacts).values([{ id: "exact", name: "Lê", createdAt: 5 }, { id: "self", name: "Alexa Sample", isSelf: true, createdAt: 1 }]).run();
+  expect(listContacts({ search: "le" }).data.map(({ id }) => id)).toEqual(["self", "exact"]);
+});
+
 it("a niche is found by its slug and an event by its venue, too", () => {
   LISTS.niches.store("Someone", "trầm-2026");
   db.insert(events).values({ id: "event", name: "Someone", venue: "TRẦM Hall" }).run();

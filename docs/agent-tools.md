@@ -77,6 +77,8 @@ text, with its words in that order. `GET /api/contacts`, `GET /api/orgs` and `GE
 - **Where it looks:** a contact's name, email addresses, accounts (handle, user ID, displayed name, headline), job titles
   and current companies; a company's name and primary domain; a launch's name; a niche's name and slug; an event's name
   and venue. Several rows can match: compare the name before you write to the only one that comes back.
+- **An exact name comes first:** in their usual order by date, the lists of contacts and companies begin with those whose
+  whole name is the search, after your own contact. An order that the call names otherwise, such as by score, stays.
 - In Signals 0.2.48 and older, accents count in all five. In the search of contacts, companies and launches, there, `%`
   and `_` are wildcards, spaces outside count, and a capital letter with an accent, such as `Ễ`, doesn't find the small one.
 

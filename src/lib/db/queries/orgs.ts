@@ -6,7 +6,7 @@ import { carriesNoTagOf, carriesTag, isTag, orgLacks, orgTagsSql, storedTag, typ
 import { isListedOrg } from "@/lib/db/org-list-visibility";
 import { prepareOnce } from "@/lib/db/prepare-once";
 import { contacts, graphEdges, orgDomains, orgs } from "@/lib/db/schema";
-import { hasNeedle, searchConditions } from "@/lib/db/search-fold";
+import { exactNameFirst, hasNeedle, searchConditions } from "@/lib/db/search-fold";
 import { normalizeOrgName, orgDedupeKey } from "@/lib/db/backfills/org-names";
 import { restoreOrgInUse } from "@/lib/orgs/archive";
 import { readOrgArchive } from "@/lib/orgs/archive-state";
@@ -192,9 +192,10 @@ export function listOrgs(opts?: {
   const orderBy = (() => {
     if (opts?.sort === "name") return [asc(orgs.name)];
     if (opts?.sort === "people") return [desc(linkedCount), desc(orgs.updatedAt)];
+    const byDate = [...exactNameFirst(opts?.search, orgs.name), desc(orgs.updatedAt)];
     // The ID makes these lists come in one order on every page.
-    if (opts?.ids || opts?.missing || opts?.tags || opts?.excludeTags) return [desc(orgs.updatedAt), asc(orgs.id)];
-    return [desc(orgs.updatedAt)];
+    if (opts?.ids || opts?.missing || opts?.tags || opts?.excludeTags) byDate.push(asc(orgs.id));
+    return byDate;
   })();
 
   const data = db

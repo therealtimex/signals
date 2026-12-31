@@ -1,4 +1,4 @@
-import { or, sql, type AnyColumn, type SQL } from "drizzle-orm";
+import { desc, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { foldLatinLetters } from "@/lib/contacts/dedupe/normalize";
 
 /** The ʻokina (U+02BB), dropped so "hawaii" finds "Hawaiʻi". It is a letter, not an accent. */
@@ -32,15 +32,24 @@ export function foldSearchNeedle(search: string): string | null {
 export const SEARCH_FOLD_SQL_FUNCTION = "signals_casefold";
 
 /**
- * One of these columns has the needle in it. `instr` knows no wildcards, so `%`, `_` and `\` are
- * ordinary characters. A text of only ASCII, as most are, has as many bytes as characters: SQLite's
- * own `lower` folds it, which saves a call into JavaScript for each row.
+ * The stored text as `foldForSearch` gives it. A text of only ASCII, as most are, has as many bytes
+ * as characters: SQLite's own `lower` folds it, which saves a call into JavaScript for each row.
  */
+const folded = (text: AnyColumn): SQL =>
+  sql`CASE WHEN octet_length(${text}) = length(${text}) THEN lower(${text}) ELSE ${sql.raw(SEARCH_FOLD_SQL_FUNCTION)}(${text}) END`;
+
+/** One of these columns has the needle in it. `instr` knows no wildcards: `%`, `_` and `\` are ordinary characters. */
 export function hasNeedle(needle: string, ...columns: AnyColumn[]): SQL {
-  const fold = sql.raw(SEARCH_FOLD_SQL_FUNCTION);
-  return or(...columns.map((text) =>
-    sql`instr(CASE WHEN octet_length(${text}) = length(${text}) THEN lower(${text}) ELSE ${fold}(${text}) END, ${needle}) > 0`,
-  ))!;
+  return or(...columns.map((text) => sql`instr(${folded(text)}, ${needle}) > 0`))!;
+}
+
+/**
+ * The rows whose whole name was searched for, in front of an order by date. "Lê" is part of many
+ * names, and the fields that choose a contact or company show only the first 8 to 20 rows.
+ */
+export function exactNameFirst(search: string | undefined, name: AnyColumn): SQL[] {
+  const needle = foldSearchNeedle(search ?? "");
+  return needle === null ? [] : [desc(sql`${folded(name)} = ${needle}`)];
 }
 
 /** The condition of a list's `search`: none for a blank one, and `match` gets the folded needle. */

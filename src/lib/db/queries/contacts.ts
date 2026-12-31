@@ -58,7 +58,7 @@ import {
 } from "@/lib/db/creation-sources";
 import { defaultContactListVisibilityConditions } from "@/lib/db/contact-list-visibility";
 import { carriesNoTagOf, carriesTag, contactLacks, contactTagsSql, lacksPlatform, readableContactTagsSql, type ContactGap } from "@/lib/db/missing-values";
-import { hasNeedle, searchConditions } from "@/lib/db/search-fold";
+import { exactNameFirst, hasNeedle, searchConditions } from "@/lib/db/search-fold";
 import { pageOffset } from "@/lib/pagination";
 
 export type { CreationProvenance, CreatedSourceDetailFilterError };
@@ -587,7 +587,7 @@ export function listContacts(opts?: {
       isSortedByScore ? contacts.enrichmentScore : contacts.createdAt;
     const orderDirection = opts?.order ?? (isSortedByScore ? "asc" : "desc");
     const orderByClause = orderDirection === "asc" ? asc(sortField) : desc(sortField);
-    orderBy = [desc(contacts.isSelf), orderByClause];
+    orderBy = [desc(contacts.isSelf), ...(isSortedByScore ? [] : exactNameFirst(opts?.search, contacts.name)), orderByClause];
     // Rows of one import share their time. The ID makes these lists come in one order on every page.
     if (opts?.missing || opts?.missingPlatform || opts?.excludeTags) orderBy.push(asc(contacts.id));
   }
