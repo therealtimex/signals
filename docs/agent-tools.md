@@ -98,6 +98,7 @@ In Signals 0.2.48 and older, the `parameters` also rule out some values that the
   name them. `query_contacts` has all four.
 - **`people`, `source`, `sort`, `tags`, `excludeTags`, `nicheId`, `nicheLink` and `missing`** work as on the Companies
   page. It calls two of them `niche` and `link`: `niche` counts when `nicheId` isn't sent, and `link` when `nicheLink` isn't.
+  For the niche, `any` means no filter on the page; here it is read as an ID, so no company matches.
   Signals 0.2.49 and older ignore all of them in `GET /api/orgs`.
 - **A `page` or `pageSize`** that is below 1 or no number counts as left out: page 1, or 25 rows. A large
   `pageSize` is accepted, and `1e3` is 1000. The same holds for `GET /api/content`, `/api/goals`, `/api/media`, `/api/workflows`,

@@ -28,6 +28,8 @@ Key features of the contacts list:
 - **Add Contact** — Manually create a contact or let agents discover them automatically
 - **Enrichment scores** — Each contact shows a score from 0-100 indicating data completeness
 
+On a phone or in a narrow window, the menus and **Show Archived** are behind **Filters**, which says how many filters are set. While they are closed, each filter shows as a chip that you can remove. The saved views stay above.
+
 An email address or a job that is marked as private counts as there on this page. Your agent leaves private entries out unless it asks for them, so it can name more contacts without an email address or a current job than you see here.
 
 ### Understanding Enrichment Scores
@@ -236,9 +238,9 @@ Events come in through your terminal agent: it creates them with `upsert_event` 
 - **Any niche** — companies that belong to a niche, or where a member of it has a current job stored in Signals. With a niche chosen, you can list only one of the two; a company can be in both.
 - **Any domain** — choose **Missing: Domain** for the companies without a primary web domain, also when they have a mail domain alias
 
-The filters work together with the search and with each other. These choices show below as chips: remove one there, or all filters and the search with **Clear filters**. Entries marked as private don't show here, and a private membership or job doesn't count.
+The filters work together with the search and with each other. A tag you chose also shows as a chip below: remove it there or in its menu. Take off any other filter in its menu, or all filters and the search with **Clear filters**. A niche that the menu doesn't offer shows as a chip, too. For one marked as private, so does the choice between its members and employers. On a phone or in a narrow window, the menus, **Show archived** and **Clear filters** are behind **Filters**, which says how many filters are set; while they are closed, each filter shows as a chip that you can remove. Entries marked as private don't show here, and a private membership or job doesn't count.
 
-When a company was created by mistake, open its page and press **Archive**. It leaves this list and keeps its history. If people are linked to it, Signals names them; remove them first. A later import or sync that still names the company can link a person again whom you removed here, and the company then comes back. Correct the entry in your contacts first, or let your agent remove the person with a reason. **Show archived** above the list shows the archived companies, too. **Restore** on the page of a company brings it back, and it normally also comes back when somebody is linked to it.
+When a company was created by mistake, open its page and press **Archive**. It leaves this list and keeps its history. If people are linked to it, Signals names them; remove them first. A later import or sync that still names the company can link a person again whom you removed here, and the company then comes back. Correct the entry in your contacts first, or let your agent remove the person with a reason. **Show archived** above the list, in a narrow window behind **Filters**, shows the archived companies, too. **Restore** on the page of a company brings it back, and it normally also comes back when somebody is linked to it.
 
 ## The Page of a Niche
 
