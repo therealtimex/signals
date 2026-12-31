@@ -122,7 +122,7 @@ more than 100 people, a simulation of a shared launch takes 100 of them at rando
 
 To launch for a whole niche instead, press the niche's button while nobody is chosen, and then
 **New launch for** that niche. Such a launch can have members that the map doesn't show, too, and follows
-the niche when people join or leave it.
+the niche when people join or leave it. **About** that niche, next to it, opens the page of the niche.
 
 ## AI-Powered Enrichment (RTX)
 
@@ -231,6 +231,16 @@ Events come in through your terminal agent: it creates them with `upsert_event` 
 - **Any domain** — choose **Missing: Domain** for the companies without a primary web domain, also when they have a mail domain alias
 
 The filters work together with the search and with each other. These choices show below as chips: remove one there, or all filters and the search with **Clear filters**. Entries marked as private don't show here, and a private membership or job doesn't count.
+
+## The Page of a Niche
+
+The page of a niche shows in numbers who belongs to it and what is missing. You get there from **Companies**, when you choose a niche and press **About this niche**, from the Explore map, and from **Niches** under **Audience** on a contact's page, which leaves out a niche with the same name as one of the person's interests.
+
+- **People, What is missing, Companies and Accounts** — press a line with an arrow to see the people or companies it counts.
+- **Tags and Evidence** — how many people have each tag, and how many statements about the people, such as their job titles, have a web page as evidence. Private statements are left out there.
+- **Where the memberships come from** — the source that is stored with each membership, for example an import.
+
+Archived contacts don't count, and neither do niches, memberships and companies marked as private. Under **What is missing**, a private address or job counts as there, because this page is for you; under **Companies** and **Evidence**, a private job doesn't count. An agent that asks for the same numbers without private entries can therefore count more people without an email address or a current job. An address that is only the ID or handle of a Gmail account, or only predicted, doesn't count as an email address, on this page as in the agent's numbers.
 
 ## Multi-Platform Golden Record
 

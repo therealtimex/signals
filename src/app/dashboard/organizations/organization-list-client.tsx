@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/select";
 import { AddOrganizationDialog } from "@/components/add-organization-dialog";
 import { ContactListFilterChips } from "@/components/contact-list-filter-chips";
+import { nichePageHref } from "@/lib/niches/niche-page";
 import { TagFilterMenu } from "@/components/tag-filter-menu";
 import { PaginationControls } from "@/components/pagination-controls";
 import type { OrgListRow } from "@/lib/db/queries/orgs";
@@ -67,8 +68,8 @@ export function OrganizationListClient(props: OrganizationListClientProps) {
   );
 }
 
-/** The fields for a niche, for how a company belongs to it, and for a missing domain. */
-function NicheAndDomainFields({ filters, nicheOptions, onChange }: Pick<OrganizationListClientProps, "filters" | "nicheOptions"> & {
+/** The fields for a niche, for how a company belongs to it, and for a missing domain, and the way to the niche's page. */
+function NicheAndDomainFields({ filters, nicheName, nicheOptions, onChange }: Pick<OrganizationListClientProps, "filters" | "nicheName" | "nicheOptions"> & {
   onChange: (key: string, value: string) => void;
 }) {
   return (
@@ -95,6 +96,10 @@ function NicheAndDomainFields({ filters, nicheOptions, onChange }: Pick<Organiza
             {ORG_NICHE_LINKS.map((link) => <SelectItem key={link} value={link}>{ORG_NICHE_LINK_LABELS[link]}</SelectItem>)}
           </SelectContent>
         </Select>
+      ) : null}
+
+      {filters.nicheId && nicheName ? (
+        <Button asChild variant="outline"><Link href={nichePageHref(filters.nicheId)} prefetch={false}>About this niche</Link></Button>
       ) : null}
 
       <Select value={filters.missing ?? "any"} onValueChange={(value) => onChange("missing", value === "any" ? "" : value)}>
@@ -228,7 +233,7 @@ function OrganizationListInner({
           </>
         ) : null}
 
-        <NicheAndDomainFields filters={filters} nicheOptions={nicheOptions} onChange={updateParams} />
+        <NicheAndDomainFields filters={filters} nicheName={nicheName} nicheOptions={nicheOptions} onChange={updateParams} />
 
         <Select
           value={filters.sort ?? "updated"}

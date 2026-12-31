@@ -102,7 +102,8 @@ function createSourceCounts(scope: NicheScope) {
   };
 }
 
-export async function reportNiche(scope: NicheScope) {
+/** With `privateValuesCount`, a private address or job isn't missing, as on the Contacts page. It changes no other count, and no agent gets it. */
+export async function reportNiche({ privateValuesCount, ...scope }: NicheScope & { privateValuesCount?: boolean }) {
   const { includeLocalOnly } = scope;
   const niche = readShownNiche(scope);
   const missing = zeros(CONTACT_GAPS);
@@ -110,7 +111,7 @@ export async function reportNiche(scope: NicheScope) {
   const accounts = new Map<string, number>();
   const tags = new Map<string, number>();
   const sources = createSourceCounts(scope);
-  const gaps = sql.join(CONTACT_GAPS.map((gap) => sql`total(${contactLacks(gap, !includeLocalOnly)}) AS ${sql.identifier(gap)}`), sql`, `);
+  const gaps = sql.join(CONTACT_GAPS.map((gap) => sql`total(${contactLacks(gap, !(includeLocalOnly || privateValuesCount))}) AS ${sql.identifier(gap)}`), sql`, `);
   let total = 0;
 
   for (const ids of contactGroupsOf(scope)) {

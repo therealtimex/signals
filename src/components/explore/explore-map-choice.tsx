@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils";
 export type ChoiceMode = "off" | "choose" | "area";
 
 /** Over the drawn map, a see-through button can't be read. */
-const OVER_MAP = "dark:bg-background dark:hover:bg-accent";
+export const OVER_MAP = "dark:bg-background dark:hover:bg-accent";
 
 type ModeButtonProps = { isOn: boolean; onClick: () => void; children: string; ref?: Ref<HTMLButtonElement> };
 
