@@ -6,6 +6,7 @@ import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET } from "@/app/api/analytics/overview/route";
 import { AnalyticsDashboard } from "@/app/dashboard/analytics/analytics-dashboard";
+import { AreaChartCard } from "@/components/charts/area-chart-card";
 import { axisCount, barNames } from "@/components/charts/axis-label";
 import { BarChartCard } from "@/components/charts/bar-chart-card";
 import { DonutChartCard } from "@/components/charts/donut-chart-card";
@@ -192,6 +193,27 @@ describe("the names of lying bars", () => {
     })));
     expect(ticks(container, "yAxis")).toEqual(names);
     expect(container.querySelector<HTMLElement>('[data-slot="chart"]')!.style.height).toBe("540px");
+  });
+});
+
+describe("the numbers of a chart", () => {
+  it("are whole below lying bars, too", () => {
+    act(() => root.render(createElement(BarChartCard, {
+      title: "Example", xAxisKey: "name", layout: "vertical", data: [{ name: "comment", value: 1 }],
+      dataKeys: [{ key: "value", label: "Value", color: "var(--chart-1)" }],
+    })));
+    expect(ticks(container, "xAxis")).toEqual(["0", "1", "2", "3", "4"]);
+  });
+
+  it.each([0.006, 0.05, 0.3])("keep their $ beside a chart of up to $%d", (most) => {
+    act(() => root.render(createElement(AreaChartCard, {
+      title: "Example", xAxisKey: "date", data: [{ date: "2026-12-30", cost: 0 }, { date: "2026-12-31", cost: most }],
+      dataKeys: [{ key: "cost", label: "Cost", color: "var(--chart-1)" }], yAxisFormatter: (value: number) => `$${value}`,
+    })));
+    const numbers = [...container.querySelectorAll(".recharts-yAxis .recharts-cartesian-axis-tick-value")];
+    expect(numbers.length).toBeGreaterThan(3);
+    // A number ends at its x and is 7 pixels wide for each character.
+    expect(numbers.filter((number) => Number(number.getAttribute("x")) < number.textContent!.length * 7)).toEqual([]);
   });
 });
 
