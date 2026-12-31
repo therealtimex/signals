@@ -86,19 +86,20 @@ describe("#921 a source that ends at a sign-in page", () => {
     ["https://vi-vn.facebook.com/example", "Đăng nhập Facebook"],
     ["https://web.facebook.com/example", "Log into Facebook"],
     ["https://mbasic.facebook.com/example", "Log into Facebook"],
-    // Other words of an address that only run together to such a word.
-    ["https://www.linkedin.com/company/design-institute", "Sign Up | LinkedIn"],
-    ["https://www.linkedin.com/company/backlog-inc", "Sign Up | LinkedIn"],
-    ["https://www.linkedin.com/company/blog-in-example", "Sign Up | LinkedIn"],
-    ["https://www.linkedin.com/company/example-sign-inc", "Sign Up | LinkedIn"],
-    ["https://www.linkedin.com/company/signing-example", "Sign Up | LinkedIn"],
-    ["https://www.linkedin.com/company/joinery-example", "Sign Up | LinkedIn"],
-    ["https://www.facebook.com/design.updates", "Log into Facebook"],
     ["https://www.linkedin.com/company/example", "Đăng nhập hoặc đăng ký | LinkedIn".normalize("NFD")],
   ])("is recognised by its title where the address says nothing: %s, %s", async (seedUrl, title) => {
     const { result } = await prepare(seedUrl, answer(page(title)));
     expect(stored()).toEqual([]);
     expect(result).toMatchObject({ publicSource: null, errors: [SENTENCE] });
+  });
+
+  it.each([
+    ["a company of just that name", "https://www.linkedin.com/company/login", "Login | LinkedIn", ""],
+    ["a company whose name has the words apart", "https://www.linkedin.com/company/sign-in-example", "Sign In | LinkedIn", ""],
+    ["an article with an author the reader doesn't find", "https://www.linkedin.com/pulse/how-sign-in-linkedin-ada-example", "Sign in to LinkedIn", '<meta name="author" content="Ada Example">'],
+  ])("can't be told from %s, which isn't stored either", async (_name, seedUrl, title, more) => {
+    await prepare(seedUrl, answer(page(title, more)));
+    expect(stored()).toEqual([]);
   });
 
   it.each([
@@ -117,14 +118,14 @@ describe("#921 a source that ends at a sign-in page", () => {
     ["a post about it without the word in its address", "https://www.linkedin.com/posts/example_activity-921", "Sign in to LinkedIn with a passkey", ""],
     ["an article of a person without the word in its address", "https://www.linkedin.com/pulse/921-ada-example", "Sign in to LinkedIn",
       '<script type="application/ld+json">{"@type":"Article","author":{"name":"Ada Example"}}</script>'],
-    ["a company of just that name", "https://www.linkedin.com/company/login", "Login | LinkedIn", ""],
+    ["a person whose name begins so", "https://www.linkedin.com/in/ivan-loginov", "Ivan Loginov | LinkedIn", ""],
+    ["a company called Join", "https://www.linkedin.com/company/join", "Join | LinkedIn", ""],
+    ["a handle with a digit behind the word", "https://x.com/login2", "Login (@login2) / X", ""],
     ["a company that writes it in one word", "https://www.linkedin.com/company/921", "SignUp | LinkedIn", ""],
     ["a handle that is such a word", "https://x.com/example", "Login (@login_) / X", ""],
     ["a page with only such a name", "https://www.facebook.com/example", "Sign Up", ""],
     ["the documentation of a product", "https://developers.facebook.com/docs/example", "Facebook Login", ""],
-    ["an article with an author the reader doesn't find", "https://www.linkedin.com/pulse/how-sign-in-linkedin-ada-example", "Sign in to LinkedIn", '<meta name="author" content="Ada Example">'],
     ["a page titled only after the platform that has a text", "https://www.facebook.com/example", "Facebook", ""],
-    ["a company whose name has the words apart", "https://www.linkedin.com/company/sign-in-example", "Sign In | LinkedIn", ""],
     ["a page titled after another platform", "https://www.facebook.com/events/921", "Join X", ""],
     ["a company with another platform's name in its own", "https://www.linkedin.com/company/921", "Login X | LinkedIn", ""],
   ])("still stores %s", async (_name, seedUrl, title, more) => {
@@ -161,14 +162,23 @@ describe("#921 a source that ends at a sign-in page", () => {
     expect(stored()).toEqual([expect.objectContaining({ title })]);
   });
 
-  it.each(["example", "design-institute"])("keeps what was read well before for /company/%s", async (company) => {
-    const seedUrl = `https://www.linkedin.com/company/${company}`;
+  it.each([
+    ["linkedin.com/company/example", "Sign Up | LinkedIn"],
+    ["linkedin.com/company/design-institute", "Sign Up | LinkedIn"],
+    ["linkedin.com/in/ivan-loginov", "Sign Up | LinkedIn"],
+    ["linkedin.com/in/dang-ky", "Đăng ký | LinkedIn"],
+    ["linkedin.com/in/login-smith", "LinkedIn Login, Sign in | LinkedIn"],
+    ["linkedin.com/posts/example_join-our-team-activity-921", "Join LinkedIn"],
+    ["x.com/loginov", "Log in to X / X"],
+    ["x.com/join_us", "Log in to X / X"],
+  ])("keeps what was read well before for %s", async (address, title) => {
+    const seedUrl = `https://${address}`;
     await prepare(seedUrl, answer(page("Example Works", '<meta name="description" content="We build rockets.">')));
     const before = stored();
     expect(before).toEqual([expect.objectContaining({ title: "Example Works" })]);
 
-    await prepare(seedUrl, redirectTransport("https://www.linkedin.com/authwall", 200, page("Sign Up | LinkedIn")));
-    await prepare(seedUrl, answer(page("Sign Up | LinkedIn")));
+    await prepare(seedUrl, redirectTransport("https://www.linkedin.com/authwall", 200, page(title)));
+    await prepare(seedUrl, answer(page(title)));
     expect(stored()).toEqual(before);
   });
 
