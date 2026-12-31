@@ -25,16 +25,17 @@ import { ContactListAvatar } from "@/components/contact-list-avatar";
 import { ListSearchField, useListSearch } from "@/components/list-search-field";
 import { ListToolbar } from "@/components/list-toolbar";
 import { countListFilters } from "@/lib/list-chips";
+import { cn } from "@/lib/utils";
+import { IdentityMarks } from "@/components/identity-marks";
+import { LIST_ROW, ListCell } from "@/components/list-cell";
 import { ContactListSavedViewsToolbar } from "@/components/contact-list-saved-views-toolbar";
 import { FunnelStageBadge } from "@/components/funnel-stage-badge";
 import { RelationshipGoalBadge } from "@/components/relationship-goal-badge";
 import { EnrichmentScoreBadge } from "@/components/enrichment-score-badge";
 import { PaginationControls } from "@/components/pagination-controls";
-import { PlatformMark } from "@/components/platform-mark";
 import { Users, Archive, X, ChevronDown, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { formatContactListSubtitle } from "@/lib/contact-detail-format";
-import { identityProfileHref } from "@/lib/contact-identity-handle";
 import {
   CONTACT_CREATION_DETAIL_TAGS,
   CREATED_SOURCE_FILTER_OPTIONS,
@@ -536,16 +537,16 @@ export function ContactListClient({
         </Card>
       ) : (
         <div className="rounded-md border">
-          <Table>
-            <TableHeader>
+          <Table className="max-lg:block">
+            <TableHeader className="max-lg:hidden">
               <TableRow>
                 <TableHead className="min-w-0 w-full">Name</TableHead>
                 <TableHead className="w-auto min-w-[7.5rem] whitespace-nowrap">Identities</TableHead>
-                <TableHead className="hidden w-auto whitespace-nowrap sm:table-cell">Stage</TableHead>
-                <TableHead className="hidden w-auto whitespace-nowrap sm:table-cell">Enrichment</TableHead>
+                <TableHead className="w-auto whitespace-nowrap">Stage</TableHead>
+                <TableHead className="w-auto whitespace-nowrap">Enrichment</TableHead>
               </TableRow>
             </TableHeader>
-            <TableBody>
+            <TableBody className="max-lg:block">
               {contacts.map((contact) => {
                 const archived = isArchived(contact);
                 const subtitle = formatContactListSubtitle(contact);
@@ -553,17 +554,17 @@ export function ContactListClient({
                 return (
                   <TableRow
                     key={contact.id}
-                    className={`cursor-pointer hover:bg-accent/30 transition-colors ${archived ? "opacity-60" : ""}`}
+                    className={cn(LIST_ROW, "cursor-pointer hover:bg-accent/30 transition-colors max-lg:grid-cols-[minmax(0,1fr)_auto]", archived && "opacity-60")}
                     onClick={() => router.push(href)}
                   >
                     <TableCell className="min-w-0">
                       <div className="flex items-center gap-3 min-w-0">
                         <ContactListAvatar contact={contact} />
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2 min-w-0">
+                          <div className="flex items-center gap-x-2 min-w-0 max-lg:flex-wrap">
                             <Link
                               href={href}
-                              className="font-medium hover:underline truncate"
+                              className="font-medium hover:underline truncate max-lg:whitespace-normal max-lg:break-words"
                               onClick={(event) => event.stopPropagation()}
                             >
                               {contact.name}
@@ -588,46 +589,29 @@ export function ContactListClient({
                         </div>
                       </div>
                     </TableCell>
-                    <TableCell className="whitespace-nowrap">
-                      {contact.identities.length > 0 ? (
-                        <div className="flex w-max items-center gap-1">
-                          {contact.identities.map((identity) => {
-                            const profileHref = identityProfileHref(identity);
-                            const mark = (
-                              <PlatformMark platform={identity.platform} size="sm" />
-                            );
-                            if (!profileHref) {
-                              return <span key={identity.id}>{mark}</span>;
-                            }
-                            return (
-                              <a
-                                key={identity.id}
-                                href={profileHref}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                onClick={(event) => event.stopPropagation()}
-                              >
-                                {mark}
-                              </a>
-                            );
-                          })}
-                        </div>
-                      ) : null}
-                    </TableCell>
-                    <TableCell className="hidden whitespace-nowrap sm:table-cell">
-                      <div className="flex flex-col gap-1 items-start">
+                    {contact.identities.length > 0 ? (
+                      <ListCell label="Identities"><IdentityMarks identities={contact.identities} /></ListCell>
+                    ) : (
+                      <TableCell />
+                    )}
+                    {/* On a phone, a goal leaves no room beside it. */}
+                    <ListCell label="Stage" className={cn("max-lg:pl-14", contact.relationshipGoal && "max-sm:col-span-2")}>
+                      <div className="flex flex-col gap-1 items-start max-lg:flex-row max-lg:flex-wrap">
                         <FunnelStageBadge stage={contact.funnelStage} />
                         {contact.relationshipGoal ? (
-                          <RelationshipGoalBadge
-                            goal={contact.relationshipGoal}
-                            status={contact.relationshipGoalStatus}
-                          />
+                          <>
+                            <span className="sr-only lg:hidden">Goal: </span>
+                            <RelationshipGoalBadge
+                              goal={contact.relationshipGoal}
+                              status={contact.relationshipGoalStatus}
+                            />
+                          </>
                         ) : null}
                       </div>
-                    </TableCell>
-                    <TableCell className="hidden whitespace-nowrap sm:table-cell">
+                    </ListCell>
+                    <ListCell label="Enrichment" className={cn(contact.relationshipGoal && "max-sm:col-span-2 max-sm:pl-14")}>
                       <EnrichmentScoreBadge score={contact.enrichmentScore} />
-                    </TableCell>
+                    </ListCell>
                   </TableRow>
                 );
               })}

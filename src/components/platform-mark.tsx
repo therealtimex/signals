@@ -1,5 +1,6 @@
 import { Linkedin, Mail, Newspaper } from "lucide-react";
-import { PLATFORM_DISPLAY_NAMES, PLATFORM_SHORT_LABELS } from "@/lib/platforms/capabilities";
+import { PLATFORM_SHORT_LABELS } from "@/lib/platforms/capabilities";
+import { platformLabel } from "@/lib/platforms/platform-label";
 import { cn } from "@/lib/utils";
 import type { Platform } from "@/lib/db/platforms";
 
@@ -81,10 +82,7 @@ export function PlatformMark({
   size?: "sm" | "md";
 }) {
   const normalized = platform.toLowerCase();
-  const label =
-    PLATFORM_DISPLAY_NAMES[normalized as Platform] ??
-    PLATFORM_SHORT_LABELS[normalized as Platform] ??
-    platform;
+  const label = platformLabel(platform);
 
   return (
     <span
