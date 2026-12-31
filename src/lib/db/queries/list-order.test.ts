@@ -68,11 +68,19 @@ it("the order by name doesn't regard case and accents", () => {
 });
 
 it("companies with as many people come by the date of their last change", () => {
-  db.insert(orgs).values([["a", 1], ["b", 3], ["c", 2]].map(([id, updatedAt]) => (
+  db.insert(orgs).values([["a", 1], ["b", 2], ["c", 3]].map(([id, updatedAt]) => (
     { id: id as string, updatedAt: updatedAt as number, name: "Sam", orgType: "company" as const, source: "test" }))).run();
   db.insert(contacts).values({ id: "person", name: "Sam" }).run();
   db.insert(graphEdges).values({ id: "edge", srcType: "contact", srcId: "person", dstType: "org", dstId: "a", edgeType: "works_at", source: "test" }).run();
-  expect(listOrgs({ sort: "people" }).data.map(({ id }) => id)).toEqual(["a", "b", "c"]);
+  expect(listOrgs({ sort: "people" }).data.map(({ id }) => id)).toEqual(["a", "c", "b"]);
+});
+
+it("contacts with the same fit come by their date, then by ID, and those without one at the end", () => {
+  db.insert(contacts).values([["d", 80, 2], ["a", 80, 1], ["c", 80, 2], ["b", 90, 1], ["f", null, 9], ["e", null, 1]].map(([id, fitScore, createdAt]) => (
+    { id: id as string, name: "Sam", fitScore: fitScore as number | null, createdAt: createdAt as number }))).run();
+  const ids = (order?: "asc") => listContacts({ sort: "fitScore", order }).data.map(({ id }) => id);
+  expect(ids()).toEqual(["b", "c", "d", "a", "f", "e"]);
+  expect(ids("asc")).toEqual(["c", "d", "a", "b", "f", "e"]);
 });
 
 describe("the own contact", () => {

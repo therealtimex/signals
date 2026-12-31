@@ -58,7 +58,7 @@ import {
 } from "@/lib/db/creation-sources";
 import { defaultContactListVisibilityConditions } from "@/lib/db/contact-list-visibility";
 import { carriesNoTagOf, carriesTag, contactLacks, contactTagsSql, lacksPlatform, readableContactTagsSql, type ContactGap } from "@/lib/db/missing-values";
-import { exactNameFirst, hasNeedle, searchConditions } from "@/lib/db/search-fold";
+import { exactNameFirst, folded, hasNeedle, searchConditions } from "@/lib/db/search-fold";
 import { pageOffset } from "@/lib/pagination";
 
 export type { CreationProvenance, CreatedSourceDetailFilterError };
@@ -304,7 +304,7 @@ export function listContacts(opts?: {
   page?: number;
   pageSize?: number;
   includeArchived?: boolean;
-  sort?: "createdAt" | "enrichmentScore" | "fitScore";
+  sort?: "createdAt" | "enrichmentScore" | "fitScore" | "name";
   order?: "asc" | "desc";
   createdSource?: CreatedSource;
   createdSourceDetail?: string;
@@ -573,24 +573,25 @@ export function listContacts(opts?: {
 
   let orderBy: SQL[];
   if (opts?.sort === "fitScore") {
-    // Best fit first by default. Unscored contacts sort last in either direction, and the
-    // self contact is not pinned: it is never scored, so pinning it would put a null first.
+    // Best fit first by default. Unscored contacts sort last in either direction, normally the self contact among them.
     const direction = opts.order === "asc" ? asc(contacts.fitScore) : desc(contacts.fitScore);
     orderBy = [
       sql`${contacts.fitScore} IS NULL`,
       direction,
       desc(contacts.createdAt),
-      asc(contacts.id),
     ];
+  } else if (isSortedByScore || opts?.sort === "name") {
+    const field = isSortedByScore ? contacts.enrichmentScore : folded(contacts.name);
+    orderBy = [opts?.order === "desc" ? desc(field) : asc(field)];
   } else {
-    const sortField =
-      isSortedByScore ? contacts.enrichmentScore : contacts.createdAt;
-    const orderDirection = opts?.order ?? (isSortedByScore ? "asc" : "desc");
-    const orderByClause = orderDirection === "asc" ? asc(sortField) : desc(sortField);
-    orderBy = [desc(contacts.isSelf), ...(isSortedByScore || orderDirection === "asc" ? [] : exactNameFirst(opts?.search, contacts.name)), orderByClause];
-    // Rows of one import share their time. The ID makes these lists come in one order on every page.
-    if (opts?.search || opts?.missing || opts?.missingPlatform || opts?.excludeTags) orderBy.push(asc(contacts.id));
+    // Only an order by date has the self contact on top: by a score or a name it has a place of its own.
+    orderBy = [
+      desc(contacts.isSelf),
+      ...(opts?.order === "asc" ? [asc(contacts.createdAt)] : [...exactNameFirst(opts?.search, contacts.name), desc(contacts.createdAt)]),
+    ];
   }
+  // Rows of one import share their time, and many a score. The ID makes them come in one order on every page.
+  orderBy.push(asc(contacts.id));
 
   if (needsSharedScores) return listBySharedScore(whereClause, isSortedByScore ? null : orderBy, { ...opts, page, pageSize });
 
@@ -619,22 +620,22 @@ function listBySharedScore(
   orderBy: SQL[] | null,
   opts: { minEnrichmentScore?: number; maxEnrichmentScore?: number; order?: "asc" | "desc"; page: number; pageSize: number },
 ): PaginatedResult<ContactDTO> {
-  // Equal scores come in the order in which the contacts were stored: the stored score has no part in it.
+  // Equal scores come by the ID: the stored score has no part in it.
   const found = db
-    .select({ id: contacts.id, isSelf: contacts.isSelf, stored: contacts.enrichmentScore })
+    .select({ id: contacts.id, stored: contacts.enrichmentScore })
     .from(contacts)
     .where(where)
-    .orderBy(...(orderBy ?? [sql`${contacts}.rowid`]))
+    .orderBy(...(orderBy ?? [asc(contacts.id)]))
     .all();
   const shared = readSharedScores(found.map(({ id }) => id));
   const { minEnrichmentScore: min = -Infinity, maxEnrichmentScore: max = Infinity } = opts;
-  const matches = found.flatMap(({ id, isSelf, stored }) => {
+  const matches = found.flatMap(({ id, stored }) => {
     const score = shared.get(id) ?? stored;
-    return score >= min && score <= max ? [{ id, isSelf, score }] : [];
+    return score >= min && score <= max ? [{ id, score }] : [];
   });
   if (!orderBy) {
     const direction = opts.order === "desc" ? -1 : 1;
-    matches.sort((a, b) => Number(b.isSelf) - Number(a.isSelf) || (a.score - b.score) * direction);
+    matches.sort((a, b) => (a.score - b.score) * direction);
   }
   const start = pageOffset(opts.page, opts.pageSize);
   const ids = matches.slice(start, start + opts.pageSize).map(({ id }) => id);

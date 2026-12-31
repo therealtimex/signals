@@ -89,7 +89,10 @@ export async function GET(req: NextRequest) {
   const sortParam = searchParams.get("sort") ?? undefined;
   const orderParam = searchParams.get("order") ?? undefined;
   const hasRelationshipGoal = searchParams.get("hasRelationshipGoal") === "true";
-  const { sort, order } = parseContactListSort(sortParam, orderParam);
+  // The Contacts page doesn't offer the order by name, so its parser doesn't know it.
+  const { sort, order } = sortParam === "name"
+    ? { sort: "name" as const, order: orderParam === "desc" ? ("desc" as const) : ("asc" as const) }
+    : parseContactListSort(sortParam, orderParam);
 
   const tierRange =
     enrichmentTier && enrichmentTier !== "all"

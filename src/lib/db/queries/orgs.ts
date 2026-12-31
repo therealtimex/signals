@@ -6,7 +6,7 @@ import { carriesNoTagOf, carriesTag, isTag, orgLacks, orgTagsSql, storedTag, typ
 import { isListedOrg } from "@/lib/db/org-list-visibility";
 import { prepareOnce } from "@/lib/db/prepare-once";
 import { contacts, graphEdges, orgDomains, orgs } from "@/lib/db/schema";
-import { exactNameFirst, hasNeedle, searchConditions } from "@/lib/db/search-fold";
+import { exactNameFirst, folded, hasNeedle, searchConditions } from "@/lib/db/search-fold";
 import { normalizeOrgName, orgDedupeKey } from "@/lib/db/backfills/org-names";
 import { restoreOrgInUse } from "@/lib/orgs/archive";
 import { readOrgArchive } from "@/lib/orgs/archive-state";
@@ -190,19 +190,17 @@ export function listOrgs(opts?: {
   const total = db.select({ value: count() }).from(orgs).where(where).get()?.value ?? 0;
 
   const orderBy = (() => {
-    if (opts?.sort === "name") return [asc(orgs.name)];
+    if (opts?.sort === "name") return [folded(orgs.name)];
     if (opts?.sort === "people") return [desc(linkedCount), desc(orgs.updatedAt)];
-    const byDate = [...exactNameFirst(opts?.search, orgs.name), desc(orgs.updatedAt)];
-    // The ID makes these lists come in one order on every page.
-    if (opts?.ids || opts?.missing || opts?.tags || opts?.excludeTags) byDate.push(asc(orgs.id));
-    return byDate;
+    return [...exactNameFirst(opts?.search, orgs.name), desc(orgs.updatedAt)];
   })();
 
   const data = db
     .select()
     .from(orgs)
     .where(where)
-    .orderBy(...orderBy)
+    // Many share their name, date or number of people. The ID makes them come in one order on every page.
+    .orderBy(...orderBy, asc(orgs.id))
     .limit(pageSize)
     .offset(pageOffset(page, pageSize))
     .all();

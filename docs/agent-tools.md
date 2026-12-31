@@ -64,6 +64,20 @@ list or a text that needs more than one entry or character says only that it can
 In Signals 0.2.48 and older, the `parameters` also rule out some values that the tools take, such as numbers in
 `predictedMetrics` of `upsert_variant`.
 
+### The order of contacts and companies
+
+- **`query_contacts`** lists your own contact first, then the newest, or with `order: "asc"` the oldest. In a search, an
+  exact name normally comes before the newest, see below. With
+  `sort: "enrichmentScore"`, your own contact has its place by its score; in Signals 0.2.49 and older it is on top there,
+  too. By `fitScore` it normally comes among those without a score, at the end.
+- **`query_orgs`** begins with the company that was changed last, or in a search with an exact name.
+- **Equal rows:** those with the same date or enrichment score come by their ID, and those with the same `fitScore` newest
+  first, then by ID. So each row is on exactly one page as long as nothing changes meanwhile. IDs are random: contacts
+  or companies of one import that were stored in the same second normally don't come in the order of the file. Signals 0.2.49 and older
+  promise no order among equal rows in most of these lists.
+- **`GET /api/contacts`** sorts by `createdAt`, `enrichmentScore` or `name`. `sort=name` lists from A to Z, or with
+  `order=desc` from Z to A, without regard to capital letters and normally to accents. Signals 0.2.49 and older ignore it.
+
 ### What `search` finds
 
 `search` of `query_contacts`, `query_orgs`, `query_launches`, `query_niches` and `query_events` looks for one piece of
