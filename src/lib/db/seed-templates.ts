@@ -41,7 +41,7 @@ import {
  * Bump this when seed template prompts change to trigger updates on existing installs, and add the
  * new version to seed-templates.version.test.ts, which fails when only one of the two changes.
  */
-export const SEED_VERSION = 50;
+export const SEED_VERSION = 51;
 
 /** The seed version that switched nurture's approval on for installs that had it off (#414). */
 const NURTURE_APPROVAL_SEED_VERSION = 30;
@@ -382,10 +382,10 @@ identities. Find those duplicates and merge them into a single surviving record.
   before merging.
 - Never merge two people who merely share an employer or a common name — check the identities
   and interaction history first.
-- Keep the suggested primary unless a different record clearly holds more complete data. The
-  merge is lossless either way: identities, channels, employments, interactions, tasks, and
-  content all move to the survivor, and the secondary is archived with
-  \`merged_into_contact_id\` pointing at it.
+- Keep the suggested primary unless a different record clearly holds more complete data. Either
+  way, identities, channels, employments, interactions, tasks, and content move to the survivor,
+  normally except a job at a company that was rejected for the other contact (\`leftOutJobs\`
+  normally names it), and the secondary is archived with \`merged_into_contact_id\` pointing at it.
 - One contact can be in several groups. After a merge, every other group with one of its contacts is
   out of date: call \`find_duplicate_contacts\` again before you merge one of them. Otherwise two
   people can end up in one record through a contact that fits both.
@@ -424,7 +424,11 @@ confirm which are genuinely one organization, and merge the confirmed ones.
 3. Present every candidate in this thread as one table: survivor, absorbed record, tier, people on
    each side, surviving domain, and any \`fold\` entry naming the contact. Say which ones you
    believe are wrong and why. Then **stop and wait for approval**.
-4. Merge only the pairs the operator names, by calling \`merge_orgs\` without \`dryRun\`.
+4. When the operator says that two are different companies, call \`upsert_edge\` with \`srcType\` and
+   \`dstType\` \`org\`, the two IDs, \`edgeType: "distinct_from"\` and the reason in \`properties.reason\`: the pair
+   isn't offered again. Do this before you merge: a merge takes the mark along, but a mark on a record that
+   was merged away has no effect. Then merge only the pairs the operator names, by calling \`merge_orgs\`
+   without \`dryRun\`.
 5. Call \`find_duplicate_orgs\` once more and report the candidate count before and after, plus how
    many people moved onto survivors. That number is the result of this run.
 
@@ -439,8 +443,8 @@ confirm which are genuinely one organization, and merge the confirmed ones.
 - **Never pass \`force\`.** It exists to override the guard that stops a subsidiary being merged into
   its parent, and using it needs a human decision, not an agent's.
 - **There is no un-merge.** The absorbed record is archived, keeps its name so later imports resolve
-  through it, and can only be recovered by hand. Prefer leaving a doubtful pair alone; it will be
-  offered again next run.
+  through it, and can only be recovered by hand. Prefer leaving a doubtful pair alone; it is
+  offered again next run unless it was marked as different.
 - Re-running is safe. A pair already merged into this survivor reports \`already_merged\`; one merged
   somewhere else reports \`skipped\` and names where it went.
 - This template consolidates records. It does not enrich them — it will not add domains, logos or

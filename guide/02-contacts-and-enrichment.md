@@ -175,10 +175,11 @@ consolidates them. It matches on three levels:
 - **Graph overlap** — the same employer plus overlapping conversation threads, for cases where the
   names alone are not close enough to trust.
 
-Merging is lossless. Identities, email and phone channels, employment history, interactions,
-tasks, and content all move to the surviving record, and anything the survivor was missing gets
-filled in from the duplicate. Nothing is deleted: the duplicate is archived and stamped with the
-id of the record it was merged into, so you can always see where it went. A merge never changes
+Identities, email and phone channels, employment history, interactions, tasks, and content move to
+the surviving record, and anything the survivor was missing gets filled in from the duplicate. A job
+at a company that your agent rejected for the other contact is normally left out, and the panel
+normally names it. The duplicate is archived and stamped with the id of the record it was merged
+into, so you can always see where it went. A merge never changes
 who the survivor currently works for unless the incoming record carries a start date proving it
 is the more recent job — the duplicate's employment is kept as history instead.
 
@@ -214,6 +215,9 @@ Deduplication works best as two habits rather than one big cleanup:
 2. **Sweep once in a while.** Open the panel, scan on **Tier 1 only** and press **Merge all**. It
    merges only the groups with confidence 1.00; read the others one by one, because merging cannot be
    undone. An installed Signals doesn't run this cleanup by itself.
+
+For companies, the **Deduplicate & Merge Companies** agent finds duplicates in a conversation and merges those that you confirm. When it lists two companies
+that are different ones, tell it so: it marks the two, and they normally aren't suggested again.
 
 ## Events
 

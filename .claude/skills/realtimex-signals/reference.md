@@ -133,7 +133,9 @@ Use `get_org` before researching a company. Write only cited facts with `update_
 normalized to lowercase hostnames such as `acme.com`; invalid local or IP hosts are rejected.
 Use `link_contact_to_org`, not `upsert_edge`, for employment. When an answer has `rejectedCompany`, or a warning of
 `update_contact` says so, the company was rejected for this person: read the reason, and send it again only through `enrich_contact` with a page
-that the rejection doesn't name, or ask the user to link it in Signals. Predicted email candidates are
+that the rejection doesn't name, or ask the user to link it in Signals. When two companies with similar names are different
+ones, store it with `upsert_edge`: `edgeType: "distinct_from"` from one to the other, and `properties.reason`. Then
+`find_duplicate_orgs` normally doesn't suggest the pair, and when a dry run of `merge_orgs` has the two as `merged`, `detail` normally names the mark and its reason. Predicted email candidates are
 never contact channels and must not be used for outreach until explicit verification promotes
 them. Catch-all and inconclusive probe results remain uncertain.
 

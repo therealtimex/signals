@@ -14,6 +14,7 @@ import { recalcOrgEnrichment } from "@/lib/db/queries/orgs";
 import { listPrivateIds } from "@/lib/db/queries/private-entries";
 import { mergedIntoOrgId, resolveSurvivingOrgId } from "@/lib/orgs/tombstone";
 import { describesDistinctEntities } from "@/lib/orgs/dedupe/detect";
+import { listDistinctPairs } from "@/lib/orgs/dedupe/distinct";
 import {
   contactEmployments,
   graphEdges,
@@ -606,6 +607,9 @@ export function mergeOrgs(input: MergeOrgsInput): MergeOrgsResult {
         continue;
       }
 
+      // Read for each company, before its edges move: the mark of one that was merged just now holds for the survivor.
+      const reason = listDistinctPairs(options?.sharedOnly).find(survivingPrimaryId, secondaryId);
+
       mergeOrgEmployments(survivingPrimaryId, secondaryId, moved, dropped, employmentPlan, touchedContacts, uncounted);
       mergeEmailPatterns(survivingPrimaryId, secondaryId, moved, dropped);
       mergeGraphEdges(survivingPrimaryId, secondaryId, moved, dropped, uncounted);
@@ -616,7 +620,12 @@ export function mergeOrgs(input: MergeOrgsInput): MergeOrgsResult {
       tombstone(secondaryId, survivingPrimaryId, options);
 
       actuallyMerged.push(secondaryId);
-      merged.push({ orgId: secondaryId, name: secondary.name, status: "merged" });
+      merged.push({
+        orgId: secondaryId,
+        name: secondary.name,
+        status: "merged",
+        ...(reason === undefined ? {} : { detail: `Marked as a different company (distinct_from)${reason && `: ${reason}`}` }),
+      });
     }
 
     const domainPlan = mergeDomains(survivingPrimaryId, actuallyMerged, options?.domain, moved);
