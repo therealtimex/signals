@@ -89,7 +89,7 @@ Invoke body: `{ "tool": "<name>", "input": { ... } }`
 | `update_org` | Update company profile fields and attach cited field evidence |
 | `get_org_relationships` | Relationship strength, coverage, and introduction paths. Private rows count only with `includeLocalOnly: true` |
 | `list_org_contacts` | Company people with employment, strength, and email status |
-| `link_contact_to_org` / `unlink_contact_from_org` | Maintain structured employment links. Repeating a link to a current job succeeds with `changed: false`; `CONFLICT` means that the current job there has another title or start, or that the job or the company is private and the call sent one. With `isCurrent: false`, every call adds a past job |
+| `link_contact_to_org` / `unlink_contact_from_org` | Maintain structured employment links. Repeating a link to a current job succeeds with `changed: false`; `CONFLICT` means that the current job there has another title or start, or that the job or the company is private and the call sent one. With `isCurrent: false`, every call adds a past job. When the link is wrong, remove it with a `reason`: the company is then rejected for this person, and `get_contact` lists it in `rejectedCompanies` |
 | `get_org_email_intelligence` | Domains, patterns, and predicted-email counts |
 | `infer_org_email_pattern` / `set_org_email_pattern` | Learn or override the business-email rule |
 | `generate_org_email_candidates` | Generate non-sendable predicted addresses |
@@ -131,7 +131,9 @@ Use `get_org` before researching a company. Write only cited facts with `update_
 `workflowRunId` and `fieldSources.<field>.evidenceUrl` during enrichment. Use
 `upsert_org_identity` only for profiles you verified belong to the company. Company domains are
 normalized to lowercase hostnames such as `acme.com`; invalid local or IP hosts are rejected.
-Use `link_contact_to_org`, not `upsert_edge`, for employment. Predicted email candidates are
+Use `link_contact_to_org`, not `upsert_edge`, for employment. When an answer has `rejectedCompany`, or a warning of
+`update_contact` says so, the company was rejected for this person: read the reason, and send it again only through `enrich_contact` with a page
+that the rejection doesn't name, or ask the user to link it in Signals. Predicted email candidates are
 never contact channels and must not be used for outreach until explicit verification promotes
 them. Catch-all and inconclusive probe results remain uncertain.
 

@@ -165,7 +165,13 @@ export const linkContactToOrgSchema = z.object({
 export const unlinkContactFromOrgSchema = z.object({
   orgId: z.string().min(1),
   contactId: z.string().min(1),
-  mode: z.enum(["remove", "mark_former"]).optional(),
+  mode: z.enum(["remove", "mark_former"]).optional().describe("Default remove: deletes the person's jobs at the company. mark_former ends them."),
+  // A value of another type was ignored before #747, so it refuses no call; the answer names it.
+  reason: z.string().trim().optional().catch("").describe(
+    "Why the link is wrong. With remove, the company is then rejected for this person, also when no job is stored: enrich_contact, create_contact, update_contact, link_contact_to_org and works_at through upsert_edge don't store it for this person (exception: see scope) until enrich_contact sends a page that the rejection doesn't name, or a person links it in Signals. The pages stored with the removed jobs count as named; with includeLocalOnly, private ones count, too. With mark_former it is only noted. One without text is not stored and rejects nothing; a warning says so. An older Signals without this parameter removes and ignores it.",
+  ),
+  evidenceUrls: z.array(z.string().catch("")).optional().catch([""]).describe("With reason: web pages it is about, such as the page that led to the wrong link. Only addresses that fieldSources of enrich_contact would take are stored; a warning names the others. With mark_former only the first one is kept, and a warning names the others."),
+  scope: z.enum(["shared", "local_only"]).optional().catch("local_only").describe("With reason: local_only when the reason comes from a private entry. Any other value counts as local_only. Default shared; for a private company always local_only. A local_only rejection of a shared company holds for every call, but the reason and the pages are given only with includeLocalOnly. For a private company, send includeLocalOnly: true so that it is followed; link_contact_to_org and create_contact don't have it and don't follow it."),
 });
 
 export const getOrgEmailIntelligenceSchema = z.object({

@@ -11,6 +11,7 @@ import {
   type ContactUpdateInput,
 } from "@/lib/db/queries/contacts";
 import { findUnstorableEmployments } from "@/lib/db/queries/contact-employment-writes";
+import { leaveOutRejected, type RejectedField } from "@/lib/orgs/rejected-links";
 import { isTextFromPlatform, resolveProfileValues } from "@/lib/db/identity-profile-values";
 import { getIdentityById, removeIdentityForContact } from "@/lib/db/queries/identities";
 import {
@@ -31,12 +32,14 @@ const DERIVED_FIELDS = ["avatarUrl", "photoUrl", "profileUrl"] as const;
  * - `derived_field`: the field is worked out from the sources above. Set it there.
  * - `no_company`: these entries of the list have no company, and no id of a job of this contact.
  * - `invalid_address`: a new contact takes a picture address, but this one can't be used (`POST /api/contacts`).
+ * - `rejected_company`: the company was rejected for this contact, and no person sent it (#747).
  */
 export type NotStoredField =
   | { field: ContactProfileField; reason: "no_account" }
   | { field: (typeof DERIVED_FIELDS)[number]; reason: "derived_field" }
   | { field: "employments"; reason: "no_company"; entries: number[] }
-  | { field: "avatarUrl"; reason: "invalid_address" };
+  | { field: "avatarUrl"; reason: "invalid_address" }
+  | RejectedField;
 
 export type ContactEditResult = { contact: ContactDTO; notStored: NotStoredField[] };
 
@@ -47,12 +50,34 @@ export type ContactEditResult = { contact: ContactDTO; notStored: NotStoredField
  *
  * `updateContact` itself keeps dropping these fields. Imports send them through it, and must not
  * overwrite an account's profile.
+ *
+ * A company that was rejected for the contact is left out, unless a person sends it (`isByHand`, #747).
  */
 export function updateContactWithProfile(
   id: string,
   data: ContactUpdateInput,
   source: string,
+  { isByHand = false }: { isByHand?: boolean } = {},
 ): ContactEditResult | undefined {
+  if (data.company === undefined && data.orgId === undefined && data.employments === undefined) {
+    return writeContactWithProfile(id, data, source);
+  }
+  return db.transaction(() => {
+    const kept = leaveOutRejected(id, data, { showPrivate: isByHand || data.keepPrivateRows === false, isByHand });
+    const result = writeContactWithProfile(id, kept.data, source);
+    if (!result || kept.left.length === 0) return result;
+    // An entry that was emptied there counts as one without a company here.
+    const emptied = new Set(kept.left.flatMap((left) => (left.field === "employments" ? left.entries.filter((entry) => !data.employments![entry].id) : [])));
+    const notStored = result.notStored.flatMap((left): NotStoredField[] => {
+      if (left.field !== "employments") return [left];
+      const entries = left.entries.filter((entry) => !emptied.has(entry));
+      return entries.length > 0 ? [{ ...left, entries }] : [];
+    });
+    return { contact: result.contact, notStored: [...notStored, ...kept.left] };
+  }, { behavior: "immediate" });
+}
+
+function writeContactWithProfile(id: string, data: ContactUpdateInput, source: string): ContactEditResult | undefined {
   const sendsProfile = [...CONTACT_PROFILE_FIELDS, ...DERIVED_FIELDS].some(
     (field) => data[field] !== undefined,
   );

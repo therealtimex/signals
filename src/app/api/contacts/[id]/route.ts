@@ -44,6 +44,8 @@ const updateContactSchema = z.object({
   isSelf: z.boolean().optional(),
   channels: z.array(channelInputSchema).optional(),
   employments: z.array(employmentInputSchema).optional(),
+  /** Sent by the form: a person's hand brings a rejected company back (#747). */
+  updatedVia: z.literal("manual").optional().catch(undefined),
 });
 
 export async function GET(
@@ -79,7 +81,7 @@ async function updateContactHandler(
       return NextResponse.json({ error: identityError }, { status: 400 });
     }
 
-    const { orgId, company, employments, ...data } = updateContactSchema.parse(body);
+    const { orgId, company, employments, updatedVia, ...data } = updateContactSchema.parse(body);
 
     const resolvedCompany = resolveContactCompanyFields({ orgId, company });
     if ("error" in resolvedCompany) {
@@ -95,7 +97,7 @@ async function updateContactHandler(
       updates.orgId = resolvedCompany.orgId;
     }
 
-    const result = updateContactWithProfile(id, updates, "api:update_contact");
+    const result = updateContactWithProfile(id, updates, "api:update_contact", { isByHand: updatedVia === "manual" });
 
     if (!result) {
       return NextResponse.json({ error: "Contact not found" }, { status: 404 });

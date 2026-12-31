@@ -117,7 +117,7 @@ export function CompanyPeopleTable({ orgId, companyName, people: initialPeople }
     try {
       const response = await fetch(`/api/orgs/${orgId}/contacts?includeLocalOnly=true`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ contactId: contactId.trim(), title: title.trim() || null }),
+        body: JSON.stringify({ contactId: contactId.trim(), title: title.trim() || null, createdVia: "manual" }),
       });
       if (response.ok) {
         const person = await response.json() as OrgPersonRow;

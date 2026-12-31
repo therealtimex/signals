@@ -9,7 +9,7 @@ import {
 } from "@/lib/db/queries/contact-employments";
 import { getOrgById, recalcOrgEnrichment } from "@/lib/db/queries/orgs";
 import { listOrgPeople } from "@/lib/db/queries/org-people";
-import { logOrgActivity } from "@/lib/db/queries/org-activities";
+import { logUnlinked } from "@/lib/orgs/rejected-links";
 
 const updateSchema = z.object({
   title: z.string().trim().max(500).nullable().optional(),
@@ -65,13 +65,6 @@ export async function DELETE(
   if (rows.length === 0) return NextResponse.json({ error: "Employment not found" }, { status: 404 });
   for (const row of rows) deleteContactEmployment(row.id);
   recalcOrgEnrichment(id);
-  logOrgActivity({
-    orgId: id,
-    contactId,
-    activityType: "contact_unlinked",
-    title: "Person unlinked from company",
-    source: "manual:unlink_contact_from_org",
-    dedupeKey: `contact_unlinked:${id}:${contactId}:${Date.now()}`,
-  });
+  logUnlinked({ orgId: id, contactId, mode: "remove", by: "person", jobs: rows });
   return new NextResponse(null, { status: 204 });
 }
