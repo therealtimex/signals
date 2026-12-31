@@ -3,7 +3,8 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Suspense, useCallback, useState } from "react";
-import { Building2, X } from "lucide-react";
+import { Archive, Building2, X } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -29,6 +30,7 @@ import { nichePageHref } from "@/lib/niches/niche-page";
 import { TagFilterMenu } from "@/components/tag-filter-menu";
 import { PaginationControls } from "@/components/pagination-controls";
 import type { OrgListRow } from "@/lib/db/queries/orgs";
+import { isOrgHidden } from "@/lib/orgs/archive-state";
 import { orgInitials, peopleSummary } from "@/lib/orgs/org-list-display";
 import {
   describeOrgListFilterChips,
@@ -56,6 +58,8 @@ interface OrganizationListClientProps {
   filters: OrgListFilters;
   /** The name of the chosen niche, unless the page doesn't show it. */
   nicheName?: string;
+  /** There are companies, but all are archived and none is listed. */
+  isAllArchived?: boolean;
   tagOptions: string[];
   nicheOptions: { id: string; name: string }[];
 }
@@ -120,6 +124,7 @@ function OrganizationListInner({
   pageSize,
   filters,
   nicheName,
+  isAllArchived = false,
   tagOptions,
   nicheOptions,
 }: OrganizationListClientProps) {
@@ -159,7 +164,7 @@ function OrganizationListInner({
     updateParams("search", search.trim());
   }
 
-  if (orgs.length === 0 && !orgListHasFilters(filters)) {
+  if (orgs.length === 0 && !orgListHasFilters(filters) && !isAllArchived) {
     return (
       <Card>
         <CardHeader>
@@ -247,6 +252,16 @@ function OrganizationListInner({
           </SelectContent>
         </Select>
 
+        <Button
+          variant={filters.archived ? "secondary" : "outline"}
+          size="sm"
+          onClick={() => updateParams("archived", filters.archived ? "" : "true")}
+          className="gap-1.5"
+        >
+          <Archive className="h-3.5 w-3.5" />
+          {filters.archived ? "Hide archived" : "Show archived"}
+        </Button>
+
         {orgListHasFilters(filters) ? (
           <Button variant="ghost" size="sm" onClick={clearFilters} className="gap-1.5">
             <X className="h-3.5 w-3.5" />
@@ -263,7 +278,7 @@ function OrganizationListInner({
         <Card>
           <CardContent className="pt-6">
             <p className="text-sm text-muted-foreground text-center">
-              No companies match your filters.
+              {isAllArchived ? "All companies are archived." : "No companies match your filters."}
             </p>
           </CardContent>
         </Card>
@@ -280,7 +295,7 @@ function OrganizationListInner({
             </TableHeader>
             <TableBody>
               {orgs.map((org) => (
-                <TableRow key={org.id}>
+                <TableRow key={org.id} className={isOrgHidden(org.metadata) ? "opacity-60" : undefined}>
                   <TableCell>
                     <div className="flex items-center gap-3">
                       <Avatar className="size-9 shrink-0">
@@ -293,6 +308,12 @@ function OrganizationListInner({
                         >
                           {org.name}
                         </Link>
+                        {isOrgHidden(org.metadata) ? (
+                          <Badge variant="outline" className="ml-2 gap-1 px-1.5 py-0 text-[10px]">
+                            <Archive className="h-2.5 w-2.5" />
+                            Archived
+                          </Badge>
+                        ) : null}
                         <p className="text-sm text-muted-foreground truncate">
                           {peopleSummary(org.contactCount, org.linkedContactNames)}
                         </p>

@@ -1436,7 +1436,7 @@ changed, 409 for the conflict. The person's `emailStatus` comes from shared addr
 {"tool":"update_org","input":{"orgId":"<org id>","archived":true,"archiveReason":"The page names a product, not a company"}}
 ```
 
-- It leaves `query_orgs`, `find_duplicate_orgs`, the members of a goal, the Companies page and the numbers and lists of a niche. Its row, activities and rejections stay, and
+- It leaves `query_orgs`, `find_duplicate_orgs`, the members of a goal, the Companies page (unless **Show archived** is on) and the numbers and lists of a niche. Its row, activities and rejections stay, and
   `get_org` still returns it. The reason is in its activities.
 - While `list_org_contacts` lists people there with `employment: "all"`, so past jobs too, it isn't archived: the answer has `archived: false`, `linkedPeople[]` with `contactId` and
   `name`, and a warning. The other fields of the call are stored. Remove each person with `unlink_contact_from_org` and a

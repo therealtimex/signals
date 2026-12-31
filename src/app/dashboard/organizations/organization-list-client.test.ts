@@ -158,6 +158,29 @@ describe("the filters above the companies (#864)", () => {
     expect(container.textContent).toContain("No companies yet");
   });
 
+  it("shows and hides the archived companies from the first page, marks them, and keeps them when the filters are cleared (#747)", async () => {
+    await show("tags=a&page=2");
+    expect(container.textContent).not.toContain("Archived");
+    await click(button("Show archived"));
+    const put = { ...acme, id: "o2", name: "Put", metadata: JSON.stringify({ archived: 1 }) };
+    await show("tags=a&archived=true&page=2", [acme, put]);
+    const [first, second] = [...container.querySelectorAll("tbody tr")];
+    expect([first!.textContent!.includes("Archived"), second!.textContent!.includes("Archived")]).toEqual([false, true]);
+    expect(second!.querySelector("a")!.getAttribute("href")).toBe("/dashboard/organizations/o2");
+    expect([...second!.querySelectorAll("button")]).toEqual([]);
+    await click(button("Hide archived"));
+    await click(button("Clear filters"));
+    expect(nav.push.mock.calls.map(([address]) => address.split("?")[1])).toEqual(["tags=a&archived=true", "tags=a", "archived=true"]);
+  });
+
+  it("offers the archived companies when there are no others (#747)", async () => {
+    await act(async () => root.render(createElement(OrganizationListClient, {
+      orgs: [], total: 0, page: 1, pageSize: 25, filters: parseOrgListFilters({}), isAllArchived: true, tagOptions: [], nicheOptions: [],
+    })));
+    expect(container.textContent).toContain("All companies are archived.");
+    expect(button("Show archived")).toBeDefined();
+  });
+
   it("applies the tags to leave out, clears from the first page, and keeps the filters in the page links", async () => {
     await show("tags=a&page=2&search=x");
     const field = container.querySelector("input")!;

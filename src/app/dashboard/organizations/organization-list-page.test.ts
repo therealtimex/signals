@@ -8,6 +8,7 @@ import { upsertGraphEdge } from "@/lib/db/queries/graph";
 import { upsertNiche } from "@/lib/db/queries/niches";
 import { createOrg } from "@/lib/db/queries/orgs";
 import { contactEmployments } from "@/lib/db/schema";
+import { setOrgArchived } from "@/lib/orgs/archive";
 import { mergeOrgs } from "@/lib/orgs/dedupe/merge";
 import type { OrgListFilters, OrgListParams } from "@/lib/orgs/org-list-filters";
 import { resetCoreTables } from "@/test/db";
@@ -22,7 +23,7 @@ vi.mock("./organization-list-client", () => ({
 const { default: OrganizationsPage } = await import("@/app/dashboard/organizations/page");
 
 type Props = {
-  orgs: { id: string; name: string }[]; total: number; nicheName?: string; tagOptions: string[]; nicheOptions: { name: string }[]; filters: OrgListFilters;
+  orgs: { id: string; name: string }[]; total: number; nicheName?: string; tagOptions: string[]; nicheOptions: { name: string }[]; filters: OrgListFilters; isAllArchived: boolean;
 };
 async function open(params: OrgListParams = {}) {
   renderToStaticMarkup((await OrganizationsPage({ searchParams: Promise.resolve(params) })) as ReactElement);
@@ -136,6 +137,52 @@ describe("filters of the Companies page (#864)", () => {
     expect(await pageOf({})).toEqual([1, 27, 25, "Row 00"]);
     for (const page of ["2", ["2", "1"], "9"]) expect(await pageOf({ page })).toEqual([2, 27, 2, "Row 25"]);
     expect(await pageOf({ page: "9", tags: "nobody" })).toEqual([1, 0, 0, undefined]);
+  });
+
+  describe("with the archived companies (#747)", () => {
+    const archive = (name: string, tags: string[] = []) => {
+      const { id } = createOrg({ name, tags, domain: `${name.toLowerCase()}.example` });
+      setOrgArchived(id, { archived: true, showPrivate: true }, { source: "manual:update_org" });
+      return id;
+    };
+
+    it("lists them only when asked for, never a merged one, and together with every filter", async () => {
+      join("org", archive("Put", ["checked", "old"]), fair);
+      hide("orgs", archive("Hush"));
+      const before = await open();
+      expect([before.names, before.tagOptions]).toEqual([["Elsewhere", "Employer", "Open", "Unchecked", "Written to"], ["checked", "contacted", "tea"]]);
+      expect((await open({ niche: fair })).names).not.toContain("Put");
+      const on = await open({ archived: "true" });
+      expect([on.names, on.total]).toEqual([["Elsewhere", "Employer", "Open", "Put", "Unchecked", "Written to"], 6]);
+      expect(on.tagOptions).toEqual(["checked", "contacted", "old", "tea"]);
+      for (const [params, names] of [
+        [{ search: "put.ex" }, ["Put"]], [{ search: "Merged" }, []], [{ tags: "old" }, ["Put"]], [{ tags: "merged-tag" }, []],
+        [{ excludeTags: "checked" }, ["Unchecked"]], [{ niche: fair, link: "member" }, ["Open", "Put", "Unchecked", "Written to"]],
+        [{ missing: "domain" }, ["Elsewhere", "Employer", "Open", "Unchecked", "Written to"]], [{ people: "multiple" }, []],
+      ] as const) expect((await open({ ...params, archived: "true" })).names, JSON.stringify(params)).toEqual(names.toSorted());
+      expect((await open({ archived: "true", sort: "name" })).orgs.map(({ name }) => name)).toEqual(on.names);
+      for (const archived of ["false", "1", ""]) expect((await open({ archived })).total).toBe(5);
+    });
+
+    it("shows each page with them", async () => {
+      for (let i = 0; i < 26; i++) archive(`Row${String(i).padStart(2, "0")}`, ["row"]);
+      const { total, orgs } = await open({ tags: "row", sort: "name", archived: "true" });
+      expect([total, orgs.length, orgs[0]?.name]).toEqual([26, 25, "Row00"]);
+      renderToStaticMarkup((await OrganizationsPage({ searchParams: Promise.resolve({ tags: "row", sort: "name", archived: "true", page: "2" }) })) as ReactElement);
+      expect((shown.props as Props).orgs.map(({ name }) => name)).toEqual(["Row25"]);
+    });
+
+    it("says when all are archived", async () => {
+      resetCoreTables();
+      expect((await open()).isAllArchived).toBe(false);
+      const [kept, merged] = [createOrg({ name: "Kept" }).id, createOrg({ name: "Kept twice" }).id];
+      mergeOrgs({ primaryOrgId: kept, secondaryOrgIds: [merged] });
+      expect((await open()).isAllArchived).toBe(false);
+      setOrgArchived(kept, { archived: true, showPrivate: true }, { source: "manual:update_org" });
+      expect((await open()).isAllArchived).toBe(true);
+      expect((await open({ search: "nobody" })).isAllArchived).toBe(false);
+      expect(await open({ archived: "true" })).toMatchObject({ isAllArchived: false, total: 1 });
+    });
   });
 
   it("keeps the filters for people and source and the sorting", async () => {
