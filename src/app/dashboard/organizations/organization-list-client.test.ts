@@ -190,6 +190,7 @@ describe("the filters above the companies (#864)", () => {
     await closeMenu();
     await click(button("Clear filters"));
     expect(nav.push.mock.calls).toEqual([["/dashboard/organizations?tags=a&search=x&excludeTags=b"], ["/dashboard/organizations?"]]);
+    await show("tags=a");
     expect(field.value).toBe("");
     await act(async () => root.render(createElement(OrganizationListClient, {
       orgs: [acme], total: 60, page: 1, pageSize: 25, filters: parseOrgListFilters({ tags: "a" }), tagOptions: [], nicheOptions: [],

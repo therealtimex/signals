@@ -1,12 +1,11 @@
 "use client";
 
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { Suspense, useCallback, useState } from "react";
+import { Suspense, useCallback } from "react";
 import { Archive, Building2, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import {
   Table,
   TableBody,
@@ -26,6 +25,7 @@ import {
 } from "@/components/ui/select";
 import { AddOrganizationDialog } from "@/components/add-organization-dialog";
 import { ContactListFilterChips } from "@/components/contact-list-filter-chips";
+import { ListSearchField, useListSearch } from "@/components/list-search-field";
 import { nichePageHref } from "@/lib/niches/niche-page";
 import { TagFilterMenu } from "@/components/tag-filter-menu";
 import { PaginationControls } from "@/components/pagination-controls";
@@ -38,6 +38,7 @@ import {
   ORG_NICHE_LINK_LABELS,
   ORG_NICHE_LINKS,
   orgListHasFilters,
+  parseOrgListFilters,
   withOrgListFilter,
   withoutOrgListFilters,
   type OrgListFilterChip,
@@ -128,22 +129,25 @@ function OrganizationListInner({
   tagOptions,
   nicheOptions,
 }: OrganizationListClientProps) {
-  const router = useRouter();
   const searchParams = useSearchParams();
-  const [search, setSearch] = useState(filters.search ?? "");
+  const search = useListSearch("/dashboard/organizations");
+  const updateParams = (key: string, ...values: string[]) => search.go((current) => withOrgListFilter(current, key, values));
+  const clearFilters = () => search.go(withoutOrgListFilters);
 
-  const updateParams = useCallback(
-    (key: string, ...values: string[]) => router.push(withOrgListFilter(searchParams.toString(), key, values)),
-    [router, searchParams],
-  );
-
-  function clearFilters() {
-    setSearch("");
-    router.push(withoutOrgListFilters(searchParams.toString()));
+  /** Only what differs, because the page may still show the tags before the last change. */
+  function changeTags(key: "tags" | "excludeTags", from: string[], to: string[]) {
+    const before = new Set(from);
+    const after = new Set(to);
+    search.go((current) => {
+      const now = parseOrgListFilters({ [key]: new URLSearchParams(current).getAll(key) })[key];
+      const kept = now.filter((tag) => after.has(tag) || !before.has(tag));
+      return withOrgListFilter(current, key, [...new Set([...kept, ...to.filter((tag) => !before.has(tag))])]);
+    });
   }
 
   function removeChip({ key, value }: OrgListFilterChip) {
-    updateParams(key, ...(key === "tags" || key === "excludeTags" ? filters[key].filter((tag) => tag !== value) : []));
+    if (key === "tags" || key === "excludeTags") changeTags(key, [value], []);
+    else updateParams(key);
   }
 
   const createPageUrl = useCallback(
@@ -158,11 +162,6 @@ function OrganizationListInner({
     },
     [searchParams],
   );
-
-  function handleSearchSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    updateParams("search", search.trim());
-  }
 
   if (orgs.length === 0 && !orgListHasFilters(filters) && !isAllArchived) {
     return (
@@ -186,14 +185,7 @@ function OrganizationListInner({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
-        <form onSubmit={handleSearchSubmit} className="flex-1 min-w-[16rem]">
-          <Input
-            placeholder="Search companies..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="max-w-sm"
-          />
-        </form>
+        <ListSearchField search={search} label="Search companies" placeholder="Search companies..." className="flex-1 min-w-[16rem]" />
 
         <Select
           value={filters.people ?? "any"}
@@ -226,14 +218,14 @@ function OrganizationListInner({
               options={tagOptions}
               selected={filters.tags}
               max={ORG_LIST_TAGS_MAX}
-              onApply={(tags) => updateParams("tags", ...tags)}
+              onApply={(tags, opened) => changeTags("tags", opened, tags)}
             />
             <TagFilterMenu
               label="Without tags"
               options={tagOptions}
               selected={filters.excludeTags}
               max={ORG_LIST_TAGS_MAX}
-              onApply={(tags) => updateParams("excludeTags", ...tags)}
+              onApply={(tags, opened) => changeTags("excludeTags", opened, tags)}
             />
           </>
         ) : null}

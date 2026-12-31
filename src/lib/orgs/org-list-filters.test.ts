@@ -17,8 +17,8 @@ describe("filters in an address of the Companies page (#748)", () => {
 
   it("drops the kind of link with its niche, and keeps it for another one", () => {
     const current = "niche=n1&link=member&missing=domain&page=3";
-    expect(withOrgListFilter(current, "niche", [])).toBe("/dashboard/organizations?missing=domain");
-    expect(withOrgListFilter(current, "niche", ["n2"])).toBe("/dashboard/organizations?link=member&missing=domain&niche=n2");
-    expect(withoutOrgListFilters(`${current}&sort=name`)).toBe("/dashboard/organizations?sort=name");
+    expect(withOrgListFilter(current, "niche", [])).toBe("missing=domain");
+    expect(withOrgListFilter(current, "niche", ["n2"])).toBe("link=member&missing=domain&niche=n2");
+    expect(withoutOrgListFilters(`${current}&sort=name`)).toBe("sort=name");
   });
 });

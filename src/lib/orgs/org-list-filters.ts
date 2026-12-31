@@ -34,7 +34,7 @@ const tagList = (value: OrgListParams[string]) => [...new Set(all(value).flatMap
 /** The filters in an address of the Companies page. A value that the page doesn't offer counts as left out. */
 export function parseOrgListFilters(params: OrgListParams): OrgListFilters {
   return {
-    search: first(params.search),
+    search: first(params.search)?.trim() || undefined,
     people: oneOf(["multiple", "unlinked"], first(params.people)),
     source: oneOf(["import", "agent"], first(params.source)),
     sort: oneOf(["people", "name"], first(params.sort)),
@@ -62,18 +62,18 @@ export function describeOrgListFilterChips({ tags, excludeTags, nicheId, link, m
   ];
 }
 
-/** The address with these values for one filter, from its first page. */
+/** The query of the address with these values for one filter, from its first page. */
 export function withOrgListFilter(current: string, key: string, values: string[]): string {
   const params = new URLSearchParams(current);
   params.delete(key);
   for (const value of values) if (value) params.append(key, value);
   if (!params.get("niche")) params.delete("link");
   params.delete("page");
-  return `/dashboard/organizations?${params.toString()}`;
+  return params.toString();
 }
 
 export function withoutOrgListFilters(current: string): string {
   const params = new URLSearchParams(current);
   for (const key of [...ORG_LIST_FILTER_KEYS, "page"]) params.delete(key);
-  return `/dashboard/organizations?${params.toString()}`;
+  return params.toString();
 }

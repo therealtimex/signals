@@ -3,7 +3,6 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState, useCallback, useEffect, useMemo } from "react";
 import Link from "next/link";
-import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -24,6 +23,7 @@ import { Badge } from "@/components/ui/badge";
 import { AddContactDialog } from "@/components/add-contact-dialog";
 import { ContactListAvatar } from "@/components/contact-list-avatar";
 import { ContactListFilterChips } from "@/components/contact-list-filter-chips";
+import { ListSearchField, useListSearch } from "@/components/list-search-field";
 import { ContactListSavedViewsToolbar } from "@/components/contact-list-saved-views-toolbar";
 import { FunnelStageBadge } from "@/components/funnel-stage-badge";
 import { RelationshipGoalBadge } from "@/components/relationship-goal-badge";
@@ -43,6 +43,7 @@ import {
   contactListHasProvenanceFilters,
   contactListHasUserFilters,
   describeContactListFilterChips,
+  parseContactListFilterState,
   removeContactListFilterKeys,
 } from "@/lib/contacts/list-filter-state";
 import {
@@ -103,7 +104,6 @@ export function ContactListClient({
 }: ContactListClientProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [search, setSearch] = useState(filters.search ?? "");
   // The form in the empty list stays while it is open, also when a contact arrives meanwhile.
   const [isAddingFirst, setIsAddingFirst] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(() =>
@@ -136,82 +136,47 @@ export function ContactListClient({
     [filters, templateNames, workflowRunLabels, nicheName],
   );
 
-  const navigateWithFilters = useCallback(
-    (next: ContactListFilterState) => {
-      const params = contactListFiltersToSearchParams(next);
-      router.push(`/dashboard/contacts?${params.toString()}`);
-    },
-    [router],
-  );
+  const search = useListSearch("/dashboard/contacts");
+  /** Goes to the address after this change, from its first page. */
+  const change = (edit: (params: URLSearchParams) => void) =>
+    search.go((current) => {
+      const params = new URLSearchParams(current);
+      edit(params);
+      params.delete("page");
+      return params.toString();
+    });
 
-  const updateParams = useCallback(
-    (key: string, value: string) => {
-      const params = new URLSearchParams(searchParams.toString());
+  const updateParams = (key: string, value: string) =>
+    change((params) => {
       if (key === "enrichmentTier") {
         params.delete("minEnrichmentScore");
         params.delete("maxEnrichmentScore");
       }
-      if (key === "minEnrichmentScore" || key === "maxEnrichmentScore") {
-        params.delete("enrichmentTier");
-      }
-      if (key === "hasRelationshipGoal") {
-        if (value === "true") {
-          params.set("hasRelationshipGoal", "true");
-        } else {
-          params.delete("hasRelationshipGoal");
-        }
-      } else if (value && value !== "all") {
+      if (value && value !== "all") {
         params.set(key, value);
       } else {
         params.delete(key);
       }
-      params.delete("page");
-      router.push(`/dashboard/contacts?${params.toString()}`);
-    },
-    [router, searchParams],
-  );
+    });
 
-  useEffect(() => {
-    setSearch(filters.search ?? "");
-  }, [filters.search]);
-
-  useEffect(() => {
-    const trimmed = search.trim();
-    if (trimmed === (filters.search ?? "")) return;
-    const timer = window.setTimeout(() => {
-      updateParams("search", trimmed);
-    }, 300);
-    return () => window.clearTimeout(timer);
-  }, [search, filters.search, updateParams]);
-
-  const updateSort = useCallback(
-    (combined: string) => {
-      const option = CONTACT_LIST_SORT_OPTIONS.find((entry) => entry.value === combined);
-      if (!option) return;
-      const params = new URLSearchParams(searchParams.toString());
+  function updateSort(combined: string) {
+    const option = CONTACT_LIST_SORT_OPTIONS.find((entry) => entry.value === combined);
+    if (!option) return;
+    change((params) => {
       params.set("sort", option.sort);
       params.set("order", option.order);
-      params.delete("page");
-      router.push(`/dashboard/contacts?${params.toString()}`);
-    },
-    [router, searchParams],
-  );
+    });
+  }
 
-  const clearFilters = useCallback(() => {
-    navigateWithFilters({ archived: filters.archived });
-    setSearch("");
-  }, [navigateWithFilters, filters.archived]);
+  const clearFilters = () =>
+    search.go((current) => (new URLSearchParams(current).get("archived") === "true" ? "archived=true" : ""));
 
-  const removeChip = useCallback(
-    (chip: ContactListFilterChip) => {
-      const next = removeContactListFilterKeys(filters, chip.removeKeys);
-      navigateWithFilters({ ...next, archived: filters.archived });
-      if (chip.removeKeys.includes("search")) {
-        setSearch("");
-      }
-    },
-    [filters, navigateWithFilters],
-  );
+  const removeChip = (chip: ContactListFilterChip) =>
+    search.go((current) => {
+      // Of a filter that the address names twice, the first one counts.
+      const now = parseContactListFilterState(Object.fromEntries([...new URLSearchParams(current)].reverse()));
+      return contactListFiltersToSearchParams(removeContactListFilterKeys(now, chip.removeKeys)).toString();
+    });
 
   const createPageUrl = useCallback(
     (p: number) => {
@@ -267,10 +232,10 @@ export function ContactListClient({
       <ContactListSavedViewsToolbar filters={filters} />
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-3">
-          <Input
+          <ListSearchField
+            search={search}
+            label="Search contacts"
             placeholder="Search name, company, email, handle..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
             className="min-w-56 max-w-sm flex-1"
           />
           <Select
