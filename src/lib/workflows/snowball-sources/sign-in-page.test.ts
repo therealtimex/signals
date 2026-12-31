@@ -142,7 +142,7 @@ describe("#921 a source that ends at a sign-in page", () => {
     await prepare(seedUrl, answer(page("Example Works")));
     const before = stored();
     const { result } = await prepare(seedUrl, answer(body));
-    const sentence = "Signals reads sources without signing in, and this link showed only the name of the site.";
+    const sentence = "Signals reads sources without signing in, and found only the name of the site at this link.";
     expect(result).toMatchObject({ publicSource: null, contentItemIds: [], partial: true, errors: [sentence] });
     expect(stored()).toEqual(before);
     expect(await previewSnowballSource({ seedUrl, transport: answer(body) })).toMatchObject({
