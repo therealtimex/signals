@@ -18,6 +18,7 @@ import {
   acquireSessionLease,
   getSessionLeaseById,
 } from "@/lib/leases/session-lease";
+import { readRunSummary } from "@/lib/workflows/run-summary";
 import { recordSnowballCandidateFailure } from "@/lib/workflows/snowball-candidates";
 import { SNOWBALL_CHECKS_STOPPED_RESULT_KEY } from "@/lib/workflows/snowball-stop";
 import { promoteSnowballCandidate } from "@/lib/workflows/snowball-candidate-promote";
@@ -324,6 +325,31 @@ describe("complete_workflow_run terminal teardown", () => {
     expect(getSessionLeaseById(leaseId)).toBeUndefined();
   });
 
+  it("keeps the line of numbers readable when a found person is in contacts already (#919)", async () => {
+    const { run } = createSnowballRunWithTarget();
+    const { id: contactId } = createContact({ name: "Known Person" });
+    createIdentity({ contactId, platform: "linkedin", platformUserId: "known-person" });
+    recordSnowballCandidateFailure({
+      run,
+      candidateName: "Known Person",
+      profileUrl: "https://www.linkedin.com/in/known-person/",
+      reason: "profile_name_mismatch",
+      message: "Not verified",
+    });
+    vi.spyOn(workflowEvents, "emitWorkflowCompletedEvent").mockResolvedValue(mockWorkflowCompletedEvent);
+    vi.spyOn(workflowCompletionThread, "postWorkflowCompletionThreadMessage").mockResolvedValue({ posted: true });
+    vi.spyOn(resourceTeardown, "stopRunningRtxBrowserSessions").mockResolvedValue({ stopped: [], failed: [] });
+    vi.spyOn(resourceTeardown, "scheduleWorkflowTerminalSessionRelease").mockReturnValue({ scheduled: true, sessionId: null });
+
+    const result = await handleCompleteWorkflowRun({ runId: run.id, status: "completed" });
+    if (!result.success) throw new Error(result.error);
+    expect(result.snowballCandidates).toMatchObject({ discovered: 1, awaitingVerification: 0, known: 1 });
+    expect(readRunSummary(getWorkflowRun(run.id)!)).toEqual({
+      reported: null,
+      counted: "1 discovered · 0 committed · 0 awaiting verification",
+    });
+  });
+
   it("reports committed and quarantined Snowball candidates separately", async () => {
     const { run } = createSnowballRunWithTarget();
     recordSnowballCandidateFailure({
@@ -371,6 +397,7 @@ describe("complete_workflow_run terminal teardown", () => {
       checkUnfinished: 1,
       promotedFromQuarantine: 0,
       dismissed: 0,
+      known: 0,
     });
     expect(JSON.parse(getWorkflowRun(run.id)?.result ?? "{}")).toMatchObject({
       partial: true,

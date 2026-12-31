@@ -65,6 +65,9 @@ function buildQuarantineCandidate(
     createdAt: 1_800_000_200,
     updatedAt: 1_800_000_200,
     version: "identity_unverified:1800000200:1",
+    knownContact: null,
+    foundAgainAt: null,
+    foundInRuns: [{ workflowRunId: "run_test", at: 1_800_000_200 }],
     promotion: { blocker: "profile_address" },
     runStatus: "running",
     agentThread: { state: "none", threadPath: null },
@@ -117,6 +120,26 @@ describe("CandidateReviewDialog", () => {
       "Experience: Senior Engineer · Vybe · Full-time · 2022 – Present",
     );
     expect(document.body.textContent).toContain("Zalos");
+  });
+
+  it("links every run that found the person, and the contact that has the profile (#919)", async () => {
+    const candidate = {
+      ...buildQuarantineCandidate({}),
+      foundInRuns: [{ workflowRunId: "run_b", at: 1_800_000_200 }, { workflowRunId: "run_a", at: 1_800_000_100 }],
+      knownContact: { id: "contact_a", name: "Known Person" },
+    };
+    await act(async () => {
+      root.render(createElement(CandidateReviewDialog, { candidate, open: true, onOpenChange: vi.fn() }));
+    });
+    const links = [...document.querySelectorAll('[role="dialog"] a')].map((link) => link.getAttribute("href"));
+    expect(links).toEqual(expect.arrayContaining([
+      "/dashboard/workflows/run_b", "/dashboard/workflows/run_a", "/dashboard/contacts/contact_a",
+    ]));
+    expect(document.body.textContent).toContain("Found in 2 runs");
+    expect(document.body.textContent).toContain("Already in contacts");
+    expect(document.body.textContent).not.toContain("Retry safely");
+    expect(document.body.textContent).toContain("Dismiss candidate");
+    expect(document.body.textContent).not.toContain("Promote to contact");
   });
 
   it("says what to do about a check that could not finish", async () => {

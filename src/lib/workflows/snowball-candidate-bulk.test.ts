@@ -17,14 +17,14 @@ import {
 } from "@/lib/workflows/snowball-candidate-bulk";
 import { promoteSnowballCandidate } from "@/lib/workflows/snowball-candidate-promote";
 import {
-  countSelectableSnowballCandidates,
   countSnowballCandidateFailureReasons,
   getSnowballCandidate,
-  listSnowballCandidates,
+  listSelectableSnowballCandidates,
+  listSnowballCards,
   recordSnowballCandidateFailure,
-  snowballCandidateVersion,
   updateSnowballCandidateReviewStatus,
 } from "@/lib/workflows/snowball-candidates";
+import { readSnowballCardsOf } from "@/lib/workflows/snowball-candidate-cards";
 import { resetCoreTables } from "@/test/db";
 
 function newRun() {
@@ -52,7 +52,7 @@ function quarantine(slug: string, input: {
   })!.id;
 }
 
-const target = (id: string) => ({ id, version: snowballCandidateVersion(getSnowballCandidate(id)!) });
+const target = (id: string) => ({ id, version: readSnowballCardsOf([id]).get(id)!.version });
 const statusOf = (id: string) => getSnowballCandidate(id)?.status;
 const contactCount = () => db.select().from(contacts).all().length;
 
@@ -81,9 +81,9 @@ function patch(body: unknown) {
   }));
 }
 
-/** These rows as the page shows them now. */
+/** The cards with these rows as the page shows them now. */
 async function onPage(ids: string[]) {
-  const page = await QuarantinePage({ searchParams: Promise.resolve({}) });
+  const page = await QuarantinePage({ searchParams: Promise.resolve({ status: "all" }) });
   const { candidates } = page.props as { candidates: QuarantineCandidateItem[] };
   const byId = new Map(candidates.map((candidate) => [candidate.id, candidate]));
   return ids.map((id) => byId.get(id)!);
@@ -118,7 +118,7 @@ describe("Quarantine filter and counts", () => {
       ...{ failureReason: "profile_unavailable" },
     })).toEqual([{ reason: "profile_name_mismatch", count: 1 }]);
     for (const { reason, count } of countSnowballCandidateFailureReasons()) {
-      expect(listSnowballCandidates({ failureReason: reason }).total).toBe(count);
+      expect(listSnowballCards({ failureReason: reason }).total).toBe(count);
     }
   });
 
@@ -127,7 +127,7 @@ describe("Quarantine filter and counts", () => {
     reviewSnowballCandidates("dismiss", ids.map((id) => ({ id })), 500);
     for (const filter of [{ status: "dismissed" as const }, {}]) {
       const seen = [1, 2, 3].flatMap((page) =>
-        listSnowballCandidates({ ...filter, page, pageSize: 25 }).data.map(({ id }) => id)
+        listSnowballCards({ ...filter, page, pageSize: 25 }).data.map(({ id }) => id)
       );
       expect(new Set(seen)).toEqual(new Set(ids));
     }
@@ -146,7 +146,7 @@ describe("Selecting every row that matches", () => {
     expect(new Set(open.map(({ id }) => id))).toEqual(new Set(ids.slice(2)));
     const all = await select("status=all&reason=profile_name_mismatch");
     expect(new Set(all.map(({ id }) => id))).toEqual(new Set(ids.slice(1)));
-    expect(countSelectableSnowballCandidates({ failureReason: "profile_name_mismatch" })).toBe(59);
+    expect(listSelectableSnowballCandidates({ failureReason: "profile_name_mismatch" })).toHaveLength(59);
     expect(await select("status=promoted")).toEqual([]);
   });
 
@@ -366,27 +366,31 @@ describe("Bulk promote", () => {
     expect(contactCount()).toBe(1);
   });
 
-  it("names the open rows that were not selected and are closed too, before and after", async () => {
-    const [ticked, open, alsoTicked, gone] = ["Ticked", "Open", "Also Ticked", "Gone"].map((name) =>
-      quarantine("cat", { name, run: newRun() })
+  it("names the open card that was not selected and is closed too, before and after", async () => {
+    const [older, open] = ["Older", "Open"].map((name, index) =>
+      quarantine("cat", { name, run: newRun(), now: 100 + index })
     );
-    updateSnowballCandidateReviewStatus(gone, "dismissed");
-    // Promotion doesn't close a row with another address, so it isn't announced.
-    const country = quarantine("cat", { name: "Country", profileUrl: "https://vn.linkedin.com/in/cat" });
+    const [ticked, otherCountry] = ["vn", "fr"].map((country) =>
+      quarantine("cat", { name: country, profileUrl: `https://${country}.linkedin.com/in/cat` })
+    );
     quarantine("someone-else");
 
-    const { rows } = await confirmationFor([ticked, alsoTicked]);
-    expect(rows[0]).toContain(
-      "This also promotes 1 other open candidate with the same LinkedIn profile: Open.",
-    );
-    expect(rows[1]).not.toContain("This also promotes");
+    // The rows of the card itself are no others, whichever of them is promoted.
+    expect(previewSnowballCandidatePromotions([getSnowballCandidate(open)!])).toMatchObject([{ closes: [] }]);
+    const dogs = [100, 200].map((now) => quarantine("dog", { run: newRun(), now }));
+    expect(promoteSnowballCandidates([target(dogs[0])])).toMatchObject([{ outcome: "promoted", alsoPromoted: [] }]);
+    expect(dogs.map(statusOf)).toEqual(["promoted", "promoted"]);
 
-    expect(promoteSnowballCandidates([ticked, alsoTicked].map(target))).toMatchObject([
+    // Promotion doesn't close a card with a country's address, so it isn't announced.
+    expect((await confirmationFor([open])).rows[0]).not.toContain("This also promotes");
+    expect((await confirmationFor([ticked])).rows[0]).toContain(
+      "This also promotes 1 other candidate with the same LinkedIn profile: Open.",
+    );
+    expect(promoteSnowballCandidates([target(ticked)])).toMatchObject([
       { outcome: "promoted", alsoPromoted: [{ id: open, name: "Open" }] },
-      { outcome: "promoted_together", togetherWith: "Ticked" },
     ]);
-    expect([open, gone, country].map(statusOf))
-      .toEqual(["promoted", "dismissed", "identity_unverified"]);
+    expect([older, open, ticked, otherCountry].map(statusOf))
+      .toEqual(["promoted", "promoted", "promoted", "identity_unverified"]);
   });
 
   describe("a profile that a company holds, with the handle in another case", () => {
@@ -394,8 +398,12 @@ describe("Bulk promote", () => {
     const cases = ["lan-tran", "Lan-Tran", "LAN-TRAN"].flatMap((held) =>
       [spellings, [...spellings].reverse()].map((order) => [held, order.join(", "), order] as const)
     );
-    const quarantineAll = (order: readonly string[]) => order.map((slug) =>
-      quarantine(slug, { name: `Lan ${slug}`, run: newRun() })
+    // Two cards: rows with one address are one.
+    const quarantineAll = (order: readonly string[]) => order.map((slug, index) =>
+      quarantine(slug, {
+        name: `Lan ${slug}`,
+        profileUrl: `https://${["www", "vn"][index]}.linkedin.com/in/${slug}`,
+      })
     );
     const expectNothingPromoted = (ids: string[]) => {
       expect(ids.map(statusOf)).toEqual(ids.map(() => "identity_unverified"));
@@ -469,7 +477,10 @@ describe("Bulk promote", () => {
       [["LAN-TRAN"]],
     ])("adds no second contact for %s", async (order) => {
       const contactId = contactWith("lan-tran", "Lan Known");
-      const ids = order.map((slug) => quarantine(slug, { name: `New ${slug}`, run: newRun() }));
+      const ids = order.map((slug, index) => quarantine(slug, {
+        name: `New ${slug}`,
+        profileUrl: `https://${["vn", "fr"][index]}.linkedin.com/in/${slug}`,
+      }));
 
       const { rows, summary } = await confirmationFor(ids);
       expect(rows[0]).toContain("already on the contact Lan Known. No new contact is added.");
@@ -523,7 +534,7 @@ describe("Bulk promote", () => {
     expect(statusOf(changed)).toBe("identity_unverified");
   });
 
-  it("reports a changed row of the same profile as added together, because promotion closes it", () => {
+  it("promotes neither row of a profile that changed in one run", () => {
     const first = quarantine("cat", { name: "Cat Doe" });
     const otherRun = newRun();
     const second = quarantine("cat", { name: "Cat D.", run: otherRun });
@@ -531,10 +542,10 @@ describe("Bulk promote", () => {
     quarantine("cat", { name: "Cat D.", run: otherRun, now: 300 });
 
     expect(promoteSnowballCandidates(selected)).toMatchObject([
-      { id: second, outcome: "promoted_together", togetherWith: "Cat Doe", status: "promoted" },
-      { id: first, outcome: "promoted" },
+      { id: second, outcome: "changed", status: "identity_unverified" },
+      { id: first, outcome: "changed", status: "identity_unverified" },
     ]);
-    expect(contactCount()).toBe(1);
+    expect(contactCount()).toBe(0);
   });
 
   it("goes on when one row fails unexpectedly", () => {
