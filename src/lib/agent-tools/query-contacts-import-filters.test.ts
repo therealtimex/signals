@@ -167,13 +167,10 @@ describe("update_contact tags shape (#583)", () => {
     expect(await tagsOf(contact.id)).toEqual([]);
   });
 
-  it("declares tags' type in the manifest: an array of non-empty strings, or a string", () => {
+  it("declares tags' type in the manifest: an array of strings, or a string", () => {
     const tool = listAgentToolsManifest().tools.find((t) => t.name === "update_contact")!;
     const { tags } = (tool.parameters as { properties: Record<string, Record<string, unknown>> }).properties;
-    expect(tags).toMatchObject({
-      type: ["array", "string"],
-      items: { type: "string", minLength: 1, maxLength: 200 },
-    });
+    expect(tags!.anyOf).toEqual([{ type: "array", items: { type: "string" } }, { type: "string" }]);
     expect(tags!.description).toContain("read as comma-separated tags");
   });
 

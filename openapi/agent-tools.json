@@ -754,7 +754,14 @@
                             "description": "The person's name. A contact with the same email address is reused only when its name fits; otherwise a new contact is created and the result lists who has the address in emailAlreadyKnown."
                           },
                           "email": {
-                            "description": "union"
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "const": ""
+                              }
+                            ]
                           },
                           "phone": {
                             "type": "string"
@@ -996,7 +1003,14 @@
                             "type": "string"
                           },
                           "email": {
-                            "description": "union"
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "const": ""
+                              }
+                            ]
                           },
                           "phone": {
                             "type": "string"
@@ -1145,16 +1159,18 @@
                             ]
                           },
                           "tags": {
-                            "description": "Replaces the contact's tags: an array of non-empty strings ([\"gtm\",\"cohort-4\"]), or a string. A JSON-encoded array string (\"[\\\"gtm\\\"]\") is stored as the array (entries trimmed; empty and non-string ones dropped; \"[]\" clears), \"\" clears, and any other string is read as comma-separated tags, a JSON-encoded string unwrapped first (\"\\\"gtm\\\"\" → gtm; \"gtm, ops\" → gtm and ops), with a warning. Send an array for a tag that contains a comma.",
-                            "type": [
-                              "array",
-                              "string"
+                            "anyOf": [
+                              {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              {
+                                "type": "string"
+                              }
                             ],
-                            "items": {
-                              "type": "string",
-                              "minLength": 1,
-                              "maxLength": 200
-                            }
+                            "description": "Replaces the contact's tags: an array of non-empty strings ([\"gtm\",\"cohort-4\"]), or a string. A JSON-encoded array string (\"[\\\"gtm\\\"]\") is stored as the array (entries trimmed; empty and non-string ones dropped; \"[]\" clears), \"\" clears, and any other string is read as comma-separated tags, a JSON-encoded string unwrapped first (\"\\\"gtm\\\"\" → gtm; \"gtm, ops\" → gtm and ops), with a warning. Send an array for a tag that contains a comma."
                           },
                           "is_self": {
                             "type": "boolean"
@@ -1338,9 +1354,7 @@
                           },
                           "metadata": {
                             "type": "object",
-                            "additionalProperties": {
-                              "type": "object"
-                            }
+                            "additionalProperties": true
                           },
                           "observedEmails": {
                             "type": "array",
@@ -1605,9 +1619,7 @@
                           },
                           "platformData": {
                             "type": "object",
-                            "additionalProperties": {
-                              "type": "object"
-                            }
+                            "additionalProperties": true
                           },
                           "displayName": {
                             "type": "string"
@@ -1790,7 +1802,7 @@
                           "tiers": {
                             "type": "array",
                             "items": {
-                              "type": "string",
+                              "type": "number",
                               "enum": [
                                 1,
                                 2,
@@ -1835,7 +1847,7 @@
                           "tiers": {
                             "type": "array",
                             "items": {
-                              "type": "string",
+                              "type": "number",
                               "enum": [
                                 1,
                                 2
@@ -2092,9 +2104,7 @@
                           },
                           "config": {
                             "type": "object",
-                            "additionalProperties": {
-                              "type": "object"
-                            }
+                            "additionalProperties": true
                           },
                           "systemPrompt": {
                             "type": "string"
@@ -2391,7 +2401,7 @@
                                     "totalScore",
                                     "reason"
                                   ],
-                                  "additionalProperties": false
+                                  "additionalProperties": true
                                 }
                               },
                               "ambiguous": {
@@ -2421,7 +2431,7 @@
                                 "type": "string"
                               }
                             },
-                            "additionalProperties": false,
+                            "additionalProperties": true,
                             "description": "Structured workflow-specific result fields persisted on the run"
                           }
                         },
@@ -3143,9 +3153,7 @@
                         "properties": {
                           "profile": {
                             "type": "object",
-                            "additionalProperties": {
-                              "type": "object"
-                            }
+                            "additionalProperties": true
                           }
                         },
                         "required": [
@@ -3175,7 +3183,63 @@
                             "type": "number"
                           },
                           "evidence": {
-                            "type": "object"
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "const": "thread_message"
+                                  },
+                                  "workspaceSlug": {
+                                    "type": "string"
+                                  },
+                                  "threadSlug": {
+                                    "type": "string"
+                                  },
+                                  "note": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "workspaceSlug",
+                                  "threadSlug"
+                                ],
+                                "additionalProperties": true
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "const": "ui"
+                                  },
+                                  "route": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "route"
+                                ],
+                                "additionalProperties": true
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "const": "api"
+                                  },
+                                  "caller": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "caller"
+                                ],
+                                "additionalProperties": true
+                              }
+                            ]
                           }
                         },
                         "required": [
@@ -3893,9 +3957,7 @@
                           },
                           "sourceWindow": {
                             "type": "object",
-                            "additionalProperties": {
-                              "type": "object"
-                            }
+                            "additionalProperties": true
                           },
                           "workflowRunId": {
                             "type": "string"
@@ -4007,7 +4069,15 @@
                             "type": "boolean"
                           },
                           "synthesis": {
-                            "description": "union"
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": true
+                              }
+                            ]
                           },
                           "model": {
                             "type": "string"
@@ -4110,9 +4180,7 @@
                           },
                           "synthesis": {
                             "type": "object",
-                            "additionalProperties": {
-                              "type": "object"
-                            },
+                            "additionalProperties": true,
                             "description": "The runbook object described in the job's brief. Required when success is true."
                           },
                           "model": {
@@ -5037,9 +5105,7 @@
                           },
                           "recommendedAction": {
                             "type": "object",
-                            "additionalProperties": {
-                              "type": "object"
-                            }
+                            "additionalProperties": true
                           },
                           "url": {
                             "type": [
@@ -5068,9 +5134,7 @@
                           },
                           "metadata": {
                             "type": "object",
-                            "additionalProperties": {
-                              "type": "object"
-                            }
+                            "additionalProperties": true
                           },
                           "includeLocalOnly": {
                             "type": "boolean",
@@ -5231,9 +5295,7 @@
                           },
                           "platformData": {
                             "type": "object",
-                            "additionalProperties": {
-                              "type": "object"
-                            }
+                            "additionalProperties": true
                           },
                           "displayName": {
                             "type": "string"
@@ -5407,16 +5469,12 @@
                           },
                           "properties": {
                             "type": "object",
-                            "additionalProperties": {
-                              "type": "object"
-                            },
+                            "additionalProperties": true,
                             "description": "Replaces the stored properties. On a private edge, and on one that query_graph leaves out with a private niche, company or launch, only with includeLocalOnly: true; otherwise they stay as they are, unless none are stored. For belongs_to_niche, evidenceUrl is the web page that shows the membership; audit_contact_evidence reads it."
                           },
                           "propertiesPrivate": {
                             "type": "object",
-                            "additionalProperties": {
-                              "type": "object"
-                            }
+                            "additionalProperties": true
                           },
                           "scope": {
                             "type": "string",
@@ -5552,9 +5610,7 @@
                           },
                           "metadata": {
                             "type": "object",
-                            "additionalProperties": {
-                              "type": "object"
-                            }
+                            "additionalProperties": true
                           },
                           "proposal": {
                             "type": "boolean",
@@ -5948,9 +6004,7 @@
                           },
                           "metadata": {
                             "type": "object",
-                            "additionalProperties": {
-                              "type": "object"
-                            }
+                            "additionalProperties": true
                           },
                           "includeLocalOnly": {
                             "type": "boolean",
@@ -6056,9 +6110,7 @@
                           },
                           "metadata": {
                             "type": "object",
-                            "additionalProperties": {
-                              "type": "object"
-                            }
+                            "additionalProperties": true
                           },
                           "includeLocalOnly": {
                             "type": "boolean",
@@ -6305,9 +6357,7 @@
                           },
                           "audienceSpec": {
                             "type": "object",
-                            "additionalProperties": {
-                              "type": "object"
-                            }
+                            "additionalProperties": true
                           },
                           "workflowTemplateId": {
                             "type": "string"
@@ -6399,20 +6449,678 @@
                                         "platform",
                                         "surface"
                                       ],
-                                      "additionalProperties": false
+                                      "additionalProperties": true
                                     }
                                   },
                                   "sources": {
                                     "type": "array",
                                     "items": {
-                                      "type": "object"
+                                      "anyOf": [
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "id": {
+                                              "type": "string"
+                                            },
+                                            "sensitivity": {
+                                              "type": "object",
+                                              "properties": {
+                                                "level": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "public",
+                                                    "private"
+                                                  ]
+                                                },
+                                                "reason": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "public_default",
+                                                    "private_content_type",
+                                                    "inbound",
+                                                    "user_marked",
+                                                    "launch_local_only"
+                                                  ]
+                                                },
+                                                "contextApproval": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "by": {
+                                                      "const": "user"
+                                                    },
+                                                    "at": {
+                                                      "type": "number"
+                                                    },
+                                                    "evidence": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "object",
+                                                          "properties": {
+                                                            "kind": {
+                                                              "const": "thread_message"
+                                                            },
+                                                            "workspaceSlug": {
+                                                              "type": "string"
+                                                            },
+                                                            "threadSlug": {
+                                                              "type": "string"
+                                                            },
+                                                            "note": {
+                                                              "type": "string"
+                                                            }
+                                                          },
+                                                          "required": [
+                                                            "kind",
+                                                            "workspaceSlug",
+                                                            "threadSlug"
+                                                          ],
+                                                          "additionalProperties": true
+                                                        },
+                                                        {
+                                                          "type": "object",
+                                                          "properties": {
+                                                            "kind": {
+                                                              "const": "ui"
+                                                            },
+                                                            "route": {
+                                                              "type": "string"
+                                                            }
+                                                          },
+                                                          "required": [
+                                                            "kind",
+                                                            "route"
+                                                          ],
+                                                          "additionalProperties": true
+                                                        },
+                                                        {
+                                                          "type": "object",
+                                                          "properties": {
+                                                            "kind": {
+                                                              "const": "api"
+                                                            },
+                                                            "caller": {
+                                                              "type": "string"
+                                                            }
+                                                          },
+                                                          "required": [
+                                                            "kind",
+                                                            "caller"
+                                                          ],
+                                                          "additionalProperties": true
+                                                        }
+                                                      ]
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "by",
+                                                    "at",
+                                                    "evidence"
+                                                  ],
+                                                  "additionalProperties": true
+                                                }
+                                              },
+                                              "required": [
+                                                "level",
+                                                "reason"
+                                              ],
+                                              "additionalProperties": true
+                                            },
+                                            "kind": {
+                                              "const": "content_item"
+                                            },
+                                            "contentItemId": {
+                                              "type": "string"
+                                            },
+                                            "title": {
+                                              "type": "string"
+                                            },
+                                            "sha256": {
+                                              "type": "string"
+                                            },
+                                            "contentType": {
+                                              "type": "string"
+                                            },
+                                            "direction": {
+                                              "type": [
+                                                "string",
+                                                "null"
+                                              ],
+                                              "enum": [
+                                                "inbound",
+                                                "outbound",
+                                                null
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "id",
+                                            "sensitivity",
+                                            "kind",
+                                            "contentItemId"
+                                          ],
+                                          "additionalProperties": true
+                                        },
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "id": {
+                                              "type": "string"
+                                            },
+                                            "sensitivity": {
+                                              "type": "object",
+                                              "properties": {
+                                                "level": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "public",
+                                                    "private"
+                                                  ]
+                                                },
+                                                "reason": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "public_default",
+                                                    "private_content_type",
+                                                    "inbound",
+                                                    "user_marked",
+                                                    "launch_local_only"
+                                                  ]
+                                                },
+                                                "contextApproval": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "by": {
+                                                      "const": "user"
+                                                    },
+                                                    "at": {
+                                                      "type": "number"
+                                                    },
+                                                    "evidence": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "object",
+                                                          "properties": {
+                                                            "kind": {
+                                                              "const": "thread_message"
+                                                            },
+                                                            "workspaceSlug": {
+                                                              "type": "string"
+                                                            },
+                                                            "threadSlug": {
+                                                              "type": "string"
+                                                            },
+                                                            "note": {
+                                                              "type": "string"
+                                                            }
+                                                          },
+                                                          "required": [
+                                                            "kind",
+                                                            "workspaceSlug",
+                                                            "threadSlug"
+                                                          ],
+                                                          "additionalProperties": true
+                                                        },
+                                                        {
+                                                          "type": "object",
+                                                          "properties": {
+                                                            "kind": {
+                                                              "const": "ui"
+                                                            },
+                                                            "route": {
+                                                              "type": "string"
+                                                            }
+                                                          },
+                                                          "required": [
+                                                            "kind",
+                                                            "route"
+                                                          ],
+                                                          "additionalProperties": true
+                                                        },
+                                                        {
+                                                          "type": "object",
+                                                          "properties": {
+                                                            "kind": {
+                                                              "const": "api"
+                                                            },
+                                                            "caller": {
+                                                              "type": "string"
+                                                            }
+                                                          },
+                                                          "required": [
+                                                            "kind",
+                                                            "caller"
+                                                          ],
+                                                          "additionalProperties": true
+                                                        }
+                                                      ]
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "by",
+                                                    "at",
+                                                    "evidence"
+                                                  ],
+                                                  "additionalProperties": true
+                                                }
+                                              },
+                                              "required": [
+                                                "level",
+                                                "reason"
+                                              ],
+                                              "additionalProperties": true
+                                            },
+                                            "kind": {
+                                              "const": "url"
+                                            },
+                                            "url": {
+                                              "type": "string"
+                                            },
+                                            "title": {
+                                              "type": "string"
+                                            },
+                                            "retrievedAt": {
+                                              "type": "number"
+                                            },
+                                            "sha256": {
+                                              "type": "string"
+                                            },
+                                            "excerpt": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "id",
+                                            "sensitivity",
+                                            "kind",
+                                            "url",
+                                            "retrievedAt"
+                                          ],
+                                          "additionalProperties": true
+                                        },
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "id": {
+                                              "type": "string"
+                                            },
+                                            "sensitivity": {
+                                              "type": "object",
+                                              "properties": {
+                                                "level": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "public",
+                                                    "private"
+                                                  ]
+                                                },
+                                                "reason": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "public_default",
+                                                    "private_content_type",
+                                                    "inbound",
+                                                    "user_marked",
+                                                    "launch_local_only"
+                                                  ]
+                                                },
+                                                "contextApproval": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "by": {
+                                                      "const": "user"
+                                                    },
+                                                    "at": {
+                                                      "type": "number"
+                                                    },
+                                                    "evidence": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "object",
+                                                          "properties": {
+                                                            "kind": {
+                                                              "const": "thread_message"
+                                                            },
+                                                            "workspaceSlug": {
+                                                              "type": "string"
+                                                            },
+                                                            "threadSlug": {
+                                                              "type": "string"
+                                                            },
+                                                            "note": {
+                                                              "type": "string"
+                                                            }
+                                                          },
+                                                          "required": [
+                                                            "kind",
+                                                            "workspaceSlug",
+                                                            "threadSlug"
+                                                          ],
+                                                          "additionalProperties": true
+                                                        },
+                                                        {
+                                                          "type": "object",
+                                                          "properties": {
+                                                            "kind": {
+                                                              "const": "ui"
+                                                            },
+                                                            "route": {
+                                                              "type": "string"
+                                                            }
+                                                          },
+                                                          "required": [
+                                                            "kind",
+                                                            "route"
+                                                          ],
+                                                          "additionalProperties": true
+                                                        },
+                                                        {
+                                                          "type": "object",
+                                                          "properties": {
+                                                            "kind": {
+                                                              "const": "api"
+                                                            },
+                                                            "caller": {
+                                                              "type": "string"
+                                                            }
+                                                          },
+                                                          "required": [
+                                                            "kind",
+                                                            "caller"
+                                                          ],
+                                                          "additionalProperties": true
+                                                        }
+                                                      ]
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "by",
+                                                    "at",
+                                                    "evidence"
+                                                  ],
+                                                  "additionalProperties": true
+                                                }
+                                              },
+                                              "required": [
+                                                "level",
+                                                "reason"
+                                              ],
+                                              "additionalProperties": true
+                                            },
+                                            "kind": {
+                                              "const": "file"
+                                            },
+                                            "path": {
+                                              "type": "string"
+                                            },
+                                            "sha256": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "id",
+                                            "sensitivity",
+                                            "kind",
+                                            "path"
+                                          ],
+                                          "additionalProperties": true
+                                        },
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "id": {
+                                              "type": "string"
+                                            },
+                                            "sensitivity": {
+                                              "type": "object",
+                                              "properties": {
+                                                "level": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "public",
+                                                    "private"
+                                                  ]
+                                                },
+                                                "reason": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "public_default",
+                                                    "private_content_type",
+                                                    "inbound",
+                                                    "user_marked",
+                                                    "launch_local_only"
+                                                  ]
+                                                },
+                                                "contextApproval": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "by": {
+                                                      "const": "user"
+                                                    },
+                                                    "at": {
+                                                      "type": "number"
+                                                    },
+                                                    "evidence": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "object",
+                                                          "properties": {
+                                                            "kind": {
+                                                              "const": "thread_message"
+                                                            },
+                                                            "workspaceSlug": {
+                                                              "type": "string"
+                                                            },
+                                                            "threadSlug": {
+                                                              "type": "string"
+                                                            },
+                                                            "note": {
+                                                              "type": "string"
+                                                            }
+                                                          },
+                                                          "required": [
+                                                            "kind",
+                                                            "workspaceSlug",
+                                                            "threadSlug"
+                                                          ],
+                                                          "additionalProperties": true
+                                                        },
+                                                        {
+                                                          "type": "object",
+                                                          "properties": {
+                                                            "kind": {
+                                                              "const": "ui"
+                                                            },
+                                                            "route": {
+                                                              "type": "string"
+                                                            }
+                                                          },
+                                                          "required": [
+                                                            "kind",
+                                                            "route"
+                                                          ],
+                                                          "additionalProperties": true
+                                                        },
+                                                        {
+                                                          "type": "object",
+                                                          "properties": {
+                                                            "kind": {
+                                                              "const": "api"
+                                                            },
+                                                            "caller": {
+                                                              "type": "string"
+                                                            }
+                                                          },
+                                                          "required": [
+                                                            "kind",
+                                                            "caller"
+                                                          ],
+                                                          "additionalProperties": true
+                                                        }
+                                                      ]
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "by",
+                                                    "at",
+                                                    "evidence"
+                                                  ],
+                                                  "additionalProperties": true
+                                                }
+                                              },
+                                              "required": [
+                                                "level",
+                                                "reason"
+                                              ],
+                                              "additionalProperties": true
+                                            },
+                                            "kind": {
+                                              "const": "note"
+                                            },
+                                            "text": {
+                                              "type": "string"
+                                            },
+                                            "enteredAt": {
+                                              "type": "number"
+                                            }
+                                          },
+                                          "required": [
+                                            "id",
+                                            "sensitivity",
+                                            "kind",
+                                            "enteredAt"
+                                          ],
+                                          "additionalProperties": true
+                                        },
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "id": {
+                                              "type": "string"
+                                            },
+                                            "sensitivity": {
+                                              "type": "object",
+                                              "properties": {
+                                                "level": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "public",
+                                                    "private"
+                                                  ]
+                                                },
+                                                "reason": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "public_default",
+                                                    "private_content_type",
+                                                    "inbound",
+                                                    "user_marked",
+                                                    "launch_local_only"
+                                                  ]
+                                                },
+                                                "contextApproval": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "by": {
+                                                      "const": "user"
+                                                    },
+                                                    "at": {
+                                                      "type": "number"
+                                                    },
+                                                    "evidence": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "object",
+                                                          "properties": {
+                                                            "kind": {
+                                                              "const": "thread_message"
+                                                            },
+                                                            "workspaceSlug": {
+                                                              "type": "string"
+                                                            },
+                                                            "threadSlug": {
+                                                              "type": "string"
+                                                            },
+                                                            "note": {
+                                                              "type": "string"
+                                                            }
+                                                          },
+                                                          "required": [
+                                                            "kind",
+                                                            "workspaceSlug",
+                                                            "threadSlug"
+                                                          ],
+                                                          "additionalProperties": true
+                                                        },
+                                                        {
+                                                          "type": "object",
+                                                          "properties": {
+                                                            "kind": {
+                                                              "const": "ui"
+                                                            },
+                                                            "route": {
+                                                              "type": "string"
+                                                            }
+                                                          },
+                                                          "required": [
+                                                            "kind",
+                                                            "route"
+                                                          ],
+                                                          "additionalProperties": true
+                                                        },
+                                                        {
+                                                          "type": "object",
+                                                          "properties": {
+                                                            "kind": {
+                                                              "const": "api"
+                                                            },
+                                                            "caller": {
+                                                              "type": "string"
+                                                            }
+                                                          },
+                                                          "required": [
+                                                            "kind",
+                                                            "caller"
+                                                          ],
+                                                          "additionalProperties": true
+                                                        }
+                                                      ]
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "by",
+                                                    "at",
+                                                    "evidence"
+                                                  ],
+                                                  "additionalProperties": true
+                                                }
+                                              },
+                                              "required": [
+                                                "level",
+                                                "reason"
+                                              ],
+                                              "additionalProperties": true
+                                            },
+                                            "kind": {
+                                              "const": "brief"
+                                            },
+                                            "launchId": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "id",
+                                            "sensitivity",
+                                            "kind",
+                                            "launchId"
+                                          ],
+                                          "additionalProperties": true
+                                        }
+                                      ]
                                     }
                                   },
                                   "spine": {
                                     "type": "object",
-                                    "additionalProperties": {
-                                      "type": "object"
-                                    }
+                                    "additionalProperties": true
                                   },
                                   "voiceProfile": {
                                     "type": [
@@ -6435,7 +7143,7 @@
                                       "version",
                                       "hash"
                                     ],
-                                    "additionalProperties": false
+                                    "additionalProperties": true
                                   },
                                   "voicePrecedence": {
                                     "type": "string",
@@ -6480,14 +7188,14 @@
                                         "mode",
                                         "startedAt"
                                       ],
-                                      "additionalProperties": false
+                                      "additionalProperties": true
                                     }
                                   }
                                 },
-                                "additionalProperties": false
+                                "additionalProperties": true
                               }
                             },
-                            "additionalProperties": false
+                            "additionalProperties": true
                           },
                           "launchedAt": {
                             "type": "number"
@@ -6559,9 +7267,7 @@
                           },
                           "predictedMetrics": {
                             "type": "object",
-                            "additionalProperties": {
-                              "type": "object"
-                            }
+                            "additionalProperties": true
                           },
                           "predictionModel": {
                             "type": "string"
@@ -6574,15 +7280,11 @@
                           },
                           "generationMetadata": {
                             "type": "object",
-                            "additionalProperties": {
-                              "type": "object"
-                            }
+                            "additionalProperties": true
                           },
                           "metadata": {
                             "type": "object",
-                            "additionalProperties": {
-                              "type": "object"
-                            }
+                            "additionalProperties": true
                           },
                           "platform": {
                             "type": "string"
@@ -6621,7 +7323,63 @@
                                 "const": "user"
                               },
                               "evidence": {
-                                "type": "object"
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "const": "thread_message"
+                                      },
+                                      "workspaceSlug": {
+                                        "type": "string"
+                                      },
+                                      "threadSlug": {
+                                        "type": "string"
+                                      },
+                                      "note": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "workspaceSlug",
+                                      "threadSlug"
+                                    ],
+                                    "additionalProperties": true
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "const": "ui"
+                                      },
+                                      "route": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "route"
+                                    ],
+                                    "additionalProperties": true
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "const": "api"
+                                      },
+                                      "caller": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "caller"
+                                    ],
+                                    "additionalProperties": true
+                                  }
+                                ]
                               },
                               "note": {
                                 "type": "string"
@@ -6631,7 +7389,7 @@
                               "by",
                               "evidence"
                             ],
-                            "additionalProperties": false
+                            "additionalProperties": true
                           }
                         },
                         "required": [
@@ -6789,9 +7547,7 @@
                           },
                           "config": {
                             "type": "object",
-                            "additionalProperties": {
-                              "type": "object"
-                            }
+                            "additionalProperties": true
                           }
                         },
                         "required": [
@@ -6884,11 +7640,21 @@
                                   "type": "string"
                                 },
                                 "predictedActions": {
-                                  "description": "union"
+                                  "anyOf": [
+                                    {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "additionalProperties": true
+                                      }
+                                    },
+                                    {
+                                      "type": "object",
+                                      "additionalProperties": true
+                                    }
+                                  ]
                                 },
-                                "transcript": {
-                                  "type": "object"
-                                }
+                                "transcript": {}
                               },
                               "required": [
                                 "agentId"
@@ -7547,7 +8313,52 @@
                             "type": "string"
                           },
                           "represents": {
-                            "type": "object"
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "const": "unbound"
+                                  }
+                                },
+                                "required": [
+                                  "kind"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "const": "self"
+                                  },
+                                  "contactId": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "contactId"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "const": "org"
+                                  },
+                                  "orgId": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "orgId"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ]
                           },
                           "evidence": {
                             "type": "object",

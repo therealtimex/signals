@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import { completeSimulationRunObjectSchema } from "@/lib/agent-tools/graph-schemas";
-import { CONTACT_TAG_MAX_LENGTH, updateContactSchema, upsertGoalSchema } from "@/lib/agent-tools/schemas";
+import { upsertGoalSchema } from "@/lib/agent-tools/schemas";
 
 /** Minimal Zod 3 → JSON Schema for agent tool manifests. */
 export function zodToParameters(schema: z.ZodTypeAny): Record<string, unknown> {
@@ -54,131 +54,88 @@ export function upsertGoalParameters(): Record<string, unknown> {
   };
 }
 
-/**
- * Manifest parameters for update_contact (#583). `tags` is a union of a string array and a
- * string, which the converter can't express, so it would reach agents with no type at all.
- * Declare both: an array of non-empty strings, or the JSON-encoded string of one.
- */
-export function updateContactParameters(): Record<string, unknown> {
-  const base = convert(updateContactSchema) as { properties: Record<string, Record<string, unknown>> };
-  return {
-    ...base,
-    properties: {
-      ...base.properties,
-      tags: {
-        ...base.properties.tags,
-        type: ["array", "string"],
-        items: { type: "string", minLength: 1, maxLength: CONTACT_TAG_MAX_LENGTH },
-      },
-    },
-  };
-}
+type JsonSchema = Record<string, unknown>;
 
-/** Widen a converted schema to accept null: add it to `type` and to `enum` when present. */
-function allowNull(converted: Record<string, unknown>): Record<string, unknown> {
-  const { type } = converted;
-  if (type === undefined) return converted; // no type constraint: null already passes
-  const types = Array.isArray(type) ? type : [type];
-  const widened: Record<string, unknown> = {
+/** Widen a converted schema to accept null: in `type` and `enum`, or as one more way of `anyOf`. */
+function allowNull(converted: JsonSchema): JsonSchema {
+  const { description, ...rest } = converted;
+  if (Object.keys(rest).length === 0) return converted; // takes any value: null already passes
+  if (rest.type === undefined) {
+    return {
+      anyOf: [...(Array.isArray(rest.anyOf) ? rest.anyOf : [rest]), { type: "null" }],
+      ...(description ? { description } : {}),
+    };
+  }
+  const types = [rest.type].flat();
+  return {
     ...converted,
     type: types.includes("null") ? types : [...types, "null"],
+    ...(Array.isArray(rest.enum) && !rest.enum.includes(null) ? { enum: [...rest.enum, null] } : {}),
   };
-  if (Array.isArray(converted.enum) && !converted.enum.includes(null)) {
-    widened.enum = [...converted.enum, null];
-  }
-  return widened;
 }
 
-function convert(schema: z.ZodTypeAny): Record<string, unknown> {
-  const def = schema._def as {
-    typeName?: string;
-    innerType?: z.ZodTypeAny;
-    type?: z.ZodTypeAny;
-    schema?: z.ZodTypeAny;
-    value?: unknown;
-    values?: unknown[];
-    shape?: () => Record<string, z.ZodTypeAny>;
-    valueType?: z.ZodTypeAny;
-    keyType?: z.ZodTypeAny;
-    description?: string;
-  };
+/**
+ * A client may check a call against the published schema before it sends it (#917), so that has to accept every
+ * value the tool uses. It leaves out only what a tool ignores: a key it doesn't have, and a value that `.catch()`
+ * replaces.
+ */
+function convert(schema: z.ZodTypeAny): JsonSchema {
+  const converted = convertType(schema);
+  // A wrapper's own description wins: `.optional().describe(...)` hangs it there, and an agent reads field
+  // guidance nowhere else.
+  return schema.description ? { ...converted, description: schema.description } : converted;
+}
 
+function convertType(schema: z.ZodTypeAny): JsonSchema {
+  const { _def: def } = schema as z.ZodFirstPartySchemaTypes;
   switch (def.typeName) {
-    // `.optional().describe(...)` hangs the description on the wrapper, so unwrapping blind
-    // silently drops it — and the tool schema is the only place an agent reads field guidance.
-    // A `.catch()` ignores a value of another type; the inner schema says what it reads.
     case "ZodOptional":
     case "ZodDefault":
+    // A `.catch()` ignores a value of another type; the inner schema says what it reads.
     case "ZodCatch":
-      return {
-        ...convert(def.innerType!),
-        ...(def.description ? { description: def.description } : {}),
-      };
+      return convert(def.innerType);
     case "ZodNullable":
       // `.nullable()` means null is accepted (it usually clears the field), so say so.
-      return {
-        ...allowNull(convert(def.innerType!)),
-        ...(def.description ? { description: def.description } : {}),
-      };
+      return allowNull(convert(def.innerType));
+    case "ZodEffects":
+      return convert(def.schema);
     case "ZodObject": {
-      const shape = def.shape?.() ?? {};
-      const properties: Record<string, unknown> = {};
-      const required: string[] = [];
-
-      for (const [key, value] of Object.entries(shape)) {
-        properties[key] = convert(value);
-        if (!value.isOptional()) {
-          required.push(key);
-        }
-      }
-
+      const shape: Record<string, z.ZodTypeAny> = def.shape();
+      const required = Object.keys(shape).filter((key) => !shape[key].isOptional());
       return {
         type: "object",
-        properties,
+        properties: Object.fromEntries(Object.entries(shape).map(([key, value]) => [key, convert(value)])),
         ...(required.length > 0 ? { required } : {}),
-        additionalProperties: false,
+        additionalProperties: def.unknownKeys === "passthrough",
       };
     }
-    case "ZodString":
-      return { type: "string", ...(def.description ? { description: def.description } : {}) };
-    case "ZodNumber":
-      return { type: "number", ...(def.description ? { description: def.description } : {}) };
-    case "ZodBoolean":
-      return { type: "boolean", ...(def.description ? { description: def.description } : {}) };
+    case "ZodRecord": {
+      const values = convert(def.valueType);
+      return { type: "object", additionalProperties: Object.keys(values).length > 0 ? values : true };
+    }
     case "ZodArray":
-      return {
-        type: "array",
-        items: convert(def.type!),
-        ...(def.description ? { description: def.description } : {}),
-      };
-    case "ZodRecord":
-      return {
-        type: "object",
-        additionalProperties: convert(def.valueType!),
-        ...(def.description ? { description: def.description } : {}),
-      };
+      return { type: "array", items: convert(def.type) };
+    case "ZodString":
+      return { type: "string" };
+    case "ZodNumber":
+      return { type: "number" };
+    case "ZodBoolean":
+      return { type: "boolean" };
     case "ZodEnum":
-      return {
-        type: "string",
-        enum: def.values,
-        ...(def.description ? { description: def.description } : {}),
-      };
+      return { type: "string", enum: def.values };
     case "ZodLiteral":
       return { const: def.value };
+    case "ZodDiscriminatedUnion":
+      return { anyOf: def.options.map(convert) };
     case "ZodUnion": {
-      const options = (schema as z.ZodUnion<[z.ZodTypeAny, ...z.ZodTypeAny[]]>)._def.options;
-      const literals = options.filter((o) => o._def.typeName === "ZodLiteral");
-      if (literals.length === options.length) {
-        return {
-          type: "string",
-          enum: literals.map((o) => (o._def as { value: unknown }).value),
-        };
-      }
-      return { description: "union" };
+      const options: z.ZodTypeAny[] = def.options;
+      if (!options.every((option) => option._def.typeName === "ZodLiteral")) return { anyOf: options.map(convert) };
+      const values = options.map((option) => option._def.value);
+      const types = [...new Set(values.map((value) => (value === null ? "null" : typeof value)))];
+      return { type: types.length === 1 ? types[0] : types, enum: values };
     }
-    case "ZodEffects":
-      return convert(def.schema!);
     default:
-      return { type: "object" };
+      // z.unknown() and z.any(). For any other kind, too: no rule is better than a wrong one.
+      return {};
   }
 }
