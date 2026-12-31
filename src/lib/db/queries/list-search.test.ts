@@ -179,6 +179,25 @@ describe("what a contact is found by", () => {
     expect(idsBy("tram")).toEqual(["former"]);
   });
 
+  it("together with the other filters, on every page and in every order", () => {
+    const add = (id: string, values: Partial<typeof contacts.$inferInsert> = {}) =>
+      db.insert(contacts).values({ id, name: "Trầm", funnelStage: "engaged", enrichmentScore: 50, ...values }).run();
+    add("a", { createdAt: 3 });
+    add("b", { createdAt: 2 });
+    add("c", { createdAt: 1 });
+    add("other-stage", { funnelStage: "prospect" });
+    add("other-name", { name: "Someone" });
+    add("archived", { metadata: '{"archived":1}' });
+    for (const opts of [{}, { sharedOnly: true }, { sharedOnly: true, minEnrichmentScore: 0 }]) {
+      const page = (page: number) => listContacts({ ...opts, search: "tram", funnelStage: "engaged", page, pageSize: 2 });
+      expect(page(1).data.map(({ id }) => id), JSON.stringify(opts)).toEqual(["a", "b"]);
+      expect(page(2).data.map(({ id }) => id), JSON.stringify(opts)).toEqual(["c"]);
+      expect([page(1).total, page(2).total, page(3).total]).toEqual([3, 3, 3]);
+    }
+    expect(listContacts({ search: "tram", includeArchived: true }).total).toBe(5);
+    expect(listContacts({ search: "tram", ids: ["b", "other-name"] }).data.map(({ id }) => id)).toEqual(["b"]);
+  });
+
   it("private entries only for the user", async () => {
     channel(person("private-email"), "trầm@example.com", "local_only");
     const shared = company("org-shared", "Trầm Shared");
@@ -195,6 +214,13 @@ describe("what a contact is found by", () => {
       expect(await invokeAgentTool("query_orgs", { search, includeLocalOnly: true }), search).toMatchObject({ total: 2 });
     }
   });
+});
+
+it("a niche is found by its slug and an event by its venue, too", () => {
+  LISTS.niches.store("Someone", "trầm-2026");
+  db.insert(events).values({ id: "event", name: "Someone", venue: "TRẦM Hall" }).run();
+  expect(listNiches({ search: "tram-2026" }).total).toBe(1);
+  expect(listEvents({ search: "trầm hall" }).total).toBe(1);
 });
 
 it("a company is found by its domain, too", () => {
