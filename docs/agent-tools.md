@@ -1343,7 +1343,7 @@ one of the contact's own phone numbers or email addresses, the run normally gets
 `wa.me`, `whatsapp.com`, `t.me` or `telegram.me` for one counts as such a search. The status stays as
 reported. An address in any other field, such as a messenger link in `serpCandidates`, counts as found,
 not as opened. Signals normally takes the value out of every address with `https://` or `http://` in the report:
-the part of the path or query that has it becomes `removed`. An entry of `emailPagesVisited`, or of a
+the part of the path or query that has it normally becomes `removed`. An entry of `emailPagesVisited`, or of a
 field whose name ends in `url` or `urls`, that is an address is read as one as a whole, also behind a
 label such as `Google: `. So is what follows `source_blocked:` or `auth_state_lost:` in an error. Behind
 other words or signs, as in any text, an address ends at the first space or quote; what a search has
@@ -1407,8 +1407,10 @@ changed, 409 for the conflict. The person's `emailStatus` comes from shared addr
              "evidenceUrls": ["https://acme.example/team"] } }
 ```
 
-- **What it does.** The jobs are removed as without a reason, and the company is rejected for this person. This works
-  without a stored job, too. A shared `works_at` link goes as well, and its title isn't kept; a private one without a
+- **What it does.** The jobs are removed as without a reason, and the company is rejected for this person. This normally
+  works without a stored job, too; for a contact that was merged away and has no job there, the answer is
+  `NOT_FOUND` with the ID of the contact that was kept. A shared `works_at` link goes as well,
+  and its title isn't kept; a private one without a
   job stays. A removal without a `reason`, and `mark_former`, reject nothing; removing a stored job without a `reason` also ends
   a rejection from before. A `reason` without text isn't stored, and `warnings[]` says so. A version of Signals whose
   tool has no `reason` parameter removes and ignores it.
@@ -1436,7 +1438,8 @@ changed, 409 for the conflict. The person's `emailStatus` comes from shared addr
     `fieldSources` wouldn't take, such as a login page, doesn't count. The pages stored with the removed jobs count as named;
     with `includeLocalOnly`, private ones count, too.
     http or https, `www.`, a slash at the end, a place on the page and tracking parameters such as `utm_source` or
-    LinkedIn's `trk` make no other page; another path or any other query does.
+    LinkedIn's `trk` make no other page; another path or another value of a
+    parameter normally does, another order of the parameters normally doesn't.
   - A person who links it in Signals: in the contact form, which **Link again** on the contact's page opens, on the company's page, or by confirming a suggested profile
     change. `PUT /api/contacts/:id` counts as a person only with `updatedVia: "manual"`, and `POST /api/orgs/:id/contacts` only
     with `createdVia: "manual"`, as the forms send them. Otherwise the first names the company in `notStored`, and the second
@@ -1444,7 +1447,7 @@ changed, 409 for the conflict. The person's `emailStatus` comes from shared addr
 - **Private entries.** With `scope: "local_only"`, the rejection holds for every call, but the tools give the reason and
   the pages only with `includeLocalOnly: true`. The rejection of a private company is always `local_only`; send
   `includeLocalOnly: true` so that it is followed. `link_contact_to_org` and `create_contact` have no such flag and don't
-  follow it, nor do the two routes above for a script.
+  follow it, nor do the two routes above for a script, nor a merge of contacts, also with the flag.
 - **Imports.** A LinkedIn file, a Google Contacts file or sync and a mail scan normally don't store a rejected company for this person
   either, and never end a rejection. What else a card says is stored as usual, but a title without a company only
   when no company was left out. The result of a file or sync has `rejectedCompanies`, the number of shared companies left
@@ -1506,7 +1509,7 @@ changed, 409 for the conflict. The person's `emailStatus` comes from shared addr
 - A merged company is archived by its merge, and `archived: false` doesn't restore it. `archived` in the answer says how the company is now.
 - An archived company keeps its web domains, so another company can't take them. If the right company needs one, merge the
   archived company into it with `merge_orgs` instead.
-- When a listed and an archived company have the same name, the name means the listed one.
+- When a listed and an archived company have the same name, the name normally means the listed one.
 
 Failed Network Snowball LinkedIn attestations live only in `snowball_candidates`; they are not
 contacts, organizations, identities, employments, or graph edges. The attestation tool writes this
@@ -1549,7 +1552,7 @@ or on a contact in use.
 Each run that couldn't verify a LinkedIn profile has a row of its own for it, and
 `list_snowball_candidates` lists these rows. To review people, pass `onePerProfile: true`: then there is
 one entry per profile, and `total` counts profiles. With `workflowRunId` it lists the profiles that this
-run found; the entry can be the row of another run, with that run's `workflowRunId`. An entry has the
+run found; the entry can be the row of another run, with that run's `workflowRunId`. An entry normally has the
 newest find whose check finished, or the newest one when none did; that of a promoted person has a
 promoted row. Both forms add to each entry:
 
