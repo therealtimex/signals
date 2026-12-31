@@ -845,3 +845,61 @@ it("names the fields of each page after what they choose (#935)", async () => {
     ],
   });
 });
+
+describe("the rows of both lists (#935)", () => {
+  /** What a screen reader reads in a row: on a narrow screen with the name of each value, in a wide window without. */
+  const row = async (page: Page | "many", count = 7) => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    const accounts = ["x", "gmail", "gmail", "facebook", "gmail", "zalo", "facebook"].map((platform, i) => ({ id: `i${i}`, platform, platformHandle: `ann${i}`, platformUserId: `ann${i}` })).slice(0, count);
+    const element = page === "many"
+      ? createElement(ContactListClient, {
+          contacts: [{ ...contact, relationshipGoal: "follow_back", relationshipGoalStatus: "active", enrichmentScore: 45, identities: accounts } as unknown as ContactDTO],
+          total: 1, page: 1, pageSize: 25, filters: {}, nicheOptions, provenanceTemplates: [], provenanceWorkflowRuns: [],
+        })
+      : page.show(new URLSearchParams(), false);
+    await act(async () => root.render(createElement(Address.Provider, { value: new URLSearchParams() }, element)));
+    const cells = [...container.querySelectorAll("tbody td")];
+    const read = (isNarrow: boolean) => cells.map((cell) => {
+      const copy = cell.cloneNode(true) as HTMLElement;
+      copy.querySelectorAll(`[aria-hidden="true"]${isNarrow ? "" : ', [class~="lg:hidden"]'}`).forEach((one) => one.remove());
+      copy.querySelectorAll('[aria-label]').forEach((one) => { one.textContent = `${one.getAttribute("aria-label")} `; });
+      return isNarrow && cell.classList.contains("max-lg:hidden") ? null : copy.textContent!.trim();
+    });
+    const account = container.querySelector<HTMLElement>("tbody a[target]");
+    nav.push.mockClear();
+    container.addEventListener("click", (event) => event.preventDefault());
+    account?.click();
+    const opened = nav.push.mock.calls.length;
+    const result = { account: account && [account.getAttribute("href"), account.getAttribute("rel"), opened], narrow: read(true), wide: read(false), links: container.querySelectorAll("tbody a").length, title: container.querySelector("tbody [title*=',']")?.getAttribute("title"), more: container.querySelector("tbody [title*=','] [aria-hidden]")?.textContent };
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+    return result;
+  };
+
+  it("names each value of a contact without columns, and shows three accounts and how many more", async () => {
+    const { narrow, wide, links, title, more } = await row("many");
+    expect(wide.slice(1)).toEqual(["X / Twitter Gmail / Google Gmail / Google 4 more: Facebook, Gmail / Google, zalo, Facebook", expect.stringMatching(/^Prospect(?!.*Goal:).*Follow Back/), "Basic (45)"]);
+    expect(narrow.slice(1)).toEqual([`Identities: ${wide[1]}`, expect.stringMatching(/^Stage: Prospect.*Goal: Follow Back/), "Enrichment: Basic (45)"]);
+    expect([title, more]).toEqual(["Facebook, Gmail / Google, zalo, Facebook", "+4"]);
+    expect(links).toBeGreaterThan(1);
+  });
+
+  it("names each value of a company without columns, and says the number of people once", async () => {
+    const { narrow, wide } = await row(pages[0]!);
+    expect(wide.slice(1)).toEqual(["—", "0", expect.stringMatching(/2023/)]);
+    expect(narrow).toEqual([expect.stringMatching(/Acme.*No linked people$/), "Domain: —", null, expect.stringMatching(/^Updated: .*2023/)]);
+  });
+
+  it("says nothing of more accounts up to three, and an account opens in a tab of its own without the contact", async () => {
+    for (const count of [1, 3]) expect((await row("many", count)).more).toBeUndefined();
+    expect((await row("many", 3)).wide[1]).toBe("X / Twitter Gmail / Google Gmail / Google");
+    expect((await row("many", 4)).wide[1]).toMatch(/ 1 more: Facebook$/);
+    expect((await row("many")).account).toEqual([expect.stringMatching(/^https:.*ann0$/), "noopener noreferrer", 0]);
+  });
+
+  it("doesn't name accounts where there are none", async () => {
+    expect((await row(pages[1]!)).narrow[1]).toBe("");
+  });
+});
