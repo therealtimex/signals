@@ -394,6 +394,9 @@ function handleEval(rest, state) {
     }
     return ok(JSON.stringify("[]"));
   }
+  // x-click-once.cjs: its listener is set, and it has noted no click.
+  if (js.includes("function watchClicks")) return ok(JSON.stringify("true"));
+  if (js.includes("function endWatch")) return ok(JSON.stringify("0"));
   if (js.includes("addButton") && js.includes("activeElement")) {
     if (!focusableAddButtonFromEvalJs(js, state)) {
       return ok(JSON.stringify(JSON.stringify({ ok: false, reason: "no_add_button" })));

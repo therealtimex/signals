@@ -46,6 +46,8 @@ const required = [
   "skills/signals-publish/SKILL.md",
   "skills/signals-publish/scripts/x-publish.cjs",
   "skills/signals-publish/scripts/x-compose-text.cjs",
+  "skills/signals-publish/scripts/x-new-design.cjs",
+  "skills/signals-publish/scripts/x-click-once.cjs",
   "skills/signals-publish/scripts/x-reply.cjs",
   "skills/signals-writing/SKILL.md",
   "skills/signals-writing/reference.md",
