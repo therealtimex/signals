@@ -93,24 +93,26 @@ export const employmentInputSchema = z.object({
 
 import { CREATED_SOURCES } from "@/lib/db/creation-sources";
 
+/** Somebody who is put on a contact (#766): `byAddress` when an address and the name found it, or the user's own file says who it is, and not only an account. */
+const namedPerson = z.object({ name: z.string().trim().min(1), byAddress: z.boolean().optional() });
+
 /**
  * The person an import looks for at an address (#766). The lookups accept any other key too, so a value that can't be read
  * doesn't refuse the call: it only leaves `person` out of the answer.
  */
 const personAtAddress = (what: string) =>
-  z
-    .object({
-      name: z.string().trim().min(1),
+  namedPerson
+    .extend({
       platformUserId: z.string().optional(),
       platformHandle: z.string().optional(),
-      planned: z.array(z.object({ id: z.string().min(1), name: z.string().optional() })).optional(),
+      planned: z.array(z.object({ id: z.string().min(1), name: z.string().optional(), takes: z.array(namedPerson).optional() })).optional(),
     })
     .optional()
     .catch(undefined)
     .describe(what);
 
 const PLANNED_PEOPLE =
-  "planned is for a preview: people who will have the address by then, {id, name} for a new one and {id} for a contact.";
+  "planned is for a preview: people who will have the address by then, {id, name} for a new one and {id} for a contact. takes lists the persons, {name, byAddress}, whose name the contact will have been given with enrich_contact by then.";
 
 /** A filter by tags in query_contacts and query_orgs. */
 export const tagFilter = (description: string) =>
@@ -120,7 +122,7 @@ export const queryContactsSchema = z.object({
   search: z.string().optional(),
   email: z.string().min(1).optional(),
   person: personAtAddress(
-    `With email: who of the people with this address has a name that fits, as create_contact compares it. Whoever has it only as a private address is left out, unless includeLocalOnly is true. The response's person is {isAccount: false, found: "contact" | "several" | "none", contactIds}. ${PLANNED_PEOPLE}`,
+    `With email: who of the people with this address has a name that fits, as create_contact compares it. Whoever has it only as a private address is left out, unless includeLocalOnly is true. The response's person is {isAccount: false, found: "contact" | "several" | "none", contactIds}. With contactId instead: which name enrich_contact would give this contact for the same person. The response's person is then {takesName: {name, nameKey, emails, handles} | null}, with the addresses at which others are compared with that name. ${PLANNED_PEOPLE}`,
   ),
   name: z
     .string()
@@ -411,6 +413,9 @@ export const enrichContactSchema = z.object({
   ),
   runId: z.string().min(1).optional().describe(
     "Workflow run responsible for the connection import. A settled run cannot write this signal; an unknown run is NOT_FOUND. Used only with linkedinConnection: true.",
+  ),
+  person: namedPerson.optional().catch(undefined).describe(
+    "Who this contact is. A contact without a name, or one called like its address, normally gets this name. With byAddress: true (the person was found by an email address or a gmail handle and the name fits, or the user's own file says who it is), a short name such as \"Hill\" is completed, too. A full name stays. One that can't be read is ignored.",
   ),
   company: z.string().optional(),
   title: z.string().optional(),

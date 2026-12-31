@@ -153,6 +153,53 @@ type rowMatch struct {
 	MergedIntoContactID string
 	// NamesNotCompared is set when Signals was asked to compare the row's name and didn't answer.
 	NamesNotCompared bool
+	// Takes is set when the matched contact gets its name from the row.
+	Takes *takenName
+}
+
+// takenName is the name that a contact without a full one gets from a row, so that the next person
+// with the address isn't put there too (#766). Signals decides which name that is.
+type takenName struct {
+	person  map[string]any // what enrich_contact gets
+	nameKey string         // the server's normalized form of the new name
+	keys    []string       // plannedClaimKey of each address at which others are compared with it
+}
+
+// checkTakenName asks which name the matched contact gets from the row. An older Signals doesn't
+// answer, and the contact keeps its name.
+func checkTakenName(row contactRow, match *rowMatch, invoke agentToolInvoker) error {
+	if strings.TrimSpace(row.Name) == "" {
+		return nil
+	}
+	// The user's own file says who the contact is, so a short name that fits is completed also when an
+	// account or the row's contactId found it. Otherwise the next person with the address would fit it.
+	person := map[string]any{"name": row.Name, "byAddress": true}
+	result, err := invoke("query_contacts", map[string]any{"contactId": match.ContactID, "pageSize": 1, "person": person})
+	if err != nil {
+		return err
+	}
+	answer, _ := result["person"].(map[string]any)
+	taken, _ := answer["takesName"].(map[string]any)
+	name, hasName := nonEmptyString(taken["name"])
+	nameKey, hasKey := nonEmptyString(taken["nameKey"])
+	if !hasName || !hasKey {
+		return nil
+	}
+	match.Takes = &takenName{person: person, nameKey: nameKey}
+	for field, platform := range map[string]string{"emails": "email", "handles": "gmail"} {
+		values, _ := taken[field].([]any)
+		for _, value := range values {
+			if address, ok := nonEmptyString(value); ok {
+				match.Takes.keys = append(match.Takes.keys, plannedClaimKey(platform, address))
+			}
+		}
+	}
+	if match.Reason == "" {
+		match.Reason = fmt.Sprintf("contact %s gets the name %q", match.ContactID, name)
+	} else {
+		match.Reason += fmt.Sprintf(", which gets the name %q", name)
+	}
+	return nil
 }
 
 // personAnswer is what the server says about the people with an email address or "gmail"
@@ -457,6 +504,11 @@ func classifyContactRow(row contactRow, invoke agentToolInvoker) (rowMatch, erro
 			return rowMatch{}, err
 		}
 	}
+	if match.Outcome == rowOutcomeMatch && !match.Archived && !match.NamesNotCompared {
+		if err := checkTakenName(row, &match, invoke); err != nil {
+			return rowMatch{}, err
+		}
+	}
 	return match, nil
 }
 
@@ -619,49 +671,82 @@ type dryRunPlan struct {
 	names  map[string][]string // server nameKey → planned owners (#582)
 	// people has everybody who will have an address, for the server to compare the names (#766):
 	// the key is plannedClaimKey("email" or "gmail", address).
-	people  map[string][]map[string]any
-	created map[string]string // "row:<n>" → name
+	people   map[string][]string
+	created  map[string]string           // "row:<n>" → name
+	takes    map[string][]map[string]any // owner → the persons whose name it was given, in this order
+	nameKeys map[string]string           // owner → server nameKey after that
 }
 
 func newDryRunPlan() *dryRunPlan {
 	return &dryRunPlan{
 		claims: map[string]string{}, emails: map[string]string{}, names: map[string][]string{},
-		people: map[string][]map[string]any{}, created: map[string]string{},
+		people: map[string][]string{}, created: map[string]string{},
+		takes: map[string][]map[string]any{}, nameKeys: map[string]string{},
 	}
 }
 
-// addPerson notes that owner will have the address: with a name when the file creates the
-// contact, and by its ID alone when Signals has it.
+// addPerson notes that owner will have the address.
 func (p *dryRunPlan) addPerson(key, owner string) {
+	if !slices.Contains(p.people[key], owner) {
+		p.people[key] = append(p.people[key], owner)
+	}
+}
+
+// person is what the server needs to know of owner: the name when the file creates the contact,
+// its ID alone when Signals has it, and in both cases who gave it a name since.
+func (p *dryRunPlan) person(owner string) map[string]any {
 	person := map[string]any{"id": owner}
 	if name, isNew := p.created[owner]; isNew {
 		person["name"] = name
 	}
-	if !slices.ContainsFunc(p.people[key], func(one map[string]any) bool { return one["id"] == owner }) {
-		p.people[key] = append(p.people[key], person)
+	if takes := p.takes[owner]; len(takes) > 0 {
+		person["takes"] = slices.Clone(takes)
 	}
+	return person
 }
 
-// withPlanned adds the people whom the plan gives one of the addresses to a lookup's person.
+// takeName notes that owner gets another name: from now on it is compared with that one, at each of
+// its addresses and by the name alone.
+func (p *dryRunPlan) takeName(owner string, taken *takenName) {
+	p.takes[owner] = append(p.takes[owner], taken.person)
+	for _, key := range taken.keys {
+		p.addPerson(key, owner)
+	}
+	for nameKey, owners := range p.names {
+		p.names[nameKey] = slices.DeleteFunc(owners, func(one string) bool { return one == owner })
+	}
+	p.names[taken.nameKey] = append(p.names[taken.nameKey], owner)
+	p.nameKeys[owner] = taken.nameKey
+}
+
+// withPlanned adds the people whom the plan gives one of the addresses to a lookup's person, or
+// the contact that the lookup is about.
 func (p *dryRunPlan) withPlanned(input map[string]any) map[string]any {
 	person, ok := input["person"].(map[string]any)
 	if !ok {
 		return input
 	}
-	planned := []map[string]any{}
+	owners := []string{}
+	if id, _ := input["contactId"].(string); id != "" {
+		owners = append(owners, id)
+	}
 	for _, value := range []any{input["email"], input["platformUserId"], person["platformHandle"]} {
 		text, _ := value.(string)
 		address := strings.TrimPrefix(strings.TrimSpace(text), "@")
 		for _, key := range []string{plannedClaimKey("email", normalizeEmail(address)), plannedClaimKey("gmail", address)} {
-			for _, one := range p.people[key] {
-				if !slices.ContainsFunc(planned, func(other map[string]any) bool { return other["id"] == one["id"] }) {
-					planned = append(planned, one)
+			for _, owner := range p.people[key] {
+				if !slices.Contains(owners, owner) {
+					owners = append(owners, owner)
 				}
 			}
 		}
 	}
-	if len(planned) == 0 {
+	if len(owners) == 0 {
 		return input
+	}
+	planned := []map[string]any{}
+	for _, owner := range owners {
+		planned = append(planned, p.person(owner))
 	}
 	out, asked := maps.Clone(input), maps.Clone(person)
 	asked["planned"] = planned
@@ -698,6 +783,9 @@ func (p *dryRunPlan) record(index int, row contactRow, match rowMatch, action st
 		}
 	case rowActionUpdate:
 		owner = match.ContactID
+		if match.Takes != nil {
+			p.takeName(owner, match.Takes)
+		}
 	default:
 		return
 	}
@@ -744,13 +832,19 @@ func (p *dryRunPlan) invoker(next agentToolInvoker) agentToolInvoker {
 			if owner, planned := p.emails[normalizeEmail(email)]; planned && email != "" {
 				owners = append(owners, owner)
 			}
+			contacts, ok := result["contacts"].([]any)
+			merged := slices.Clone(contacts)
 			if _, byName := input["name"]; byName {
 				nameKey, _ := result["nameKey"].(string)
 				owners = append(owners, p.names[nameKey]...)
+				merged = slices.DeleteFunc(merged, func(item any) bool {
+					contact, _ := item.(map[string]any)
+					id, _ := contact["id"].(string)
+					taken, isRenamed := p.nameKeys[id]
+					return isRenamed && taken != nameKey
+				})
 			}
-			contacts, ok := result["contacts"].([]any)
-			if len(owners) > 0 && ok {
-				merged := append([]any{}, contacts...)
+			if ok && (len(owners) > 0 || len(merged) < len(contacts)) {
 				for _, owner := range owners {
 					merged = append(merged, map[string]any{"id": owner})
 				}

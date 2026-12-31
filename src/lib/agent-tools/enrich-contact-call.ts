@@ -12,6 +12,8 @@ import { db } from "@/lib/db/client";
 import { findOwnerConnection } from "@/lib/db/queries/connect-goal";
 import { getContactById, getOwnerContactId } from "@/lib/db/queries/contacts";
 import { projectOwnerConnectedTo } from "@/lib/graph/relationship-edges";
+import { createCardMatcher } from "@/lib/platforms/gmail/find-known-contact";
+import { takeNameOf } from "@/lib/platforms/gmail/update-known-contact";
 import { withGoalWriteRun } from "@/lib/workflows/goal-tactic-dispatch-outcome";
 
 type EnrichContactInput = z.infer<typeof enrichContactSchema>;
@@ -33,15 +35,21 @@ class DryRunRollback extends Error {
  */
 export function enrichContactCall(input: EnrichContactInput): EnrichContactAnswer {
   const { contactId, linkedinConnection, runId, dryRun, strict, createEmployerOrgs, includeLocalOnly,
-    requireEvidence, fieldSources, ...data } = input;
+    requireEvidence, fieldSources, person, ...data } = input;
 
   const write = (): EnrichContactAnswer => {
+    const named = person && takeName(contactId, person);
     const result: EnrichContactAnswer = enrichContactSync(contactId, data, undefined, {
       createEmployerOrgs,
       showPrivate: includeLocalOnly ?? false,
       requireEvidence,
       fieldSources,
     });
+    if (named) {
+      result.fields?.unshift(named.field);
+      if (named.field.outcome === "written") result.fieldsUpdated.unshift("name");
+      result.previousScore = named.previousScore;
+    }
     if (linkedinConnection) {
       const { isProjected, field } = recordConnection(contactId);
       result.fields?.push(field);
@@ -87,6 +95,16 @@ function checkContactAndAliases(contactId: string, aliases: string[] | undefined
       { field: "aliases", existing: contact.aliases.length, adding: merged.added.length },
     );
   }
+}
+
+/** Give the contact the name of the person, by the rule of `create_contact` (#766). */
+function takeName(contactId: string, { name, byAddress }: NonNullable<EnrichContactInput["person"]>) {
+  const contact = getContactById(contactId)!;
+  const isTaken = takeNameOf(contact, { name }, createCardMatcher().otherNames, { source: "agent:enrich_contact", completes: byAddress === true });
+  const stored = getContactById(contactId)!.name;
+  const outcome = isTaken ? "written" : stored === name ? "already_present" : "kept_existing";
+  const field: EnrichFieldResult = { field: "name", outcome, stored };
+  return { field, previousScore: contact.enrichmentScore };
 }
 
 function recordConnection(contactId: string): { isProjected: boolean; field: EnrichFieldResult } {

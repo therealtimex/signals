@@ -88,14 +88,17 @@ function rememberedCard(id: string): ContactIdentity | undefined {
     .get();
 }
 
-/** The remembered cards with this address as their id: one has it alone, the others with their contact behind a "#". */
+/** The remembered cards with this address or handle as their id: one has it alone, or with an "@" in front, the others with their contact behind a "#". */
 function rememberedByAddress(id: string): ContactIdentity[] {
   const isShared = and(gte(contactIdentities.platformUserId, `${id}#`), lt(contactIdentities.platformUserId, `${id}$`));
-  return db
+  const found = db
     .select()
     .from(contactIdentities)
     .where(and(eq(contactIdentities.platform, "gmail"), or(eq(contactIdentities.platformUserId, id), isShared)))
     .all();
+  // Asked on its own: with a second value above, SQLite goes through all "gmail" accounts.
+  const withAt = rememberedCard(`@${id}`);
+  return withAt ? [...found, withAt] : found;
 }
 
 /**
