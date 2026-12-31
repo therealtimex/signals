@@ -220,12 +220,18 @@ answers with reason `check_paused`, Signals starts no more LinkedIn checks in th
 people this run has already confirmed. Don't open the remaining profiles yourself either. Pass each
 remaining candidate once so that it is saved, repeat none, and finish the run with `partial: true`.
 
+When you review people with the user, list them with `onePerProfile: true`: several runs can have
+failed to verify the same person, and each has a row of its own. `profileStatus: "known"` means that a contact
+in use has the profile already, so there is nothing to decide.
+
 When the user asks you to clear candidates from the queue, list them, then call
 `update_snowball_candidates` with `action: "dismiss"` and at most 100 `candidateIds` per call.
-`action: "reopen"` brings dismissed ones back. Read each result: promoted rows are left alone.
+`action: "reopen"` brings dismissed ones back. A decision about one row counts for the whole
+person, also for rows of other runs with the same LinkedIn profile, and `reopen` also opens people whom somebody else had dismissed before. Read each
+result: promoted rows are left alone.
 
-Operators can review the same queue under **Signals → Quarantine**, where **Not checked** holds the
-open rows with `checkFinished: false`. The page filters by review status, reason, source run,
+Operators can review the same queue under **Signals → Quarantine**, normally with one card per
+person; **Not checked** holds the open people whom no run could check. The page filters by review status, reason, source run,
 person, and company, and can dismiss or reopen every matching row at once; its review modal links
 back to the source workflow and agent thread. Dismissing a candidate is reversible and does not
 create or remove a canonical CRM record. Promoting a candidate requires the operator to confirm they
