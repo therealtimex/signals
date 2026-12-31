@@ -19,8 +19,10 @@ import type { getOrgRelationshipSummary } from "@/lib/db/queries/org-relationshi
 import type { OrgDTO } from "@/lib/serializers/org";
 import type { ArooOrganizationDocument } from "@/lib/arpp/types";
 import { orgTabHref, parseOrgTab, type OrgTab } from "../organization-tabs";
+import { ArchiveCompanyButton, ArchivedCompanyNotice } from "./archive-company";
 import { EditOrganizationDialog } from "./edit-organization-dialog";
 import { EnrichCompanyButton } from "./enrich-company-button";
+import { isOrgHidden, readOrgArchive } from "@/lib/orgs/archive-state";
 import type { OrgSignalScanState } from "@/lib/orgs/signal-scan-state";
 import {
   CompanyFeed,
@@ -63,6 +65,14 @@ export function OrganizationDetailClient({
   const [org, setOrg] = useState(initialOrg);
   const [snowballOpen, setSnowballOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
+  const [sent, setSent] = useState(initialOrg);
+  // What the server sends after a refresh counts, for example that somebody who was linked restored the company.
+  // It waits while Edit is open, which would lose what was typed, and never replaces a later save.
+  if (sent !== initialOrg && !editOpen) {
+    setSent(initialOrg);
+    if (initialOrg.updatedAt >= org.updatedAt) setOrg(initialOrg);
+  }
+  const [byHand, setByHand] = useState<"archived" | "restored">();
 
   function navigate(tab: string) {
     if (tab === "signals") {
@@ -80,9 +90,18 @@ export function OrganizationDetailClient({
     { label: "Description", value: org.description },
   ];
   const mostlyEmpty = org.completeness.score < 35;
+  const archive = readOrgArchive(org.metadata);
+  const isByHand = byHand === (archive ? "archived" : "restored");
+  function handleArchived(saved: OrgDTO) {
+    setOrg(saved);
+    setByHand(readOrgArchive(saved.metadata) ? "archived" : isOrgHidden(saved.metadata) ? undefined : "restored");
+    router.refresh();
+  }
 
   return (
     <div className="space-y-6">
+      <p role="status" className="sr-only">{isByHand ? `Company ${byHand}.` : null}</p>
+      {archive ? <ArchivedCompanyNotice org={org} archive={archive} onSaved={handleArchived} hasFocus={isByHand} /> : null}
       <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex min-w-0 items-start gap-4">
           <Avatar className="size-14 rounded-xl">
@@ -142,6 +161,7 @@ export function OrganizationDetailClient({
           <Button variant="outline" size="sm" onClick={() => setSnowballOpen(true)}>
             <Sparkles className="size-3.5 text-primary" /> Snowball Network
           </Button>
+          {isOrgHidden(org.metadata) ? null : <ArchiveCompanyButton org={org} onSaved={handleArchived} hasFocus={isByHand} />}
         </div>
       </header>
 
@@ -215,7 +235,7 @@ export function OrganizationDetailClient({
         </TabsContent>
 
         <TabsContent value="people" className="pt-4">
-          <CompanyPeopleTable orgId={org.id} companyName={org.name} people={people} />
+          <CompanyPeopleTable orgId={org.id} companyName={org.name} people={people} onLinked={() => router.refresh()} />
         </TabsContent>
 
         <TabsContent value="signals" className="pt-4">

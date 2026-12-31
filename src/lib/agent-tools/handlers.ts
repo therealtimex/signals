@@ -27,6 +27,7 @@ import { exactPersonNameKey } from "@/lib/contacts/dedupe/normalize";
 import { db } from "@/lib/db/client";
 import { findDuplicateOrgs } from "@/lib/orgs/dedupe/detect";
 import { mergeOrgs, MergeOrgsError } from "@/lib/orgs/dedupe/merge";
+import { readOrgArchive } from "@/lib/orgs/archive-state";
 import { mergedIntoOrgId, resolveSurvivingOrgId } from "@/lib/orgs/tombstone";
 import {
   createIdentity,
@@ -2873,7 +2874,7 @@ function assertContactCanJoinGoal(contactId: string): void {
 }
 
 /** Checked before anything is written. An error names a company by its ID only: it can be private. */
-function assertGoalMembers({ members = [], removeMembers = [] }: z.infer<typeof upsertGoalSchema>): void {
+function assertGoalMembers({ members = [], removeMembers = [], includeLocalOnly }: z.infer<typeof upsertGoalSchema>): void {
   const keyOf = ({ type, id }: { type: string; id: string }) => `${type} ${id}`;
   const named = [...members.map(keyOf), ...new Set(removeMembers.map(keyOf))];
   const twice = [...new Set(named.filter((key, index) => named.indexOf(key) !== index))];
@@ -2886,7 +2887,14 @@ function assertGoalMembers({ members = [], removeMembers = [] }: z.infer<typeof 
       continue;
     }
     const org = getOrgById(id);
-    if (!org) throw new AgentToolError("NOT_FOUND", `Company not found: ${id}`);
+    const isArchived = readOrgArchive(org?.metadata) !== null;
+    // A private company says only to a call with `includeLocalOnly` that it is archived.
+    if (!org || (isArchived && org.scope === "local_only" && !includeLocalOnly)) {
+      throw new AgentToolError("NOT_FOUND", `Company not found: ${id}`);
+    }
+    if (isArchived) {
+      throw new AgentToolError("NOT_FOUND", `Company ${id} is archived; restore it before linking it to a goal.`, { orgId: id, archived: true });
+    }
     if (mergedIntoOrgId(org.metadata)) {
       const into = resolveSurvivingOrgId(id);
       throw new AgentToolError("NOT_FOUND", `Company ${id} was merged into ${into}; link ${into} instead.`, {

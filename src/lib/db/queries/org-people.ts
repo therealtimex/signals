@@ -82,9 +82,12 @@ function emailStatus(contactId: string, sharedOnly: boolean): OrgPersonRow["emai
     : { status: "none", address: null };
 }
 
-export function listOrgPeople(orgId: string, options: ListOrgPeopleOptions = {}) {
-  const employment = options.employment ?? "current";
-  const sharedOnly = Boolean(options.sharedEmailsOnly && !options.includeLocalOnly);
+const LINK_ID = "legacy-edge:";
+/** Whether a row stands for a `works_at` link of somebody without a job there. */
+export const isLinkWithoutJob = (row: { id: string }) => row.id.startsWith(LINK_ID);
+
+/** The jobs at a company, past ones too, and the `works_at` links of people without one. */
+export function listOrgEmployments(orgId: string, options: Pick<ListOrgPeopleOptions, "includeLocalOnly" | "alsoJobId"> = {}): ContactEmployment[] {
   const structuredEmployments = db
     .select()
     .from(contactEmployments)
@@ -123,7 +126,7 @@ export function listOrgPeople(orgId: string, options: ListOrgPeopleOptions = {})
         title = null;
       }
       legacyEmployments.push({
-        id: `legacy-edge:${edge.id}`,
+        id: `${LINK_ID}${edge.id}`,
         contactId: edge.srcId,
         orgId,
         title,
@@ -137,7 +140,13 @@ export function listOrgPeople(orgId: string, options: ListOrgPeopleOptions = {})
         updatedAt: edge.updatedAt,
       });
   }
-  const employments = [...structuredEmployments, ...legacyEmployments]
+  return [...structuredEmployments, ...legacyEmployments];
+}
+
+export function listOrgPeople(orgId: string, options: ListOrgPeopleOptions = {}) {
+  const employment = options.employment ?? "current";
+  const sharedOnly = Boolean(options.sharedEmailsOnly && !options.includeLocalOnly);
+  const employments = listOrgEmployments(orgId, options)
     .filter((row) => employment === "all" || row.isCurrent === (employment === "current"));
   const contactRows = getContactsByIds([...new Set(employments.map((row) => row.contactId))], { sharedOnly });
   const contactsById = new Map(contactRows.map((contact) => [contact.id, contact]));

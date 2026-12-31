@@ -14,6 +14,8 @@ import { recalcOrgEnrichment } from "@/lib/db/queries/orgs";
 import { listPrivateIds } from "@/lib/db/queries/private-entries";
 import { mergedIntoOrgId, resolveSurvivingOrgId } from "@/lib/orgs/tombstone";
 import { describesDistinctEntities } from "@/lib/orgs/dedupe/detect";
+import { restoreOrgInUse } from "@/lib/orgs/archive";
+import { readOrgArchive } from "@/lib/orgs/archive-state";
 import { listDistinctPairs } from "@/lib/orgs/dedupe/distinct";
 import {
   contactEmployments,
@@ -618,6 +620,10 @@ export function mergeOrgs(input: MergeOrgsInput): MergeOrgsResult {
       mergeNodeAttachments("org", survivingPrimaryId, secondaryId, { moved, dropped, uncounted });
       fillEmptyFields(survivingPrimaryId, secondaryId);
       tombstone(secondaryId, survivingPrimaryId, options);
+      // A company that is shown doesn't vanish in an archived one.
+      if (secondary.scope === "shared" && !readOrgArchive(secondary.metadata)) {
+        restoreOrgInUse(survivingPrimaryId, `${secondary.name} was merged into it`, { source: "derived:merge_orgs", workflowRunId: options?.workflowRunId });
+      }
 
       actuallyMerged.push(secondaryId);
       merged.push({

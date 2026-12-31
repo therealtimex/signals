@@ -98,7 +98,8 @@ describe("an answer names the keys that the tool ignored (#865)", () => {
     if (!strict) {
       expect(schema._def.unknownKeys).toBe("strip");
       vi.spyOn(definition.schema, "safeParse").mockReturnValue({ success: true, data: {} });
-      const known = Object.fromEntries(Object.keys(schema.shape).map((key) => [key, "x"]));
+      // These two take only true and false; another value is named, too.
+      const known = Object.fromEntries(Object.keys(schema.shape).map((key) => [key, ["archived", "includeLocalOnly"].includes(key) ? true : "x"]));
       expect(await ask(tool, tool === "update_contact" ? { contactId: "x", nonsense: 1 } : { ...known, nonsense: 1 })).toEqual({ ignoredKeys: ["nonsense"], done: true });
     } else {
       await expect(ask(tool, { nonsense: 1 })).rejects.toMatchObject({ code: "VALIDATION_ERROR" });

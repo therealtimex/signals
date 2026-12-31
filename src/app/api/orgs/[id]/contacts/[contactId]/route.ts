@@ -8,8 +8,8 @@ import {
   updateContactEmployment,
 } from "@/lib/db/queries/contact-employments";
 import { getOrgById, recalcOrgEnrichment } from "@/lib/db/queries/orgs";
-import { listOrgPeople } from "@/lib/db/queries/org-people";
-import { logUnlinked } from "@/lib/orgs/rejected-links";
+import { listOrgEmployments, listOrgPeople } from "@/lib/db/queries/org-people";
+import { logUnlinked, removeWorksAtEdges } from "@/lib/orgs/rejected-links";
 
 const updateSchema = z.object({
   title: z.string().trim().max(500).nullable().optional(),
@@ -56,14 +56,17 @@ export async function PATCH(
   });
 }
 
+/** Also removes a shared `works_at` link of somebody without a job there: the page lists that person, too. */
 export async function DELETE(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string; contactId: string }> },
 ) {
   const { id, contactId } = await params;
-  const rows = employments(id, contactId);
+  const jobs = employments(id, contactId);
+  const rows = jobs.length > 0 ? jobs : listOrgEmployments(id).filter((row) => row.contactId === contactId);
   if (rows.length === 0) return NextResponse.json({ error: "Employment not found" }, { status: 404 });
-  for (const row of rows) deleteContactEmployment(row.id);
+  for (const row of jobs) deleteContactEmployment(row.id);
+  if (jobs.length === 0) removeWorksAtEdges({ contactId, orgId: id });
   recalcOrgEnrichment(id);
   logUnlinked({ orgId: id, contactId, mode: "remove", by: "person", jobs: rows });
   return new NextResponse(null, { status: 204 });

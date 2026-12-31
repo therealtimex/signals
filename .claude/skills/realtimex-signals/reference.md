@@ -86,7 +86,7 @@ Invoke body: `{ "tool": "<name>", "input": { ... } }`
 | `get_org` | Read a company by `orgId` or normalized `domain`. A private company answers with its id and `redacted: true` without `includeLocalOnly: true`: it exists, so don't create it again |
 | `get_org_aroo` | Agent-readable AROO projection by `orgId`; supports `visibility`. A private company answers as in `get_org` |
 | `create_org` | Create a company with agent provenance |
-| `update_org` | Update company profile fields and attach cited field evidence |
+| `update_org` | Update company profile fields and attach cited field evidence. `archived: true` with `archiveReason` archives a company that was created by mistake; `linkedPeople` in the answer names who must be removed first |
 | `get_org_relationships` | Relationship strength, coverage, and introduction paths. Private rows count only with `includeLocalOnly: true` |
 | `list_org_contacts` | Company people with employment, strength, and email status |
 | `link_contact_to_org` / `unlink_contact_from_org` | Maintain structured employment links. Repeating a link to a current job succeeds with `changed: false`; `CONFLICT` means that the current job there has another title or start, or that the job or the company is private and the call sent one. With `isCurrent: false`, every call adds a past job. When the link is wrong, remove it with a `reason`: the company is then rejected for this person, and `get_contact` lists it in `rejectedCompanies` |
