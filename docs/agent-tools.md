@@ -782,7 +782,7 @@ The answer of a dry run has `dryRun: true`; an answer without it was a real call
 | `refused` | Not stored. `reason`: `blank`, `is_owner` (a connection of the owner to themselves) or `not_stored` |
 
 - `stored` is the value as it is stored, for example "Acme Corp" for " Acme  Corp ". `tags` and `aliases` come as
-  `added` and `alreadyPresent`.
+  `added` and `alreadyPresent`, tags without outer spaces.
 - `metadata`: a key you send replaces the value stored under it. `keys` names the sent keys that are stored now.
   The answer doesn't tell whether there was a value before. An empty object stores nothing (`blank`).
 - `notes` (#119): the note is stored where `create_contact` stores notes, in the contact's `metadata`. When there is one
@@ -975,6 +975,10 @@ also has companies where a member of the niche has a current job.
   stored as a character of its own. `excludeTags` doesn't leave out a company or contact with such a tag.
 - **Together:** a row must meet all filters of the call. `total` and the pages follow all of them. A row that you
   tag meanwhile can leave the list or change its place in it, which moves the pages: read all pages first, then write.
+- **What a write stores:** `enrich_contact` and `update_contact` store the tags you send without outer spaces, once each
+  and without empty ones. For `enrich_contact`, a tag that is stored with outer spaces is the same as one without them, so
+  it isn't added again, and in a stored JSON list it stays as it is. Tags that are all empty store nothing there: the answer is `refused` with
+  `blank`, and the call goes on. `update_contact` replaces all tags, and refuses an array with an empty one.
 - **How tags are stored:** normally as a JSON list. `tag`, `excludeTags` and the `tags` of `query_orgs` also read a single
   string, the values of an object, and loose JSON such as `['tea']`. `tags` and `missing: ["tags"]` of `query_contacts` read only a strict JSON list, so
   a contact stored as `['tea']` counts there as without tags: `tags: ["tea"]` doesn't find it, `missing: ["tags"]` lists it, and

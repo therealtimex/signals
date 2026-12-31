@@ -24,6 +24,7 @@ import { getOrgEnrichmentState } from "@/lib/orgs/enrichment";
 import { logOrgActivity } from "@/lib/db/queries/org-activities";
 import { listPrivateIds } from "@/lib/db/queries/private-entries";
 import { serializeOrgDTO, type OrgDTO } from "@/lib/serializers/org";
+import { pageOffset } from "@/lib/pagination";
 
 export type OrgRelationshipQueryOptions = {
   includeLocalOnly?: boolean;
@@ -201,7 +202,7 @@ export function listOrgs(opts?: {
     .where(where)
     .orderBy(...orderBy)
     .limit(pageSize)
-    .offset((page - 1) * pageSize)
+    .offset(pageOffset(page, pageSize))
     .all();
 
   return { data, total };

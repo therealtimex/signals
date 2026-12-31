@@ -8,6 +8,7 @@ import {
 import { assertPlatform } from "@/lib/db/platforms";
 import { orgIdentities, orgIdentityMetrics, orgs } from "@/lib/db/schema";
 import type { NewOrgIdentity, OrgIdentity, OrgIdentityMetric, PaginatedResult } from "@/lib/db/types";
+import { pageOffset } from "@/lib/pagination";
 
 const STAT_COUNT_FIELDS = [
   "followersCount",
@@ -94,7 +95,7 @@ export function listOrgIdentities(opts?: {
     .where(where)
     .orderBy(desc(orgIdentities.updatedAt))
     .limit(pageSize)
-    .offset((page - 1) * pageSize)
+    .offset(pageOffset(page, pageSize))
     .all();
 
   return { data, total };

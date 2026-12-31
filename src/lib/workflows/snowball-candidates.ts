@@ -12,6 +12,7 @@ import {
   UNFINISHED_CHECK_REASONS,
 } from "@/lib/workflows/snowball-check-reasons";
 import type { ObservedProfilePicture } from "@/lib/workflows/snowball-identity-evidence";
+import { pageOffset } from "@/lib/pagination";
 
 export type SnowballCandidateStatus = SnowballCandidate["status"];
 
@@ -355,7 +356,7 @@ export function listSnowballCandidates(options: SnowballCandidateFilter & {
     .where(where)
     .orderBy(...NEWEST_FIRST)
     .limit(pageSize)
-    .offset((page - 1) * pageSize)
+    .offset(pageOffset(page, pageSize))
     .all()
     .map(serializeSnowballCandidate);
   return { data, total };

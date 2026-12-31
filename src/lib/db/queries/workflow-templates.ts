@@ -18,6 +18,7 @@ import type {
   PaginatedResult,
 } from "@/lib/db/types";
 import { sanitizeNetworkSnowballSerializedConfig } from "@/lib/workflows/network-snowball";
+import { pageOffset } from "@/lib/pagination";
 
 // ── Templates ──────────────────────────────────
 
@@ -191,7 +192,7 @@ export function listTemplates(opts?: {
     .where(whereClause)
     .orderBy(desc(workflowTemplates.createdAt))
     .limit(pageSize)
-    .offset((page - 1) * pageSize)
+    .offset(pageOffset(page, pageSize))
     .all();
 
   return { data, total };

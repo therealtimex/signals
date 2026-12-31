@@ -40,8 +40,9 @@ export async function PATCH(
   if (!existing) return NextResponse.json({ error: "Employment not found" }, { status: 404 });
   updateContactEmployment(existing.id, updateSchema.parse(await req.json()));
   recalcOrgEnrichment(id);
-  const person = listOrgPeople(id, { employment: "all" }).data.find(
-    (row) => row.contact.id === contactId,
+  const includeLocalOnly = existing.scope === "local_only";
+  const person = listOrgPeople(id, { employment: "all", pageSize: Number.MAX_SAFE_INTEGER, includeLocalOnly }).data.find(
+    (row) => row.employment.id === existing.id,
   );
   return NextResponse.json(person);
 }

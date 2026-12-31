@@ -12,6 +12,7 @@ import { mergeLaunchMetadata } from "@/lib/writing/launch-writing";
 import { hiddenLaunchTexts, recordLaunchTexts } from "@/lib/writing/launch-texts";
 import { settleSentSources } from "@/lib/writing/sent-sources";
 import { revokeVariantsForSpineChange } from "@/lib/writing/variant-writing";
+import { pageOffset } from "@/lib/pagination";
 
 export type LaunchVariantSummary = {
   id: string;
@@ -69,7 +70,7 @@ export function listLaunches(opts?: {
     .where(where)
     .orderBy(desc(launches.updatedAt))
     .limit(pageSize)
-    .offset((page - 1) * pageSize)
+    .offset(pageOffset(page, pageSize))
     .all();
 
   const data = rows.map((launch) => ({

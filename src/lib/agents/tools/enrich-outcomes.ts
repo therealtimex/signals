@@ -73,10 +73,15 @@ function listOutcome(
   return { field, outcome: "refused", reason: lists.notStored.length > 0 ? "not_stored" : "blank", ...filled };
 }
 
+/** Tags without outer spaces, once each and without empty ones. */
+export function trimTags(tags: string[]): string[] {
+  return [...new Set(tags.map((tag) => tag.trim()).filter(Boolean))];
+}
+
 export function tagsOutcome(sent: string[], before: string[], after: string[]): EnrichFieldResult {
-  const had = new Set(before);
-  const has = new Set(after);
-  const tags = [...new Set(sent)];
+  const had = new Set(trimTags(before));
+  const has = new Set(trimTags(after));
+  const tags = trimTags(sent);
   return listOutcome("tags", {
     added: tags.filter((tag) => !had.has(tag) && has.has(tag)),
     alreadyPresent: tags.filter((tag) => had.has(tag) && has.has(tag)),

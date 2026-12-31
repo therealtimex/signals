@@ -16,6 +16,7 @@ import {
   type EVENT_STATUSES,
 } from "@/lib/db/schema";
 import { foldSearchNeedle, SEARCH_FOLD_SQL_FUNCTION } from "@/lib/db/search-fold";
+import { pageOffset } from "@/lib/pagination";
 
 /**
  * Events (#564): a conference, hackathon or meetup as a CRM node. Who took part is a typed edge
@@ -279,7 +280,7 @@ export function listEvents(opts: ListEventsOptions = {}): { data: EventSummary[]
     .where(where)
     .orderBy(desc(sql`COALESCE(${events.startsAt}, ${events.createdAt})`), events.id)
     .limit(pageSize)
-    .offset((page - 1) * pageSize)
+    .offset(pageOffset(page, pageSize))
     .all();
 
   const summaries = eventSummaries(rows.map((row) => row.id), opts.includeLocalOnly);

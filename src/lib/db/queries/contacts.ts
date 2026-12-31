@@ -57,6 +57,7 @@ import {
 } from "@/lib/db/creation-sources";
 import { defaultContactListVisibilityConditions } from "@/lib/db/contact-list-visibility";
 import { carriesNoTagOf, carriesTag, contactLacks, contactTagsSql, lacksPlatform, readableContactTagsSql, type ContactGap } from "@/lib/db/missing-values";
+import { pageOffset } from "@/lib/pagination";
 
 export type { CreationProvenance, CreatedSourceDetailFilterError };
 
@@ -592,7 +593,7 @@ export function listContacts(opts?: {
     .where(whereClause)
     .orderBy(...orderBy)
     .limit(pageSize)
-    .offset((page - 1) * pageSize)
+    .offset(pageOffset(page, pageSize))
     .all();
 
   return { data: attachChannels(rows, { sharedOnly: opts?.sharedOnly }), total };

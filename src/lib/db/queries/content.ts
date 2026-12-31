@@ -25,6 +25,7 @@ import {
   type CounterTimes,
 } from "@/lib/platforms/content-platform";
 import { readVariantWritingProjection } from "@/lib/writing/variant-writing-projection";
+import { pageOffset } from "@/lib/pagination";
 
 export class ContentItemLinkedError extends Error {
   readonly code = "content_item_linked";
@@ -204,7 +205,7 @@ export function listContentItems(opts?: {
     .where(whereClause)
     .orderBy(desc(contentItems.createdAt))
     .limit(pageSize)
-    .offset((page - 1) * pageSize)
+    .offset(pageOffset(page, pageSize))
     .all();
 
   return { data: attachPostsAndMetrics(rows), total };

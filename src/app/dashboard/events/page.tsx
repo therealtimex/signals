@@ -1,4 +1,5 @@
 import { EVENT_PHASES, listEvents, type EventPhase } from "@/lib/db/queries/events";
+import { pageOrLast, parsePaginationParams } from "@/lib/pagination";
 import { EventsListClient } from "./events-list-client";
 
 const PHASES: readonly EventPhase[] = EVENT_PHASES;
@@ -17,14 +18,14 @@ export default async function EventsPage({
 }) {
   const params = await searchParams;
   const search = firstParam(params.search);
-  const page = Math.max(1, parseInt(firstParam(params.page) ?? "1", 10) || 1);
+  const { page: asked } = parsePaginationParams({ page: firstParam(params.page) });
   const pageSize = 20;
   const includeLocalOnly = firstParam(params.includeLocalOnly) === "true";
   const phaseParam = firstParam(params.phase);
   const phase = PHASES.find((value) => value === phaseParam);
 
   const unfiltered = listEvents({ page: 1, pageSize: 1, includeLocalOnly: true });
-  const { data, total } = listEvents({ search, phase, page, pageSize, includeLocalOnly });
+  const { page, data, total } = pageOrLast(asked, pageSize, (page) => listEvents({ search, phase, page, pageSize, includeLocalOnly }));
 
   return (
     <div className="space-y-6">

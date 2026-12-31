@@ -22,6 +22,7 @@ import { resultKeepingNurtureDecisions } from "@/lib/db/queries/nurture-decision
 import { CANCEL_RUN_TOOL } from "@/lib/rtx/cancelled-agent";
 import { COMPLETION_CARD_TOOL } from "@/lib/workflows/completion-card-step";
 import { workflowRunStatusesThatMayBecome } from "@/lib/db/queries/workflow-run-status";
+import { pageOffset } from "@/lib/pagination";
 
 // ── Workflow Runs ──────────────────────────────
 
@@ -204,7 +205,7 @@ export function listWorkflowRuns(opts?: {
     .where(whereClause)
     .orderBy(desc(workflowRuns.createdAt))
     .limit(pageSize)
-    .offset((page - 1) * pageSize)
+    .offset(pageOffset(page, pageSize))
     .all();
 
   return { data, total };

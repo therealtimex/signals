@@ -2,6 +2,7 @@ import Link from "next/link";
 import { getNewLaunchAudience } from "@/lib/db/queries/launch-audience";
 import { listLaunches } from "@/lib/db/queries/launches";
 import { LAUNCH_STATUSES } from "@/lib/db/gtm-status";
+import { pageOrLast, parsePaginationParams } from "@/lib/pagination";
 import { LaunchesListClient } from "./launches-list-client";
 import { NicheLaunchDialog } from "./niche-launch-dialog";
 
@@ -17,7 +18,7 @@ export default async function LaunchesPage({
   }>;
 }) {
   const params = await searchParams;
-  const page = Math.max(1, parseInt(params.page ?? "1", 10) || 1);
+  const { page: asked } = parsePaginationParams(params);
   const pageSize = 20;
   const includeLocalOnly = params.includeLocalOnly === "true";
   const status = LAUNCH_STATUSES.includes(
@@ -27,13 +28,13 @@ export default async function LaunchesPage({
     : undefined;
 
   const unfiltered = listLaunches({ page: 1, pageSize: 1, includeLocalOnly: true });
-  const { data, total } = listLaunches({
+  const { page, data, total } = pageOrLast(asked, pageSize, (page) => listLaunches({
     search: params.search,
     status,
     page,
     pageSize,
     includeLocalOnly,
-  });
+  }));
 
   const audience =
     typeof params.audienceNiche === "string" ? getNewLaunchAudience(params.audienceNiche) : undefined;
