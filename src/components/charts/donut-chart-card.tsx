@@ -12,8 +12,6 @@ import {
   ChartContainer,
   ChartTooltip,
   ChartTooltipContent,
-  ChartLegend,
-  ChartLegendContent,
   type ChartConfig,
 } from "@/components/ui/chart";
 
@@ -91,9 +89,21 @@ export function DonutChartCard({
                 />
               ))}
             </Pie>
-            <ChartLegend content={<ChartLegendContent nameKey="name" />} />
           </PieChart>
         </ChartContainer>
+        {/* Below the chart, not in it: there a long legend takes the height that the ring needs. */}
+        <ul className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 pt-3 text-xs">
+          {data.map((entry) => (
+            <li key={entry.name} className="flex min-w-0 items-center gap-1.5">
+              <span
+                aria-hidden="true"
+                className="size-2 shrink-0 rounded-[2px]"
+                style={{ backgroundColor: config[entry.name].color }}
+              />
+              <span className="min-w-0 break-words">{entry.name}</span>
+            </li>
+          ))}
+        </ul>
       </CardContent>
     </Card>
   );

@@ -1,6 +1,7 @@
 "use client";
 
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
+import { axisLabel } from "@/components/charts/axis-label";
 import {
   Card,
   CardContent,
@@ -73,42 +74,40 @@ export function BarChartCard({
             margin={{ left: 4, right: 4 }}
           >
             <CartesianGrid vertical={!isVertical} horizontal={isVertical} />
+            {/* No fragments here: Recharts 2 doesn't see an axis inside one with React 19. */}
             {isVertical ? (
-              <>
-                <YAxis
-                  dataKey={xAxisKey}
-                  type="category"
-                  tickLine={false}
-                  axisLine={false}
-                  tickMargin={8}
-                  width={80}
-                />
-                <XAxis
-                  type="number"
-                  tickLine={false}
-                  axisLine={false}
-                  tickFormatter={yAxisFormatter}
-                />
-              </>
+              <XAxis
+                type="number"
+                tickLine={false}
+                axisLine={false}
+                tickFormatter={yAxisFormatter}
+              />
             ) : (
-              <>
-                <XAxis
-                  dataKey={xAxisKey}
-                  tickLine={false}
-                  axisLine={false}
-                  tickMargin={8}
-                  tickFormatter={(v: string) =>
-                    typeof v === "string" && v.includes("-") ? v.slice(5) : v
-                  }
-                />
-                <YAxis
-                  tickLine={false}
-                  axisLine={false}
-                  tickMargin={8}
-                  width={40}
-                  tickFormatter={yAxisFormatter}
-                />
-              </>
+              <XAxis
+                dataKey={xAxisKey}
+                tickLine={false}
+                axisLine={false}
+                tickMargin={8}
+                tickFormatter={axisLabel}
+              />
+            )}
+            {isVertical ? (
+              <YAxis
+                dataKey={xAxisKey}
+                type="category"
+                tickLine={false}
+                axisLine={false}
+                tickMargin={8}
+                width={80}
+              />
+            ) : (
+              <YAxis
+                tickLine={false}
+                axisLine={false}
+                tickMargin={8}
+                width={40}
+                tickFormatter={yAxisFormatter}
+              />
             )}
             <ChartTooltip content={<ChartTooltipContent />} />
             {dataKeys.map((dk) => (

@@ -1,6 +1,7 @@
 "use client";
 
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts";
+import { axisLabel } from "@/components/charts/axis-label";
 import {
   Card,
   CardContent,
@@ -70,7 +71,7 @@ export function AreaChartCard({
               tickLine={false}
               axisLine={false}
               tickMargin={8}
-              tickFormatter={(v: string) => v.slice(5)}
+              tickFormatter={axisLabel}
             />
             <YAxis
               tickLine={false}

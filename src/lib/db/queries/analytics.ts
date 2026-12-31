@@ -19,17 +19,62 @@ const raw = db.$client;
 
 // ── Overview Queries ──────────────────────────────
 
-/** Contact growth over time, grouped by day. */
-export function getContactGrowth(since: number): { date: string; count: number }[] {
-  return raw
+const DAY = 86_400;
+/** Every time zone in use is a multiple of 15 minutes away from UTC, so a quarter hour never spans two days. */
+const QUARTER_HOUR = 900;
+/** All time is shown by day up to this many days, then by month. */
+const MAX_DAYS_BY_DAY = 366;
+
+/** Turns a Unix time into its day ("2026-12-31") in a zone; an unknown zone counts as this computer's. */
+function dayIn(timeZone: string | null): (unix: number) => string {
+  let format: Intl.DateTimeFormat;
+  try {
+    format = new Intl.DateTimeFormat("sv-SE", { timeZone: timeZone ?? undefined });
+  } catch {
+    format = new Intl.DateTimeFormat("sv-SE");
+  }
+  return (unix) => format.format(unix * 1000);
+}
+
+/**
+ * New contacts for each of the last `days` days in `timeZone`, today included, or since the first
+ * contact when `days` is null. Days and months without a new contact are there with 0; a contact dated
+ * after now isn't counted. Without any contact there are no points.
+ */
+export function getContactGrowth(
+  days: number | null,
+  timeZone: string | null
+): { unit: "day" | "month"; points: { date: string; count: number }[] } {
+  const { first } = raw.prepare("SELECT MIN(created_at) AS first FROM contacts").get() as { first: number | null };
+  if (first === null) return { unit: "day", points: [] };
+
+  const now = Math.floor(Date.now() / 1000);
+  const dayOf = dayIn(timeZone);
+  // Days are counted as dates in UTC, where each has 24 hours.
+  const today = Date.parse(dayOf(now)) / 1000;
+  const start = days === null ? Date.parse(dayOf(Math.min(first, now))) / 1000 : today - (days - 1) * DAY;
+  const unit = (today - start) / DAY < MAX_DAYS_BY_DAY ? "day" : "month";
+  const label = (day: string) => (unit === "day" ? day : day.slice(0, 7));
+
+  const counts = new Map<string, number>();
+  for (let day = start; day <= today; day += DAY) {
+    counts.set(label(new Date(day * 1000).toISOString().slice(0, 10)), 0);
+  }
+  const slots = raw
     .prepare(
-      `SELECT date(created_at, 'unixepoch') AS date, COUNT(*) AS count
+      `SELECT created_at / ${QUARTER_HOUR} AS slot, COUNT(*) AS count
        FROM contacts
-       WHERE created_at >= ?
-       GROUP BY date(created_at, 'unixepoch')
-       ORDER BY date ASC`
+       WHERE created_at >= ? AND created_at <= ?
+       GROUP BY slot`
     )
-    .all(since) as { date: string; count: number }[];
+    // A day begins up to 14 hours before the same date in UTC; what is too early has no place below.
+    .all(start - DAY, now) as { slot: number; count: number }[];
+  for (const { slot, count } of slots) {
+    const key = label(dayOf(slot * QUARTER_HOUR));
+    const soFar = counts.get(key);
+    if (soFar !== undefined) counts.set(key, soFar + count);
+  }
+  return { unit, points: Array.from(counts, ([date, count]) => ({ date, count })) };
 }
 
 /** Enrichment score distribution in 5 buckets. */
