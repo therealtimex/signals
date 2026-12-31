@@ -29,16 +29,19 @@ export function mergedIntoOrgId(metadata: string | null | undefined): string | n
 }
 
 /**
- * Follow a tombstone chain to the org that is actually alive.
+ * Follow a tombstone chain to the org that is actually alive, over any number of merges in a row.
  *
- * Bounded because a cycle would otherwise hang the import path that calls it.
+ * In a circle nobody is alive, so the answer is the org that was asked for.
  */
-export function resolveSurvivingOrgId(orgId: string, maxHops = 10): string {
+export function resolveSurvivingOrgId(orgId: string, maxHops = Infinity): string {
+  const seen = new Set<string>();
   let current = orgId;
-  for (let hop = 0; hop < maxHops; hop += 1) {
+  while (seen.size < maxHops) {
+    seen.add(current);
     const row = db.select({ metadata: orgs.metadata }).from(orgs).where(eq(orgs.id, current)).get();
     const next = mergedIntoOrgId(row?.metadata);
     if (!next || next === current) return current;
+    if (seen.has(next)) return orgId;
     current = next;
   }
   return current;

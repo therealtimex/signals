@@ -405,16 +405,19 @@ or with an initial for a name. Another family name fits only when `firstName` an
 doesn't matter, as in "Alice Hill, CPA", "Alice Hill, MBA, PMP" or "Alice Hill, M.D.". With most other words there, as in
 "Alice Hill, Acme" or "Alice Hill, M.A.", Alice Hill is reused only when `firstName` and `lastName` say Alice and Hill. When several
 contacts there fit, it takes the one with exactly the name. A contact named only by its email address is reused for
-anybody, and one called "Hill" for every Hill. When it was found by its email address, "Hill" becomes "Alice Hill",
-and a Hill with another first name is then a contact of their own. Send the plain name for this: with a bracket, a
-sign, a number, an emoji, "from Acme" or the last name before a comma, "Hill" stays. Each word that is stored has to come
-back as it was typed, only accents can be added, a word in all small or all capital letters corrected and an initial
-written out: "Duc" becomes "Đức Nguyễn", but "Đức" never "Duc Nguyen", nor "Jon" "John Moss". Only a title in front,
-such as "Mr.", can go; "Reed PhD" stays. "Hill" also stays when a platform identity found the contact, when only an
-initial is added, or when the new name doesn't fit another name of the contact, such as an alias. A contact named only by
-its email address gets a plain name however it was found, also with the last name before a comma. A full name is never
-changed. When `name` is only an email address or "Unknown", `firstName` and `lastName` say who it is, and a new contact
-is called by them. Otherwise, unless exactly one contact has the name and company, it creates a new contact, leaves the others as they are and adds:
+anybody, and one called "Hill" for every Hill. When it was found by its email address, or by a platform identity in a
+call that also names an email address of the contact at which no other contact in use has that name, "Hill" normally
+becomes "Alice Hill", and a Hill with another first name is then a contact of their own. Such an address counts as
+`email` or as an "email" channel; for others there, a "gmail" account with it counts, too. Send the plain name for this:
+with a bracket, a sign, a number, an emoji, "from Acme" or the last name before a comma, "Hill" stays. Each word that is
+stored has to come back as it was typed, only accents can be added, a word in all small or all capital letters corrected
+and an initial written out: "Duc" becomes "Đức Nguyễn", but "Đức" never "Duc Nguyen", nor "Jon" "John Moss". Only a
+title in front, such as "Mr.", can go; "Reed PhD" stays. "Hill" also stays when a platform identity found the contact
+and the call names no such address, when only an initial is added, or when the new name doesn't fit another name of the
+contact, such as an alias. A contact named only by its email address gets a plain name however it was found, also with
+the last name before a comma. A full name is never changed. When `name` is only an email address or "Unknown",
+`firstName` and `lastName` say who it is, and a new contact is called by them. Otherwise, unless exactly one contact has
+the name and company, it creates a new contact, leaves the others as they are and adds:
 
 `emailAlreadyKnown: {reason, contacts: [{id, name, company}]}`
 

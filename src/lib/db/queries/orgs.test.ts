@@ -17,6 +17,7 @@ import { GET as getOrg } from "@/app/api/orgs/[id]/route";
 import { GET as listOrgContacts } from "@/app/api/orgs/[id]/contacts/route";
 import { db } from "@/lib/db/client";
 import { orgs } from "@/lib/db/schema";
+import { mergedIntoOrgId, mergeOrgs, resolveSurvivingOrgId } from "@/lib/orgs/dedupe/merge";
 import { resetCoreTables } from "@/test/db";
 
 describe("orgs queries and API", () => {
@@ -174,6 +175,26 @@ describe("orgs queries and API", () => {
     expect(contactsBody.data[0]?.name).toBe("Dev Test");
   });
 
+  it("POST /api/orgs answers with the company that is left when the one with this name was merged", async () => {
+    const create = async (name: string) => {
+      const res = await createOrgRoute(new NextRequest("http://localhost/api/orgs", { method: "POST", body: JSON.stringify({ name }) }));
+      return [res.status, ((await res.json()) as { id: string }).id];
+    };
+    const [elm, birch, fir] = ["Elm", "Birch", "Fir"].map((name) => createOrg({ name }).id);
+    mergeOrgs({ primaryOrgId: birch!, secondaryOrgIds: [fir!], options: { force: true } });
+    expect(await create("Fir")).toEqual([201, birch]);
+    mergeOrgs({ primaryOrgId: elm!, secondaryOrgIds: [birch!], options: { force: true } });
+    for (const name of ["Fir", "Birch", "Elm"]) expect(await create(name)).toEqual([201, elm]);
+    // The query itself answers with the row of that name.
+    expect(createOrg({ name: "Fir" }).id).toBe(fir);
+
+    // Many merges in a row: nobody gets a company in the middle, which no list shows.
+    const row = Array.from({ length: 13 }, (_, i) => createOrg({ name: `Oak ${i}` }).id);
+    for (let i = 1; i < row.length; i++) mergeOrgs({ primaryOrgId: row[i]!, secondaryOrgIds: [row[i - 1]!], options: { force: true } });
+    for (let i = 0; i < row.length; i++) expect(await create(`Oak ${i}`)).toEqual([201, row.at(-1)]);
+    expect(mergedIntoOrgId(getOrgById(row.at(-1)!)!.metadata)).toBeNull();
+  });
+
   it("rejects invalid website URLs on POST /api/orgs", async () => {
     const createReq = new NextRequest("http://localhost/api/orgs", {
       method: "POST",
@@ -260,5 +281,13 @@ describe("finding a company by its name", () => {
     add("left", "New Name");
     expect(findOrgByName("old name")?.id).toBe("left");
     expect(ensureOrgByName("OLD NAME").id).toBe("left");
+  });
+
+  it("comes to an end in a circle of merged companies, with the one that was asked for", () => {
+    add("one", "One", JSON.stringify({ mergedIntoOrgId: "two" }));
+    add("two", "Two", JSON.stringify({ mergedIntoOrgId: "three" }));
+    add("three", "Three", JSON.stringify({ mergedIntoOrgId: "two" }));
+    add("self", "Self", JSON.stringify({ mergedIntoOrgId: "self" }));
+    expect(["one", "two", "three", "self"].map((id) => resolveSurvivingOrgId(id))).toEqual(["one", "two", "three", "self"]);
   });
 });

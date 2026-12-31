@@ -47,6 +47,8 @@ export function ContactEmploymentsInput({
 
   const nextRowId = useRef(initialRows.length);
   const [rows, setRows] = useState<Row[]>(initialRows);
+  /** The rows as they are now: a company that was created can come after other changes. */
+  const latest = useRef(rows);
 
   /** What stands in the company field of each row, chosen or not. */
   const companyTexts = useRef(new Map<string, string>());
@@ -62,26 +64,27 @@ export function ContactEmploymentsInput({
   }
 
   function sync(next: Row[]) {
+    latest.current = next;
     setRows(next);
     report(next);
   }
 
   function noteCompanyText(rowId: string, text: string) {
     companyTexts.current.set(rowId, text);
-    report(rows);
+    report(latest.current);
   }
 
   function updateRow(rowId: string, patch: Partial<DraftContactEmployment>) {
-    sync(rows.map((row) => (row.rowId === rowId ? { ...row, ...patch } : row)));
+    sync(latest.current.map((row) => (row.rowId === rowId ? { ...row, ...patch } : row)));
   }
 
   function addRow() {
     const rowId = `employment-row-${nextRowId.current++}`;
-    sync([...rows, { ...emptyDraftEmployment(), rowId }]);
+    sync([...latest.current, { ...emptyDraftEmployment(), rowId }]);
   }
 
   function removeRow(rowId: string) {
-    sync(rows.filter((row) => row.rowId !== rowId));
+    sync(latest.current.filter((row) => row.rowId !== rowId));
   }
 
   return (
@@ -113,7 +116,7 @@ export function ContactEmploymentsInput({
                 </Button>
               </div>
 
-              {/* The picker reports a company once it is chosen. What is typed before that comes up from its field. */}
+              {/* What is typed comes up from the field. It is only text until a company is chosen or created, also over one that was. */}
               <div onInput={(e) => noteCompanyText(row.rowId, (e.target as HTMLInputElement).value)}>
                 <OrgPicker
                   id={`${row.rowId}-org`}
@@ -123,7 +126,7 @@ export function ContactEmploymentsInput({
                     companyTexts.current.set(row.rowId, value.company);
                     updateRow(row.rowId, {
                       orgId: value.orgId || undefined,
-                      orgName: value.company,
+                      orgName: value.orgId ? value.company : "",
                     });
                   }}
                 />

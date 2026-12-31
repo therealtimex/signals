@@ -4,6 +4,8 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
+import { isGatewayError } from "@/lib/is-signals-there";
+import { SIGNALS_UNREACHABLE } from "@/lib/save-error-message";
 import { cn } from "@/lib/utils";
 import { Building2, Loader2, Plus, X } from "lucide-react";
 import type { Org } from "@/lib/db/types";
@@ -30,16 +32,19 @@ export function OrgPicker({
 }: OrgPickerProps) {
   const listId = useId();
   const containerRef = useRef<HTMLDivElement>(null);
-  const [query, setQuery] = useState(defaultOrgName);
-  const [selected, setSelected] = useState<OrgPickerValue | null>(
-    defaultOrgId && defaultOrgName ? { orgId: defaultOrgId, company: defaultOrgName } : null,
-  );
-  const [results, setResults] = useState<Org[]>([]);
+  const [{ query, selected }, setField] = useState<{ query: string; selected: OrgPickerValue | null }>({
+    query: defaultOrgName,
+    selected: defaultOrgId && defaultOrgName ? { orgId: defaultOrgId, company: defaultOrgName } : null,
+  });
   const [open, setOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [creating, setCreating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [editingCommitted, setEditingCommitted] = useState(false);
+  const [{ results, loading }, setSearch] = useState<{ results: Org[]; loading: boolean }>({ results: [], loading: false });
+  const [{ creating, error }, setCreation] = useState<{ creating: boolean; error: string | null }>({ creating: false, error: null });
+  const editingCommitted = useRef(false);
+  /** Another object after each choice and each text typed, and once the field is cleared or gone. A company that is created meanwhile isn't chosen then. */
+  const choice = useRef({});
+  useEffect(() => () => {
+    choice.current = {};
+  }, []);
 
   function emitEditedValue(trimmed: string) {
     onChange(trimmed ? { orgId: "", company: trimmed } : { orgId: "", company: "" });
@@ -50,17 +55,18 @@ export function OrgPicker({
     if (term.trim()) params.set("search", term.trim());
     params.set("pageSize", "10");
 
-    setLoading(true);
+    let found: Org[] | undefined;
+    setSearch((before) => ({ ...before, loading: true }));
     try {
       const res = await fetch(`/api/orgs?${params.toString()}`);
       if (!res.ok) {
-        setResults([]);
+        found = [];
         return;
       }
       const body = (await res.json()) as { data: Org[] };
-      setResults(body.data);
+      found = body.data;
     } finally {
-      setLoading(false);
+      setSearch((before) => ({ results: found ?? before.results, loading: false }));
     }
   }, []);
 
@@ -83,22 +89,22 @@ export function OrgPicker({
   }, []);
 
   function selectOrg(org: Org) {
+    choice.current = {};
     const value = { orgId: org.id, company: org.name };
-    setSelected(value);
-    setQuery(org.name);
+    setField({ query: org.name, selected: value });
     setOpen(false);
-    setError(null);
-    setEditingCommitted(false);
+    setCreation((before) => ({ ...before, error: null }));
+    editingCommitted.current = false;
     onChange(value);
   }
 
   function clearSelection() {
-    setSelected(null);
-    setQuery("");
-    setResults([]);
+    choice.current = {};
+    setField({ query: "", selected: null });
+    setSearch((before) => ({ ...before, results: [] }));
     setOpen(false);
-    setError(null);
-    setEditingCommitted(false);
+    setCreation((before) => ({ ...before, error: null }));
+    editingCommitted.current = false;
     onChange({ orgId: "", company: "" });
   }
 
@@ -106,23 +112,28 @@ export function OrgPicker({
     const trimmed = name.trim();
     if (!trimmed) return;
 
-    setCreating(true);
-    setError(null);
+    const own = {};
+    choice.current = own;
+    setCreation({ creating: true, error: null });
     try {
       const res = await fetch("/api/orgs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: trimmed }),
       });
+      if (isGatewayError(res.status)) throw new Error("No answer from Signals");
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
-        setError(typeof body.error === "string" ? body.error : "Failed to create organization");
+        const reason = typeof body.error === "string" ? body.error : "Failed to create organization";
+        if (choice.current === own) setCreation({ creating: false, error: reason });
         return;
       }
       const org = (await res.json()) as Org;
-      selectOrg(org);
+      if (choice.current === own) selectOrg(org);
+    } catch {
+      if (choice.current === own) setCreation({ creating: false, error: SIGNALS_UNREACHABLE });
     } finally {
-      setCreating(false);
+      setCreation((before) => ({ ...before, creating: false }));
     }
   }
 
@@ -136,7 +147,7 @@ export function OrgPicker({
     <div ref={containerRef} className="grid gap-2">
       <Label htmlFor={id}>{label}</Label>
       <div className="relative">
-        <Building2 className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+        <Building2 className="pointer-events-none absolute left-3 top-4.5 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
         <Input
           id={id}
           value={query}
@@ -149,26 +160,27 @@ export function OrgPicker({
           onFocus={() => setOpen(true)}
           onChange={(e) => {
             const next = e.target.value;
-            setQuery(next);
+            choice.current = {};
+            setField({ query: next, selected: null });
+            setCreation((before) => ({ ...before, error: null }));
             setOpen(true);
 
             const trimmed = next.trim();
             const hadCommittedOrg = Boolean(selected) || Boolean(defaultOrgName.trim());
 
             if (selected) {
-              setSelected(null);
-              setEditingCommitted(true);
+              editingCommitted.current = true;
               emitEditedValue(trimmed);
               return;
             }
 
-            if (editingCommitted) {
+            if (editingCommitted.current) {
               emitEditedValue(trimmed);
               return;
             }
 
             if (hadCommittedOrg) {
-              setEditingCommitted(true);
+              editingCommitted.current = true;
               emitEditedValue(trimmed);
               return;
             }
@@ -183,13 +195,15 @@ export function OrgPicker({
             type="button"
             variant="ghost"
             size="icon"
-            className="absolute right-1 top-1/2 h-7 w-7 -translate-y-1/2"
+            className="absolute right-1 top-4.5 h-7 w-7 -translate-y-1/2"
             onClick={clearSelection}
             aria-label="Clear organization"
           >
             <X className="h-4 w-4" />
           </Button>
         ) : null}
+        {/* Above the list, which stays open. */}
+        {error ? <p role="alert" className="mt-2 text-sm text-destructive">{error}</p> : null}
         {open ? (
           <div
             id={listId}
@@ -229,7 +243,11 @@ export function OrgPicker({
                 className="flex w-full items-center gap-2 rounded-sm px-3 py-2 text-left text-sm hover:bg-accent hover:text-accent-foreground"
                 disabled={creating}
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => void createOrg(trimmedQuery)}
+                onClick={() => {
+                  // The button can't be used while the company is created, and would lose the focus of somebody who pressed Enter.
+                  containerRef.current?.querySelector("input")?.focus();
+                  void createOrg(trimmedQuery);
+                }}
               >
                 {creating ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -242,7 +260,6 @@ export function OrgPicker({
           </div>
         ) : null}
       </div>
-      {error ? <p className="text-sm text-destructive">{error}</p> : null}
     </div>
   );
 }

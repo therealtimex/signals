@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { createOrg, listOrgsWithContactCounts } from "@/lib/db/queries/orgs";
+import { createOrg, getOrgById, listOrgsWithContactCounts } from "@/lib/db/queries/orgs";
 import { validateWorkflowRunAndTemplateIds } from "@/lib/db/creation-provenance-input";
 import type { CreationTag } from "@/lib/db/creation-sources";
 import { toErrorResponse } from "@/lib/api/errors";
 import { accountStageSchema, companySizeSchema } from "@/lib/orgs/schemas";
+import { resolveSurvivingOrgId } from "@/lib/orgs/tombstone";
 
 const createOrgSchema = z.object({
   name: z.string().min(1, "Name is required"),
@@ -87,7 +88,8 @@ export async function POST(req: NextRequest) {
         templateId: resolvedIds.templateId,
       },
     });
-    return NextResponse.json(org, { status: 201 });
+    // The name can be that of a company that became a part of another one. No list shows it any more.
+    return NextResponse.json(getOrgById(resolveSurvivingOrgId(org.id)) ?? org, { status: 201 });
   } catch (error) {
     if (error instanceof z.ZodError) return toErrorResponse(error);
     if (
