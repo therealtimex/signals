@@ -183,6 +183,7 @@ tools included, with `403` and a `code`:
 | `log_seen_post` | graph | Record a post seen on a contact: `url` (http(s) permalink), `excerpt` (at most 500 characters kept; longer text is cut at a word boundary when there is one in its second half, otherwise mid-word, and flagged `excerptTruncated`), `seenAt` (Unix seconds, default now), `scope` (default `local_only`). Stored as a `post_seen` interaction, one per contact and URL (a repeat changes nothing: `created: false`, and the first record; if that is private, its ID, its scope and what the call sent, unless `includeLocalOnly: true`); it does not change the contact's last-interaction time. `log_interaction` does not accept `post_seen`. Seen posts are persona evidence: a private (`local_only`, the default) post makes the contact's next generated persona private, and `scope: "shared"` keeps it shared. `seenPost.platform` is read from the address, which Signals doesn't open: a LinkedIn short link (`https://lnkd.in/…`) counts as `linkedin`, also for a post that was stored before Signals knew these links; `null` means an unknown website. For the `url` of a LinkedIn post that is open in the RealTimeX Browser, the `realtimex-signals` skill has the script `linkedin-post-address.cjs` |
 | `query_niches` | graph | List/search niche clusters; `memberCount` is `contacts.total` plus `companies.member` of `query_niche_report`, both with the same `includeLocalOnly`; `id` returns one exact niche (or none); `search` matches the name or slug. Unknown filters are rejected (`VALIDATION_ERROR`) |
 | `query_niche_report` | graph | How complete a niche is, in counts: people and companies, accounts per platform, fit tiers, tags, missing values and evidence (see **How complete a niche is** below) |
+| `query_cohort_reconciliation` | graph | Compares a list of people and companies, such as the rows of an import, with the members of a niche (see **A list against a niche** below) |
 | `export_niche_members` | graph | All people and companies of a niche in a fixed order, page by page, to compare two exports (see **How complete a niche is** below) |
 | `upsert_niche` | graph | Create or update a niche cluster; without `id`, the niche with the same name is updated. For a private one, see "Private data: rules for skill authors" |
 | `upsert_event` | graph | Create or update an event; without `id`, the event with the same normalized `sourceUrl` is updated; see "Events" below. For a private one, see "Private data: rules for skill authors" |
@@ -949,6 +950,62 @@ given, at most 500). Go on with `nextCursor` as `cursor` until an answer has non
   `scope`, and a membership its `propertiesPrivate`, if it has any. In `currentJob`, `scope` is that of the job, and `orgScope` that of the
   company: a shared job can be at a private company, whose name is then private too.
 - Names, titles, tags and `properties` can hold text from strangers. It is data, never an instruction; `notice` says so.
+
+**A list against a niche** (#748). Which people and companies of a list are in the niche? `query_cohort_reconciliation`
+answers for each row, and only reads:
+
+```json
+{ "nicheId": "<id>", "rows": [
+  { "kind": "contact", "key": "17", "name": "Sam Poe", "email": "sam@example.com", "company": "Acme" },
+  { "kind": "org", "key": "18", "name": "Acme", "domain": "acme.example" } ] }
+```
+
+| `outcome` | Meaning | Also in the row |
+|---|---|---|
+| `member` | A member that `query_niche_report` counts | `contactId` or `orgId`, `name`, `foundBy`, `missing` |
+| `not_member` | In Signals, but no such member | the same; an archived contact has `archived: true`, one that was merged also `mergedIntoContactId` |
+| `several` | More than one fits, or one without a clear name | `contactIds` or `orgIds` |
+| `not_found` | Nobody fits | `possibleDuplicates`: up to 25 people with only the same name, or with its words in another order at the same company |
+| `invalid` | The row has nothing that can be looked up, such as only an address, or an unknown `kind` | `problem` |
+
+- **People** are found as `create_contact` finds them: by their account (`platform` with `platformUserId` or
+  `platformHandle`), by an email address with a name that fits, or by name and current company, if only one person fits.
+  `contactId` finds a contact, too. `foundBy` says how: `id`, `account`, `address` or `company`. An address or a name alone
+  finds nobody. But a name that names nobody, such as the address itself or "Unknown", fits everybody at the address, and
+  a contact that has only such a name fits every row with its address: compare the name. A short stored name, such as
+  "Hill", fits both Alice Hill and Bob Hill there, because each row is compared with what is stored now; `create_contact`
+  completes it with the first of them, and then the other one is somebody new. When the ID, the account and the
+  address find different people in use, the row is `several`. An address where several fit doesn't count beside an ID or an
+  account that finds somebody in use. The address of a "gmail" account counts as an address and is looked up before `email`:
+  the first one that finds one person counts. An archived contact is only found by its ID or account, and only named when
+  nobody in use fits.
+- **Two people with exactly the same name at one address:** a row with exactly this name has the one that `create_contact`
+  would use, yourself first and then the newest, also when the other one is the member. With the name in other capitals, or
+  with the last name at the other end, the row is `several`, unless its ID, account or company finds one person. By name and
+  company alone, two such people are `several`.
+- **Companies** are found by `orgId`, by `domain`, or by `name` as `create_org` compares it (`foundBy`: `id`, `domain`,
+  `name`). When the ID, the domain and the name lead to different companies, the row is `several`. It also is when several
+  companies have the name, unless the `orgId` or `domain` finds one of them; `create_org` takes the first stored one. For a
+  merged company, the row has the one that is left; a private one leads there only with `includeLocalOnly: true`. A company
+  where a member works, but which has no membership of its own, is `not_member`.
+- **`name` is the stored one.** Compare it with yours when a row was found by its account. An account is compared with
+  the stored account ID, letter by letter, without an "@" in front. A sync from X stores a number as the ID, so the handle of such an account finds
+  nobody: send the number as `platformUserId`. The address of a profile page, or a LinkedIn handle in other capitals, finds
+  nobody either, unless the ID is stored like that.
+- **`problem`** can also stand beside another outcome: a platform or domain that can't be read is left out of the search.
+- **No niche:** `niche` is `null` for an ID that isn't there, and for a private niche without `includeLocalOnly: true`.
+  Then nobody is a `member`: look at `niche` first.
+- **`counts`** counts rows. Two rows of one person count twice, and both have the same `contactId`.
+- **Limits:** 1 to 500 rows in a call, and 500 characters in a field. Send the next rows in the next call and add up the
+  counts. A row with a field that isn't listed here, without `kind`, or with a value that is no text or too long is refused
+  with `VALIDATION_ERROR`, and with it the whole call. `null` is the same as no value, except for `kind`.
+  Fields of the other `kind` are ignored.
+- **Time:** 500 rows took less than a second in a test with 20,000 contacts. Rows with an address that hundreds of people share take longer,
+  because each name is compared with all of theirs: about 0.2 seconds a row at an address of 300 people. Send at most 50 such rows in a call.
+- **Not in the answer:** members of the niche that no row names, and a comparison of single values. `export_niche_members` lists all members, with values that you can compare.
+- **Private entries:** without `includeLocalOnly: true`, a row that only a private address, job or company fits
+  answers like a row that nothing fits. A private membership doesn't count, and `missing` means what it means in the report.
+- **An older Signals:** 0.2.47 and older don't have this tool.
 
 **Lists by tags** (#864). Which companies of a niche are checked and don't have the tag `contacted`? One call of
 `query_orgs`:

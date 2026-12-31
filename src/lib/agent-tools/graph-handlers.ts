@@ -41,6 +41,7 @@ import { and, eq } from "drizzle-orm";
 import { listOrgIdentities, upsertOrgIdentity } from "@/lib/db/queries/org-identities";
 import { getLaunchById, listLaunches, toLaunchVariantSummary, upsertLaunch } from "@/lib/db/queries/launches";
 import { fillPrivateNicheByName, listNiches, upsertNiche } from "@/lib/db/queries/niches";
+import { reconcileRoster } from "@/lib/agent-tools/niche-roster";
 import { exportNicheMembers } from "@/lib/niches/niche-export";
 import { countNicheMembers, giveWay, readNicheCompanies, reportNiche } from "@/lib/niches/niche-report";
 import { UNTRUSTED_TEXT_NOTICE } from "@/lib/runbook/research-brief";
@@ -85,6 +86,7 @@ import type {
   queryGraphSchema,
   queryLaunchesSchema,
   exportNicheMembersSchema,
+  queryCohortReconciliationSchema,
   queryNicheReportSchema,
   queryNichesSchema,
   queryOrgsSchema,
@@ -196,6 +198,11 @@ export async function handleQueryNicheReport({ nicheId, includeLocalOnly }: z.in
     evidenceNote: NOT_RECORDED_NOTE,
     ...(includeLocalOnly ? {} : { note: PRIVATE_NICHE_NOTE }),
   };
+}
+
+/** A list of people and companies against the members of a niche (#748). A row that only private entries fit answers like an unknown one. */
+export async function handleQueryCohortReconciliation(input: z.infer<typeof queryCohortReconciliationSchema>) {
+  return { ...(await reconcileRoster(input)), ...(input.includeLocalOnly ? {} : { note: PRIVATE_NICHE_NOTE }) };
 }
 
 /** The members of a niche, to compare two exports (#748). */

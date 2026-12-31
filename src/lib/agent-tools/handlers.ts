@@ -104,7 +104,7 @@ import { validateChannelSync } from "@/lib/db/queries/contact-channel-writes";
 import { listContactChannels } from "@/lib/db/queries/contact-channels";
 import { validateEmploymentSync } from "@/lib/db/queries/contact-employment-writes";
 import {
-  contactsWithChannel, createCardMatcher, createMergedNames, holdersOfSharedId, isGmailAddress, personAt, plannedContact, sharedAccountId, type KnownContact, type MergedNames,
+  contactsWithChannel, createCardMatcher, createMergedNames, holdersOfSharedId, isGmailAddress, personAt, plannedContact, sharedAccountId, type ContactsByHandle, type KnownContact, type MergedNames,
 } from "@/lib/platforms/gmail/find-known-contact";
 import { fullNameOf, hasRealName, isSameName, namesFit, type PersonName } from "@/lib/platforms/gmail/same-person";
 import { takeNameOf, withNameOf } from "@/lib/platforms/gmail/update-known-contact";
@@ -577,12 +577,15 @@ type SentPerson = NonNullable<z.infer<typeof resolvePlatformClaimSchema>["person
 
 /**
  * Whom `create_contact` would find at these addresses by the name; with `sharedOnly`, without those who have it only as a private one.
- * Only reads. A handle has no index, so each address goes through the "gmail" accounts. Whoever asks for many people gives the same `merged` each time, because that goes through all contacts once.
+ * Only reads. Whoever asks for many people reads `merged` and `byHandle` once for all of them: each goes through all contacts or "gmail" accounts.
  */
-export function findPersonAt({ name, planned }: SentPerson, addresses: Iterable<string>, sharedOnly: boolean, merged: MergedNames = createMergedNames()) {
+export function findPersonAt(
+  { name, planned }: SentPerson, addresses: Iterable<string>, sharedOnly: boolean,
+  { merged = createMergedNames(), byHandle }: { merged?: MergedNames; byHandle?: ContactsByHandle } = {},
+) {
   let several: string[] = [];
   for (const address of addresses) {
-    const { contact, fitting } = findNameAtAddress({ name: fullNameOf({ name }) || name }, peopleAt(address, planned, merged), { sharedOnly, merged });
+    const { contact, fitting } = findNameAtAddress({ name: fullNameOf({ name }) || name }, peopleAt(address, planned, { merged, byHandle }), { sharedOnly, merged });
     if (contact) return { found: "contact", contactIds: [contact.id] };
     if (several.length === 0) several = fitting.map(({ id }) => id);
   }
@@ -967,7 +970,7 @@ function plannedPeople(planned: NonNullable<SentPerson["planned"]>, otherNames: 
 type AtAddress = { email: string; holders: KnownContact[]; listed: (found: ContactDTO[]) => ContactDTO[]; asPlanned: (contact: ContactDTO) => ContactDTO };
 
 /** Who has a "gmail" account with the address, or with a handle that is none, and everybody in `planned`, for a preview. */
-function peopleAt(email: string, planned: SentPerson["planned"] = [], merged?: MergedNames): AtAddress {
+function peopleAt(email: string, planned: SentPerson["planned"] = [], { merged, byHandle }: { merged?: MergedNames; byHandle?: ContactsByHandle } = {}): AtAddress {
   // Hundreds of people can have the address, so everybody there is looked at, and not only the newest. That includes contacts that
   // aren't people (platform actors), which the list leaves out.
   const people = new Map(plannedPeople(planned, createCardMatcher(merged).otherNames).map((one) => [one.id, one]));
@@ -975,7 +978,7 @@ function peopleAt(email: string, planned: SentPerson["planned"] = [], merged?: M
   const stored = (found: ContactDTO[]) => (found.length > 0 ? listContacts({ ids: found.map(({ id }) => id), pageSize: found.length }).data.map(asPlanned) : []);
   const isNew = new Set(planned.flatMap(({ id, name: sent }) => (sent === undefined ? [] : [id])));
   const listed = (found: ContactDTO[]) => [...found.filter(({ id }) => isNew.has(id)), ...stored(found.filter(({ id }) => !isNew.has(id)))];
-  return { email, holders: [...holdersOfSharedId(email), ...people.values()], listed, asPlanned };
+  return { email, holders: [...holdersOfSharedId(email, byHandle), ...people.values()], listed, asPlanned };
 }
 
 /** The contact at this address whose name fits, by the same rule as for an imported card, or everybody who fits when nobody is clearly the one. */

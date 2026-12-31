@@ -101,14 +101,29 @@ function rememberedByAddress(id: string): ContactIdentity[] {
   return withAt ? [...found, withAt] : found;
 }
 
+export type ContactsByHandle = Map<string, string[]>;
+
+/** Who has a "gmail" account with one of these addresses as its handle. That goes through all these accounts, so ask for many addresses at once. */
+export function contactsByGmailHandle(addresses: string[]): ContactsByHandle {
+  const found: ContactsByHandle = new Map();
+  const sent = addresses.filter(isGmailAddress);
+  if (sent.length === 0) return found;
+  const isSent = sql`${contactIdentities.platformHandle} IN (SELECT value FROM json_each(${JSON.stringify(sent)}))`;
+  for (const { contactId, handle } of db.select({ contactId: contactIdentities.contactId, handle: sql<string>`${contactIdentities.platformHandle}` })
+    .from(contactIdentities).where(and(eq(contactIdentities.platform, "gmail"), isSent)).all()) {
+    const holders = found.get(handle);
+    if (holders) holders.push(contactId);
+    else found.set(handle, [contactId]);
+  }
+  return found;
+}
+
 /**
  * Everybody who has an account with this address, or this handle, as its id, archived contacts included. An address also counts
  * when it is the handle next to an id of its own, such as Google's.
  */
-export function holdersOfSharedId(id: string): KnownContact[] {
-  const isHandle = and(eq(contactIdentities.platform, "gmail"), eq(contactIdentities.platformHandle, id));
-  const byHandle = isGmailAddress(id) ? db.select().from(contactIdentities).where(isHandle).all() : [];
-  return getContactsByIds([...new Set([...rememberedByAddress(id), ...byHandle].map((one) => one.contactId))]);
+export function holdersOfSharedId(id: string, byHandle = contactsByGmailHandle([id])): KnownContact[] {
+  return getContactsByIds([...new Set([...rememberedByAddress(id).map((one) => one.contactId), ...(byHandle.get(id) ?? [])])]);
 }
 
 /** Somebody whom a previewed import will create, as far as the names are compared: with the first and last name that it will store. */

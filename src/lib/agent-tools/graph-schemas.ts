@@ -66,6 +66,27 @@ export const queryNicheReportSchema = z.object({
   includeLocalOnly: privateFlag("Include a private niche, and private memberships, companies, jobs and email addresses. Default false."),
 }).strict();
 
+const rosterText = z.string().max(500).nullish();
+const rosterRowSchema = z.object({
+  kind: z.string().max(500).describe("contact or org. A row with any other text answers as invalid."),
+  key: rosterText.describe("Any text of yours, such as the line of the file. The answer to the row repeats it."),
+  contactId: rosterText,
+  orgId: rosterText,
+  name: rosterText.describe("The person's or the company's name."),
+  email: rosterText.describe("A person's address. It counts only together with the name, because several people can share one."),
+  company: rosterText.describe("The person's current company. It counts only together with the name."),
+  platform: rosterText.describe("The platform of the person's account, with platformUserId or platformHandle as create_contact takes them."),
+  platformUserId: rosterText,
+  platformHandle: rosterText,
+  domain: rosterText.describe("The company's web domain."),
+}).strict();
+
+export const queryCohortReconciliationSchema = z.object({
+  nicheId: z.string().min(1),
+  rows: z.array(rosterRowSchema).min(1).max(500).describe("People and companies, at most 500 in a call. For more, send the next ones in the next call and add up the counts."),
+  includeLocalOnly: privateFlag("Compare with private entries, too: a private niche, and private memberships, companies, jobs and email addresses. Default false."),
+}).strict();
+
 export const getOrgSchema = z
   .object({
     orgId: z.string().min(1).optional(),

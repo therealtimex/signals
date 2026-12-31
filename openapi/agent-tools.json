@@ -5721,6 +5721,118 @@
                     "type": "object",
                     "properties": {
                       "tool": {
+                        "const": "query_cohort_reconciliation"
+                      },
+                      "input": {
+                        "type": "object",
+                        "properties": {
+                          "nicheId": {
+                            "type": "string"
+                          },
+                          "rows": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "description": "contact or org. A row with any other text answers as invalid."
+                                },
+                                "key": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "description": "Any text of yours, such as the line of the file. The answer to the row repeats it."
+                                },
+                                "contactId": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "orgId": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "name": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "description": "The person's or the company's name."
+                                },
+                                "email": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "description": "A person's address. It counts only together with the name, because several people can share one."
+                                },
+                                "company": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "description": "The person's current company. It counts only together with the name."
+                                },
+                                "platform": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "description": "The platform of the person's account, with platformUserId or platformHandle as create_contact takes them."
+                                },
+                                "platformUserId": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "platformHandle": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "domain": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "description": "The company's web domain."
+                                }
+                              },
+                              "required": [
+                                "kind"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "description": "People and companies, at most 500 in a call. For more, send the next ones in the next call and add up the counts."
+                          },
+                          "includeLocalOnly": {
+                            "type": "boolean",
+                            "description": "Compare with private entries, too: a private niche, and private memberships, companies, jobs and email addresses. Default false."
+                          }
+                        },
+                        "required": [
+                          "nicheId",
+                          "rows"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "tool"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "tool": {
                         "const": "export_niche_members"
                       },
                       "input": {
@@ -7530,6 +7642,7 @@
                       "log_seen_post",
                       "query_niches",
                       "query_niche_report",
+                      "query_cohort_reconciliation",
                       "export_niche_members",
                       "upsert_niche",
                       "upsert_event",
@@ -7707,6 +7820,6 @@
   ],
   "x-signals-agent-tools": {
     "manifestVersion": "1",
-    "toolCount": 119
+    "toolCount": 120
   }
 }

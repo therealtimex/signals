@@ -50,6 +50,7 @@ import {
   logSeenPostSchema,
   queryGraphSchema,
   exportNicheMembersSchema,
+  queryCohortReconciliationSchema,
   queryNicheReportSchema,
   queryNichesSchema,
   queryOrgsSchema,
@@ -139,6 +140,7 @@ import {
   handleQueryGraph,
   handleQueryLaunches,
   handleExportNicheMembers,
+  handleQueryCohortReconciliation,
   handleQueryNicheReport,
   handleQueryNiches,
   handleQueryOrgIdentities,
@@ -1055,6 +1057,15 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
     schema: queryNicheReportSchema,
     parameters: zodToParameters(queryNicheReportSchema),
     execute: handleQueryNicheReport,
+  },
+  query_cohort_reconciliation: {
+    name: "query_cohort_reconciliation",
+    description:
+      "Compare a list of people and companies, such as the rows of an import, with the members of a niche. Writes nothing. Each row answers with outcome: member, not_member (in Signals, but no member that query_niche_report counts), several (contactIds or orgIds: more than one fits, or one without a clear name), not_found (possibleDuplicates: people with only the same name, or with its words in another order at the same company) or invalid (problem says why). One that is found has contactId or orgId, name, foundBy and missing. People are found as create_contact finds them: by account, by email address with a name that fits, or by name and current company. An address or a name alone finds nobody. But a name that names nobody, such as the address itself or \"Unknown\", fits everybody at the address, and a contact that has only such a name fits every row with its address: compare the name. Companies are found by orgId, by domain, or by name as create_org compares it. counts counts rows, so two rows of one person count twice. At most 500 rows in a call. A row that only private entries fit answers like an unknown one without includeLocalOnly.",
+    category: "graph",
+    schema: queryCohortReconciliationSchema,
+    parameters: zodToParameters(queryCohortReconciliationSchema),
+    execute: handleQueryCohortReconciliation,
   },
   export_niche_members: {
     name: "export_niche_members",
