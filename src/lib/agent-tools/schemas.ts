@@ -115,12 +115,18 @@ const personAtAddress = (what: string) =>
 const PLANNED_PEOPLE =
   "planned is for a preview: people who will have the address by then, {id, name} for a new one and {id} for a contact. takes lists the persons, {name, byAddress}, whose name the contact will have been given with enrich_contact by then.";
 
+/** The `search` of a list: contacts, companies, launches, niches and events. */
+export const listSearch = (where: string) =>
+  z.string().optional().describe(
+    `Part of ${where}. Upper and lower case and accents normally don't count ("nguyen" finds "Nguyễn", and the other way round), nor do spaces outside. %, _ and \\ are ordinary characters. Only spaces: no filter.`,
+  );
+
 /** A filter by tags in query_contacts and query_orgs. */
 export const tagFilter = (description: string) =>
   z.array(z.string().trim().min(1).max(CONTACT_TAG_MAX_LENGTH)).min(1).max(20).optional().describe(description);
 
 export const queryContactsSchema = z.object({
-  search: z.string().optional(),
+  search: listSearch("a name, an email address, an account (handle, user ID, displayed name or headline), a job title or the name of a current company; private addresses and jobs only with includeLocalOnly"),
   email: z.string().min(1).optional(),
   person: personAtAddress(
     `With email: who of the people with this address has a name that fits, as create_contact compares it. Whoever has it only as a private address is left out, unless includeLocalOnly is true. The response's person is {isAccount: false, found: "contact" | "several" | "none", contactIds}. With contactId instead: which name enrich_contact would give this contact for the same person. The response's person is then {takesName: {name, nameKey, emails, handles} | null}, with the addresses at which others are compared with that name. ${PLANNED_PEOPLE}`,
