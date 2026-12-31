@@ -10,7 +10,7 @@ import type { PublicSourceTransport } from "@/lib/workflows/snowball-sources/pub
 import { upsertPublicSnowballSource } from "@/lib/workflows/snowball-sources/repository";
 import { prepareNetworkSnowballSource, previewSnowballSource } from "@/lib/workflows/snowball-sources/service";
 import { resetCoreTables } from "@/test/db";
-import { htmlResponse } from "@/test/x-post-pages";
+import { EMPTY_X_PAGE, htmlResponse } from "@/test/x-post-pages";
 import { redirectTransport } from "@/test/x-post-redirect";
 
 const SENTENCE = "Signals reads sources without signing in, and this link led to a sign-in page.";
@@ -53,6 +53,11 @@ describe("#921 a source that ends at a sign-in page", () => {
     ["https://www.linkedin.com/company/recaptcha-example", "https://www.linkedin.com/authwall?returnTo=%2Fcompany%2Frecaptcha-example"],
     ["https://www.linkedin.com/in/ada-example", "https://www.linkedin.com/reg/join"],
     ["https://x.com/example", "https://x.com/account/access"],
+    ["https://www.linkedin.com/company/example", "https://www.linkedin.com/start/join"],
+    ["https://www.linkedin.com/company/example", "https://www.linkedin.com/learning-login/"],
+    ["https://www.linkedin.com/company/example", "https://www.linkedin.com/sales/login"],
+    ["https://www.facebook.com/example", "https://www.facebook.com/signup"],
+    ["https://www.facebook.com/example", "https://www.facebook.com/reg/"],
     ["https://www.facebook.com/example", "https://www.facebook.com/r.php"],
     ["https://docs.example/plan", "https://accounts.google.com/v3/signin/identifier"],
   ])("isn't stored when %s leads to %s", async (seedUrl, to) => {
@@ -79,6 +84,15 @@ describe("#921 a source that ends at a sign-in page", () => {
     ["https://www.facebook.com/example", "Log into Facebook"],
     ["https://www.facebook.com/example", "Facebook – log in or sign up"],
     ["https://vi-vn.facebook.com/example", "Đăng nhập Facebook"],
+    ["https://web.facebook.com/example", "Log into Facebook"],
+    ["https://mbasic.facebook.com/example", "Log into Facebook"],
+    // Other words of an address that only run together to such a word.
+    ["https://www.linkedin.com/company/design-institute", "Sign Up | LinkedIn"],
+    ["https://www.linkedin.com/company/backlog-inc", "Sign Up | LinkedIn"],
+    ["https://www.linkedin.com/company/example-sign-inc", "Sign Up | LinkedIn"],
+    ["https://www.linkedin.com/company/signing-example", "Sign Up | LinkedIn"],
+    ["https://www.linkedin.com/company/joinery-example", "Sign Up | LinkedIn"],
+    ["https://www.facebook.com/design.updates", "Log into Facebook"],
     ["https://www.linkedin.com/company/example", "Đăng nhập hoặc đăng ký | LinkedIn".normalize("NFD")],
   ])("is recognised by its title where the address says nothing: %s, %s", async (seedUrl, title) => {
     const { result } = await prepare(seedUrl, answer(page(title)));
@@ -108,15 +122,46 @@ describe("#921 a source that ends at a sign-in page", () => {
     ["a page with only such a name", "https://www.facebook.com/example", "Sign Up", ""],
     ["the documentation of a product", "https://developers.facebook.com/docs/example", "Facebook Login", ""],
     ["an article with an author the reader doesn't find", "https://www.linkedin.com/pulse/how-sign-in-linkedin-ada-example", "Sign in to LinkedIn", '<meta name="author" content="Ada Example">'],
-    ["a page named only after the platform", "https://www.facebook.com/example", "Facebook", ""],
+    ["a page titled only after the platform that has a text", "https://www.facebook.com/example", "Facebook", ""],
+    ["a company whose name has the words apart", "https://www.linkedin.com/company/sign-in-example", "Sign In | LinkedIn", ""],
+    ["a page titled after another platform", "https://www.facebook.com/events/921", "Join X", ""],
+    ["a company with another platform's name in its own", "https://www.linkedin.com/company/921", "Login X | LinkedIn", ""],
   ])("still stores %s", async (_name, seedUrl, title, more) => {
     const { result } = await prepare(seedUrl, answer(page(title, more)));
     expect(result).toMatchObject({ partial: false, errors: [] });
     expect(stored()).toEqual([expect.objectContaining({ title })]);
   });
 
-  it("keeps what was read well before", async () => {
-    const seedUrl = "https://www.linkedin.com/company/example";
+  const empty = (title: string) => `<html><head><title>${title}</title></head><body><a href="/help">Help</a></body></html>`;
+
+  it.each([
+    ["https://x.com/example", EMPTY_X_PAGE],
+    ["https://www.facebook.com/example", empty("Facebook")],
+    ["https://www.linkedin.com/company/example", empty("LinkedIn")],
+  ])("isn't stored either when the page has only the platform's name: %s", async (seedUrl, body) => {
+    await prepare(seedUrl, answer(page("Example Works")));
+    const before = stored();
+    const { result } = await prepare(seedUrl, answer(body));
+    const sentence = "Signals reads sources without signing in, and this link showed only the name of the site.";
+    expect(result).toMatchObject({ publicSource: null, contentItemIds: [], partial: true, errors: [sentence] });
+    expect(stored()).toEqual(before);
+    expect(await previewSnowballSource({ seedUrl, transport: answer(body) })).toMatchObject({
+      publicSource: null, errors: [`${sentence} Signals tries again at launch.`],
+    });
+    expect(formatWorkflowError(sentence)).toEqual({ title: sentence, category: "unknown" });
+  });
+
+  it.each([
+    ["the name of another platform", "https://www.facebook.com/example", "X"],
+    ["another title", "https://x.com/example", "Example"],
+    ["such a title on another site", "https://news.example/921", "X"],
+  ])("still stores a page without a text that has %s", async (_name, seedUrl, title) => {
+    await prepare(seedUrl, answer(empty(title)));
+    expect(stored()).toEqual([expect.objectContaining({ title })]);
+  });
+
+  it.each(["example", "design-institute"])("keeps what was read well before for /company/%s", async (company) => {
+    const seedUrl = `https://www.linkedin.com/company/${company}`;
     await prepare(seedUrl, answer(page("Example Works", '<meta name="description" content="We build rockets.">')));
     const before = stored();
     expect(before).toEqual([expect.objectContaining({ title: "Example Works" })]);
