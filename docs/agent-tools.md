@@ -2170,6 +2170,46 @@ run first. Repeating the command starts no follow-on workflow a second time.
 The npm package `@realtimex/signals-pp-cli` 0.2.38, which the launcher falls back to, doesn't have this
 command. Run briefs therefore keep naming the tool, which works everywhere.
 
+### A niche as a CSV file
+
+The CLI that ships with every Signals after version 0.2.47 writes the members of a niche to a file for a spreadsheet:
+
+```bash
+SIGNALS_BASE_URL="http://127.0.0.1:{port}" bash .claude/skills/realtimex-signals/scripts/run-signals-pp-cli.sh \
+  niche export --file tea-fair.csv -- <nicheId>
+```
+
+It asks `export_niche_members` page by page and writes one row for each person and company, people first. A company is there
+when it is a member or when a member has a current job there that is stored in Signals; `inNiche` says which. The ID goes
+last, after `--`, because it can start with a dash. The answer has the `file`, the `name` and the `status` of the niche, and
+how many `contacts` and `companies` are in it.
+
+- **To compare two exports, use the JSON of the tool,** not this file. Here several values of one cell are joined with `; `,
+  and `currentJob.startedAt` is a day in UTC. Left out are the `id`, `profileUrl` and `provenance` of each account, its
+  `platformUserId` when it has a handle, `currentJob.id`, `membership.edgeId` and the private values. A spreadsheet can
+  shorten a long ID that is only digits: import that column as text.
+- **Formulas:** a `'` stands before each `=`, `+`, `-` or `@` with which a spreadsheet could start a formula, also behind
+  spaces, a semicolon, a tab or a line break, and in IDs and handles: the ID `-a1` is `'-a1` there. Numbers stay numbers. Open the
+  file with commas between the cells and `"` around texts: with another separator, such as a space, a text can still start a
+  formula.
+- **The file** is UTF-8 with a byte-order mark and commas between the cells. A file with this name isn't replaced, unless you
+  add `--overwrite`. On Linux and macOS only you can read the new file, also when the old one was open to others. A link is
+  replaced, and the file it points to stays as it is. A drive without file permissions and hard links, such as a USB stick
+  with FAT, can show the file to others, and there a file that gets this name in the last moment is replaced.
+- **Until all rows are in it,** the file has another name in the same folder, `.niche-export-….csv`. The command removes it
+  when it fails or is stopped, for example with Ctrl-C. After a forced kill or a power cut it can stay, with names of people
+  in it: delete it then.
+- **Don't import this file.** An import that accepts it takes each company for a person, and `import contacts` without
+  `--dedupe` can add tags to people who are there, also with a `'` in front. For another Signals, build the rows of
+  `import contacts` from the JSON.
+- **Private entries** are left out, and a private niche is answered like an unknown one, with exit code 3. The command has no
+  option for them. But a Gmail account, a name, a tag, a job title, or the source or the properties of a membership can hold
+  an email address: look at all of them before you pass the file on.
+- **A change during the export** can be in one part and not in the other, as with the tool.
+- `--dry-run` shows the first request and doesn't send it, and writes no file.
+
+The npm package `@realtimex/signals-pp-cli` 0.2.38, which the launcher falls back to, doesn't have this command.
+
 ### Direct API
 
 1. Configure the Signals Local App in RTX (see [local-app.md](./local-app.md)).

@@ -39,6 +39,7 @@ const SUBCOMMANDS: Record<string, readonly string[] | null> = {
   reconcile: null,
   "agent-tools": ["list", "invoke"],
   import: ["contacts"],
+  niche: ["export"],
   targets: ["list", "show", "prepare", "release"],
   workflows: ["complete"],
 };

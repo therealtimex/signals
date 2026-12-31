@@ -349,6 +349,8 @@ To store a field only with evidence, name it and give the page that shows it:
    and one from after show which of the values in it changed: compare by `kind` and `id`. Use the same `includeLocalOnly` for both, and export
    again when somebody changed something in the niche during the export. A difference only in an account's
    `provenance.observedAt` can come from a repeated import.
+   For a person's spreadsheet: `bash <skill>/scripts/run-signals-pp-cli.sh niche export --file <file> -- <nicheId>`,
+   without private entries. Compare exports by the JSON, never by this file, and don't import it.
 
 **Is everybody of the list in the niche?** After an import, send its rows to `query_cohort_reconciliation`, at most 500 in a
 call, and add up `counts`:
