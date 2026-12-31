@@ -1,7 +1,7 @@
 "use client";
 
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
-import { axisLabel } from "@/components/charts/axis-label";
+import { axisLabel, barName, barNameWidth } from "@/components/charts/axis-label";
 import {
   Card,
   CardContent,
@@ -98,7 +98,8 @@ export function BarChartCard({
                 tickLine={false}
                 axisLine={false}
                 tickMargin={8}
-                width={80}
+                width={barNameWidth(data.map((row) => row[xAxisKey]))}
+                tickFormatter={barName}
               />
             ) : (
               <YAxis

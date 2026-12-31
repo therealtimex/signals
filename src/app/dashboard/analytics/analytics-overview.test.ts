@@ -134,6 +134,15 @@ describe("chart cards", () => {
     expect(ticks(container, "xAxis")).toContain("4 s");
   });
 
+  it("shortens a long name of a lying bar in the middle and makes room for it", async () => {
+    await show(bars(["example-model-large-2026-10-22", "example-model-large-2026-06-20", "twenty-letters-name-"]
+      .map((name) => ({ name, value: 4 })), "vertical"));
+    expect(ticks(container, "yAxis")).toEqual(["example-mo…026-10-22", "example-mo…026-06-20", "twenty-letters-name-"]);
+    const left = (label: Element) => Number(label.getAttribute("x"));
+    const labels = [...container.querySelectorAll(".recharts-yAxis .recharts-cartesian-axis-tick-value")];
+    expect(labels.every((label) => left(label) >= 140)).toBe(true);
+  });
+
   it("gives each name of the legend the colour of its part", async () => {
     await show(createElement(DonutChartCard, { title: "Example", data: [{ name: "x", value: 1 }, { name: "gmail", value: 2 }] }));
     const colours = [...container.querySelectorAll<HTMLElement>("li > span")].map((mark) => mark.style.backgroundColor);
