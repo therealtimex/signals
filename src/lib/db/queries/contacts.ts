@@ -1,4 +1,4 @@
-import { eq, like, and, or, desc, asc, count, inArray, exists, sql, SQL, gte, lte, isNotNull } from "drizzle-orm";
+import { eq, and, or, desc, asc, count, inArray, exists, sql, SQL, gte, lte, isNotNull } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import {
@@ -58,6 +58,7 @@ import {
 } from "@/lib/db/creation-sources";
 import { defaultContactListVisibilityConditions } from "@/lib/db/contact-list-visibility";
 import { carriesNoTagOf, carriesTag, contactLacks, contactTagsSql, lacksPlatform, readableContactTagsSql, type ContactGap } from "@/lib/db/missing-values";
+import { hasNeedle, searchConditions } from "@/lib/db/search-fold";
 import { pageOffset } from "@/lib/pagination";
 
 export type { CreationProvenance, CreatedSourceDetailFilterError };
@@ -358,16 +359,13 @@ export function listContacts(opts?: {
     conditions.push(ids.length > 0 ? inArray(contacts.id, ids) : sql`0`);
   }
 
-  if (opts?.search) {
-    const pattern = `%${opts.search}%`;
-    const sharedJob = opts.sharedOnly
+  const searched = searchConditions(opts?.search, (needle) => {
+    const sharedJob = opts?.sharedOnly
       ? and(eq(contactEmployments.scope, "shared"), eq(orgs.scope, "shared"))
       : undefined;
-    conditions.push(
+    return (
       or(
-        like(contacts.name, pattern),
-        like(contacts.firstName, pattern),
-        like(contacts.lastName, pattern),
+        hasNeedle(needle, contacts.name, contacts.firstName, contacts.lastName),
         exists(
           db
             .select({ id: contactChannels.id })
@@ -376,8 +374,8 @@ export function listContacts(opts?: {
               and(
                 eq(contactChannels.contactId, contacts.id),
                 eq(contactChannels.channelType, "email"),
-                like(contactChannels.value, pattern),
-                opts.sharedOnly ? eq(contactChannels.scope, "shared") : undefined,
+                hasNeedle(needle, contactChannels.value),
+                opts?.sharedOnly ? eq(contactChannels.scope, "shared") : undefined,
               ),
             ),
         ),
@@ -388,11 +386,12 @@ export function listContacts(opts?: {
             .where(
               and(
                 eq(contactIdentities.contactId, contacts.id),
-                or(
-                  like(contactIdentities.platformHandle, pattern),
-                  like(contactIdentities.platformUserId, pattern),
-                  like(contactIdentities.displayName, pattern),
-                  like(contactIdentities.headline, pattern),
+                hasNeedle(
+                  needle,
+                  contactIdentities.platformHandle,
+                  contactIdentities.platformUserId,
+                  contactIdentities.displayName,
+                  contactIdentities.headline,
                 ),
               ),
             ),
@@ -405,7 +404,7 @@ export function listContacts(opts?: {
             .where(
               and(
                 eq(contactEmployments.contactId, contacts.id),
-                like(contactEmployments.title, pattern),
+                hasNeedle(needle, contactEmployments.title),
                 sharedJob,
               ),
             ),
@@ -420,14 +419,14 @@ export function listContacts(opts?: {
               and(
                 eq(contactEmployments.contactId, contacts.id),
                 eq(contactEmployments.isCurrent, true),
-                like(orgs.name, pattern),
+                hasNeedle(needle, orgs.name),
                 sharedJob,
               ),
             ),
         ),
-      )!,
+      )!
     );
-  }
+  });
   if (opts?.email) {
     // Exact match on the server-owned normalized dedup key, not substring `search`.
     // This is what makes email dedupe deterministic and, unlike the flat `email`
@@ -562,7 +561,12 @@ export function listContacts(opts?: {
   for (const gap of new Set(opts?.missing ?? [])) conditions.push(contactLacks(gap, opts?.sharedOnly));
   if (opts?.missingPlatform) conditions.push(lacksPlatform(opts.missingPlatform));
 
-  const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+  let whereClause = and(...conditions);
+  if (searched.length > 0) {
+    // The search reads many texts of each contact, so it runs once and not for the count and the page each.
+    const found = db.select({ id: contacts.id }).from(contacts).where(and(...conditions, ...searched)).all();
+    whereClause = sql`${contacts.id} IN (SELECT value FROM json_each(${JSON.stringify(found.map(({ id }) => id))}))`;
+  }
 
   const page = opts?.page ?? 1;
   const pageSize = opts?.pageSize ?? 25;

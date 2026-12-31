@@ -34,7 +34,7 @@ const sqlite = new Database(dbPath);
 sqlite.pragma("busy_timeout = 10000");
 enableWalJournalMode(sqlite);
 sqlite.pragma("foreign_keys = ON");
-// Unicode-aware case-insensitive search (`query_niches`), which SQLite's ASCII-only LIKE lacks.
+// The searches of the lists compare without case and accents, which SQLite can't do beyond ASCII.
 sqlite.function(SEARCH_FOLD_SQL_FUNCTION, { deterministic: true }, (value: unknown) =>
   typeof value === "string" ? foldForSearch(value) : value,
 );

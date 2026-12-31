@@ -14,14 +14,26 @@ describe("foldForSearch", () => {
     expect(foldForSearch("Hawaiʻi")).toBe("hawaii");
   });
 
-  it("still folds case beyond ASCII and composes decomposed input", () => {
-    expect(foldForSearch("CAFÉ")).toBe("café");
-    expect(foldForSearch("café")).toBe("café");
-    expect(foldForSearch("ĐINH")).toBe("đinh");
+  it("folds case and accents beyond ASCII, composed or not", () => {
+    for (const text of ["CAFÉ", "café", "cafe\u0301", "Cafe"]) expect(foldForSearch(text)).toBe("cafe");
+    for (const text of ["ĐINH", "đinh", "Dinh"]) expect(foldForSearch(text)).toBe("dinh");
+    for (const text of ["Nguyễn", "NGUYỄN", "Nguyễn".normalize("NFD")]) expect(foldForSearch(text)).toBe("nguyen");
   });
 
-  it("leaves the dotless ı alone", () => {
-    expect(foldForSearch("Işık")).toBe("işık");
+  it("folds the letters that have no accent to drop, as the name keys do", () => {
+    expect(foldForSearch("Işık Øst Weiß Łódź Æsir")).toBe("isik ost weiss lodz aesir");
+  });
+
+  it("writes a Σ in one way, also at the end of a word", () => {
+    expect(foldForSearch("ΟΔΥΣΣΕΥΣ")).toBe("οδυσσευσ");
+    expect(foldForSearch("Οδυσσεύς")).toBe("οδυσσευσ");
+  });
+
+  it("composes again what isn't an accent", () => {
+    for (const text of ["각", "ぎ", "ก่า", "آ"]) {
+      expect(foldForSearch(text)).toBe(text);
+      expect(foldForSearch(text.normalize("NFD"))).toBe(text);
+    }
   });
 });
 
@@ -32,7 +44,13 @@ describe("foldSearchNeedle", () => {
     }
   });
 
-  it("is the folded search otherwise", () => {
+  it("is null for a search of only accents, and for one that folds to a space", () => {
+    for (const search of ["\u0301", "\u00b4", " \u00a8 "]) expect(foldSearchNeedle(search), JSON.stringify(search)).toBeNull();
+  });
+
+  it("is the folded search otherwise, without spaces outside", () => {
+    expect(foldSearchNeedle("  Café Nova ")).toBe("cafe nova");
+    expect(foldSearchNeedle("\u00b4Nova")).toBe("nova");
     expect(foldSearchNeedle("Hawaiʻi")).toBe("hawaii");
     expect(foldSearchNeedle("ʻa")).toBe("a");
   });

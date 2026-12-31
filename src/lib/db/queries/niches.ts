@@ -4,14 +4,9 @@ import { db } from "@/lib/db/client";
 import { niches } from "@/lib/db/schema";
 import { nicheSlugFromName } from "@/lib/db/niche-slug";
 import { fillPrivateEntry } from "@/lib/db/queries/private-entries";
-import { foldSearchNeedle, SEARCH_FOLD_SQL_FUNCTION } from "@/lib/db/search-fold";
+import { hasNeedle, searchConditions } from "@/lib/db/search-fold";
 import type { Niche, PaginatedResult } from "@/lib/db/types";
 import { pageOffset } from "@/lib/pagination";
-
-/** Escape `\`, `%` and `_` so a literal can sit inside a `LIKE … ESCAPE '\'` pattern. */
-function escapeLikePattern(value: string): string {
-  return value.replace(/[\\%_]/g, (char) => `\\${char}`);
-}
 
 export function listNiches(opts?: {
   id?: string;
@@ -34,26 +29,8 @@ export function listNiches(opts?: {
   if (opts?.status) {
     conditions.push(eq(niches.status, opts.status));
   }
-  const search = opts?.search?.trim();
-  if (search) {
-    // The name, or the slug a caller may know the niche by (#583). `search` is a literal
-    // substring: `%`, `_` and the escape character are escaped, so they match only themselves.
-    // Both sides are folded (`foldForSearch`), because SQLite's LIKE folds only ASCII. A search
-    // that folds to blank (only ʻokina) matches nothing, not every niche.
-    const needle = foldSearchNeedle(search);
-    if (needle === null) {
-      conditions.push(sql`0`);
-    } else {
-      const pattern = `%${escapeLikePattern(needle)}%`;
-      const fold = sql.raw(SEARCH_FOLD_SQL_FUNCTION);
-      conditions.push(
-        or(
-          sql`${fold}(${niches.name}) LIKE ${pattern} ESCAPE '\\'`,
-          sql`${fold}(${niches.slug}) LIKE ${pattern} ESCAPE '\\'`,
-        )!,
-      );
-    }
-  }
+  // The name, or the slug a caller may know the niche by (#583).
+  conditions.push(...searchConditions(opts?.search, (needle) => hasNeedle(needle, niches.name, niches.slug)));
 
   const where = conditions.length ? and(...conditions) : undefined;
   const total = db.select({ value: count() }).from(niches).where(where).get()?.value ?? 0;

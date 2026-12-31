@@ -11,7 +11,7 @@ export default async function LaunchesPage({
 }: {
   searchParams: Promise<{
     status?: string;
-    search?: string;
+    search?: string | string[];
     page?: string;
     includeLocalOnly?: string;
     audienceNiche?: string | string[];
@@ -19,6 +19,8 @@ export default async function LaunchesPage({
 }) {
   const params = await searchParams;
   const { page: asked } = parsePaginationParams(params);
+  // A repeated search arrives as a list: the first one counts, as on the Events page.
+  const search = [params.search].flat()[0];
   const pageSize = 20;
   const includeLocalOnly = params.includeLocalOnly === "true";
   const status = LAUNCH_STATUSES.includes(
@@ -29,7 +31,7 @@ export default async function LaunchesPage({
 
   const unfiltered = listLaunches({ page: 1, pageSize: 1, includeLocalOnly: true });
   const { page, data, total } = pageOrLast(asked, pageSize, (page) => listLaunches({
-    search: params.search,
+    search,
     status,
     page,
     pageSize,
@@ -62,7 +64,7 @@ export default async function LaunchesPage({
         page={page}
         pageSize={pageSize}
         currentStatus={params.status}
-        currentSearch={params.search}
+        currentSearch={search}
         includeLocalOnly={includeLocalOnly}
         hasAnyLaunches={unfiltered.total > 0}
       />
