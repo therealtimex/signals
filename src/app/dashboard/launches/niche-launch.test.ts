@@ -343,6 +343,15 @@ describe("a launch for a niche of the Explore map", () => {
     expect(container.textContent).not.toContain("any more");
   });
 
+  it("searches by the first of a repeated search", async () => {
+    upsertLaunch({ name: "Autumn sample" });
+    upsertLaunch({ name: "Winter sample" });
+    await show(await LaunchesPage({ searchParams: Promise.resolve({ search: ["autumn", "winter"] }) }));
+    expect(container.textContent).toContain("Autumn sample");
+    expect(container.textContent).not.toContain("Winter sample");
+    expect(container.querySelector<HTMLInputElement>("form input")!.value).toBe("autumn");
+  });
+
   it("drops the niche from the address with a search, a filter, a page or a new launch", async () => {
     for (let i = 0; i < 21; i++) upsertLaunch({ name: `Launch ${i}` });
     await openFor("no-such-niche");
