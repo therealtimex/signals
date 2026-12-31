@@ -220,21 +220,21 @@ describe("the names below standing bars", () => {
       title: "Example", xAxisKey: "name", data: names.map((name) => ({ name, value: 3 })),
       dataKeys: [{ key: "value", label: "Value", color: "var(--chart-1)" }],
     })));
-    return { labels: ticks(container, "xAxis"), slanted: container.querySelector(".recharts-xAxis text[transform]") !== null };
+    return { labels: ticks(container, "xAxis"), angle: container.querySelector(".recharts-xAxis text[transform]")?.getAttribute("transform")?.match(/rotate\((-\d+)/)?.[1] };
   }
 
   it("are all there on a small phone", () => {
     const scores = ["0-20", "21-40", "41-60", "61-80", "81-100"];
-    expect(draw(scores)).toEqual({ labels: scores, slanted: false });
+    expect(draw(scores)).toEqual({ labels: scores, angle: "-35" });
     const types = ["agent", "enrich", "prune", "search", "sequence", "sync"];
-    expect(draw(types)).toEqual({ labels: types, slanted: true });
-    expect(draw(["agent", "sequence"])).toEqual({ labels: ["agent", "sequence"], slanted: true });
+    expect(draw(types)).toEqual({ labels: types, angle: "-60" });
+    expect(draw(["agent", "sequence"])).toEqual({ labels: ["agent", "sequence"], angle: "-60" });
   });
 
   it("are left out where they are days or weeks in a row", () => {
     const days = Array.from({ length: 30 }, (_, i) => `2026-12-${String(i + 1).padStart(2, "0")}`);
     const shown = draw(days);
-    expect(shown.slanted).toBe(false);
+    expect(shown.angle).toBeUndefined();
     expect(shown.labels.length).toBeGreaterThan(1);
     expect(shown.labels.length).toBeLessThan(10);
     expect(draw(Array.from({ length: 13 }, (_, i) => `2026-W${i + 10}`)).labels.length).toBeLessThan(6);

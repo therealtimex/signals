@@ -49,15 +49,17 @@ export function barNameWidth(names: string[]): number {
 }
 
 /**
- * How to label standing bars. Days or weeks in a row may lose labels where they don't fit, names may not:
- * a few short ones fit side by side in the narrowest card, the others are slanted.
+ * How to label standing bars. Days or weeks in a row may lose labels where they don't fit, names may not.
+ * They are slanted, because a narrow card has less room for a bar than for its name, and more so when
+ * they are many or long.
  */
 export function standingBarAxis(values: unknown[]) {
   if (values.some((value) => /^\d{4}-/.test(String(value)))) return { tickFormatter: axisLabel };
   const name = barNames(values);
   const longest = Math.max(0, ...values.map((value) => textWidth(Array.from(name(value)))));
-  const labels = { tickFormatter: name, interval: 0, tick: { fontSize: 10 } };
-  return values.length <= 5 && longest <= 42
-    ? labels
-    : { ...labels, angle: -60, textAnchor: "end" as const, height: Math.round(longest * 0.75) + 20 };
+  const angle = values.length <= 5 && longest <= 42 ? -35 : -60;
+  return {
+    tickFormatter: name, interval: 0, tick: { fontSize: 10 }, angle, textAnchor: "end" as const,
+    height: Math.round(longest * 0.75) + 20,
+  };
 }
