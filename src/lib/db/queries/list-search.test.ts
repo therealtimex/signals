@@ -1,10 +1,10 @@
 /** The searches of the lists: contacts, companies, launches, niches and events (#932). */
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as getContacts } from "@/app/api/contacts/route";
 import { GET as getOrgs } from "@/app/api/orgs/route";
 import { NextRequest } from "next/server";
 import { invokeAgentTool } from "@/lib/agent-tools/invoke";
-import { db } from "@/lib/db/client";
+import { db, sqlite } from "@/lib/db/client";
 import { listContacts } from "@/lib/db/queries/contacts";
 import { listEvents } from "@/lib/db/queries/events";
 import { listLaunches } from "@/lib/db/queries/launches";
@@ -241,6 +241,14 @@ it("found contacts with the same time or score come by ID, each on one page", ()
     const pages = [1, 2, 3].flatMap((page) => listContacts({ search: "tie", sort, page, pageSize: 2 }).data.map(({ id }) => id));
     expect(pages, sort).toEqual(["a", "b", "c", "d", "e"]);
   }
+  // SQLite may read them by ID anyway, so the order is also looked up in the query.
+  const prepare = vi.spyOn(sqlite, "prepare");
+  listContacts({ search: "tie" });
+  listContacts({ search: "tie", sort: "enrichmentScore" });
+  const orders = prepare.mock.calls.flatMap(([text]) => text.match(/order by .* limit \?/) ?? []);
+  prepare.mockRestore();
+  expect(orders).toHaveLength(2);
+  for (const order of orders) expect(order).toMatch(/, "contacts"\."id" asc limit \?$/);
 });
 
 it("the own contact stays in front of an exact name", () => {
