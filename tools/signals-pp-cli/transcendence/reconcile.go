@@ -25,6 +25,10 @@ type reconcileSummary struct {
 	PossibleDuplicates int `json:"possibleDuplicates"`
 	// NamesNotCompared counts rows whose name an older Signals didn't compare (#766).
 	NamesNotCompared int `json:"namesNotCompared,omitempty"`
+	// NotesNotStored counts rows whose notes import wouldn't store (#119).
+	NotesNotStored int `json:"notesNotStored,omitempty"`
+	// Notes says what this preview couldn't find out.
+	Notes []string `json:"notes,omitempty"`
 	// IdentitiesRejected counts identities dropped as import would drop them (#569).
 	IdentitiesRejected int         `json:"identitiesRejected,omitempty"`
 	Rows               []rowReport `json:"rows"`
@@ -97,6 +101,7 @@ func newReconcileCmd(flags *rootFlags) *cobra.Command {
 			// Reconcile only reads, so its lookups always reach Signals, even with the
 			// global --dry-run.
 			c.DryRun = false
+			takesNotes := newNotesCheck(cmd, c, flags)
 			plan := newDryRunPlan()
 			invoke := plan.invoker(func(tool string, input map[string]any) (map[string]any, error) {
 				return invokeAgentTool(cmd, c, flags, tool, input)
@@ -118,7 +123,12 @@ func newReconcileCmd(flags *rootFlags) *cobra.Command {
 				// conflict across contacts).
 				action := plannedRowAction(match, allowPossibleDuplicates)
 				plan.record(index+1, row, match, action)
-				summary.Rows = append(summary.Rows, newRowReport(index+1, row, match, action))
+				report := newRowReport(index+1, row, match, action)
+				report.Notes = takesNotes.preview(row, action)
+				if report.Notes == rowNotesNotStored {
+					summary.NotesNotStored++
+				}
+				summary.Rows = append(summary.Rows, report)
 				summary.IdentitiesRejected += len(row.RejectedIdentities)
 				if match.NamesNotCompared {
 					summary.NamesNotCompared++
@@ -140,6 +150,7 @@ func newReconcileCmd(flags *rootFlags) *cobra.Command {
 				}
 			}
 
+			summary.Notes = takesNotes.addReason(summary.Notes)
 			payload, err := json.Marshal(summary)
 			if err != nil {
 				return err

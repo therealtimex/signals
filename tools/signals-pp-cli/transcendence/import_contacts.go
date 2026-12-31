@@ -149,6 +149,12 @@ type importContactsSummary struct {
 	// NamesNotCompared counts rows whose email address or "gmail" account an older Signals
 	// looked up without comparing the name (#766).
 	NamesNotCompared int `json:"namesNotCompared,omitempty"`
+	// NotesNotStored counts rows whose notes the contact doesn't get (#119); notesOnOlder are
+	// those that an older Signals leaves out.
+	NotesNotStored int `json:"notesNotStored,omitempty"`
+	notesOnOlder   int
+	// takesNotes tells a dry run whether enrich_contact takes notes.
+	takesNotes *notesCheck
 	// PossibleDuplicates counts rows whose name matches an existing contact when nothing else
 	// does (#582). They are a subset of Skipped unless --allow-possible-duplicates created them.
 	PossibleDuplicates int `json:"possibleDuplicates"`
@@ -305,6 +311,11 @@ identities adds to it; without them identities[0] is the primary. Each
 further identity is attached with upsert_contact_identity; one already held
 by another contact makes the row a conflict.
 
+notes are stored on a new contact. On one that is there they are added below
+the notes it has, once. A row's "notes" says stored or not_stored. Update
+Signals before you import a file with notes. No page of Signals shows notes,
+and get_contact doesn't return them.
+
 --niche <id> adds every created or matched contact to that niche
 (belongs_to_niche; rerunning is a no-op). A niche that does not exist stops
 the import before any row is written.
@@ -410,6 +421,14 @@ is used and a warning on stderr names the ignored header.`,
 
 				allowPossibleDuplicates: allowPossibleDuplicates,
 			}
+			if c.DryRun {
+				readClient, err := flags.newClient()
+				if err != nil {
+					return err
+				}
+				readClient.DryRun = false
+				summary.takesNotes = newNotesCheck(cmd, readClient, flags)
+			}
 			preflightFailed, terminalErr := runContactImportWithInvoker(
 				rows,
 				batchSize,
@@ -433,6 +452,14 @@ is used and a warning on stderr names the ignored header.`,
 					summary.NamesNotCompared,
 				))
 			}
+			if summary.notesOnOlder > 0 {
+				summary.Notes = append(summary.Notes, fmt.Sprintf(
+					"%d row(s) with notes for a contact that is there already: not stored; update Signals before you import a file with notes, then import this one again",
+					summary.notesOnOlder,
+				))
+			}
+
+			summary.Notes = summary.takesNotes.addReason(summary.Notes)
 
 			payload, err := json.Marshal(summary)
 			if err != nil {
@@ -1060,6 +1087,9 @@ func importRow(
 		summary.NamesNotCompared++
 	}
 	report := newRowReport(index, row, match, action)
+	if dryRun {
+		summary.addNotes(&report, summary.takesNotes.preview(row, action), true)
+	}
 	if summary.plan != nil {
 		summary.plan.record(index, row, match, action)
 	}
@@ -1097,6 +1127,9 @@ func importRow(
 		} else {
 			summary.Skipped++
 		}
+		if !dryRun {
+			summary.addNotes(&report, notesOfImportedRow(row, action, result.Notes), result.Notes == "")
+		}
 		if err := attachToNiche(contactID, summary, invoke); err != nil {
 			return fail(contactID, err)
 		}
@@ -1122,6 +1155,9 @@ func importRow(
 		}
 		if result.Enriched {
 			summary.Enriched++
+		}
+		if !dryRun {
+			summary.addNotes(&report, notesOfImportedRow(row, action, result.Notes), false)
 		}
 		if err := attachToNiche(contactID, summary, invoke); err != nil {
 			return fail(contactID, err)
@@ -1528,6 +1564,8 @@ func createContactFromRow(
 type existingContactEnrichmentResult struct {
 	Enriched          bool
 	IdentityCommitted bool
+	// Notes is what Signals said about the row's notes (notesInAnswer).
+	Notes string
 }
 
 func enrichExistingContact(
@@ -1644,10 +1682,12 @@ func enrichExistingContact(
 		enrichInput["person"] = match.Takes.person
 	}
 	if len(enrichInput) > 1 {
-		if _, err := invoke("enrich_contact", enrichInput); err != nil {
+		answer, err := invoke("enrich_contact", enrichInput)
+		if err != nil {
 			return result, err
 		}
 		result.Enriched = true
+		result.Notes = notesInAnswer(answer)
 	}
 	return result, nil
 }
