@@ -1,0 +1,140 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { db } from "@/lib/db/client";
+import { contentItems } from "@/lib/db/schema";
+import { createWorkflowRun, getWorkflowRun } from "@/lib/db/queries/workflows";
+import { formatWorkflowError } from "@/lib/workflows/format-error";
+import { readEventTraversalPolicy } from "@/lib/workflows/event-sources/policy";
+import type { PublicSourceTransport } from "@/lib/workflows/snowball-sources/public-fetch";
+import { prepareNetworkSnowballSource, previewSnowballSource } from "@/lib/workflows/snowball-sources/service";
+import { resetCoreTables } from "@/test/db";
+import { htmlResponse } from "@/test/x-post-pages";
+import { redirectTransport } from "@/test/x-post-redirect";
+
+const SENTENCE = "Signals reads sources without signing in, and this link led to a sign-in page.";
+const page = (title: string, more = "") =>
+  `<html><head><title>${title}</title>${more}</head><body><h1>Welcome</h1></body></html>`;
+
+async function prepare(seedUrl: string, transport: PublicSourceTransport) {
+  const run = createWorkflowRun({ workflowType: "search", status: "running", trigger: "template" });
+  const result = await prepareNetworkSnowballSource({
+    runId: run.id,
+    ownerWorkspace: "signals",
+    seedUrl,
+    traversal: readEventTraversalPolicy({}),
+    participantAccess: { enabled: false, browserSessionName: "" },
+    transport,
+  });
+  return { result, stored: JSON.parse(getWorkflowRun(run.id)!.result!) };
+}
+const stored = () => db.select().from(contentItems).all();
+/** Answers the asked address itself, without a redirect. */
+const answer = (body: string): PublicSourceTransport => async (url) => htmlResponse(url, body);
+
+describe("#921 a source that ends at a sign-in page", () => {
+  beforeEach(() => resetCoreTables());
+
+  it.each([
+    ["https://www.linkedin.com/company/example", "https://www.linkedin.com/login"],
+    ["https://www.linkedin.com/posts/example_launch-activity-921", "https://www.linkedin.com/uas/login?fromSignIn=true"],
+    ["https://www.linkedin.com/in/ada-example", "https://www.linkedin.com/authwall?trk=x&sessionRedirect=y"],
+    ["https://www.linkedin.com/in/ada-example", "https://vn.linkedin.com/authwall"],
+    ["https://www.linkedin.com/in/ada-example", "https://www.linkedin.com/checkpoint/lg/login-submit"],
+    ["https://www.linkedin.com/in/ada-example", "https://www.linkedin.com/signup/cold-join"],
+    ["https://x.com/example", "https://x.com/i/flow/login?redirect_after_login=%2Fexample"],
+    ["https://x.com/example", "https://twitter.com/login"],
+    ["https://x.com/example", "https://x.com/i/flow/signup"],
+    ["https://www.facebook.com/example", "https://www.facebook.com/login/?next=x"],
+    ["https://www.facebook.com/example", "https://www.facebook.com/login.php?next=x"],
+    ["https://www.facebook.com/example/posts/921", "https://m.facebook.com/checkpoint/"],
+    ["https://short.example/921", "https://www.linkedin.com/login"],
+    ["https://www.linkedin.com/company/recaptcha-example", "https://www.linkedin.com/authwall?returnTo=%2Fcompany%2Frecaptcha-example"],
+    ["https://www.linkedin.com/in/ada-example", "https://www.linkedin.com/reg/join"],
+    ["https://x.com/example", "https://x.com/account/access"],
+    ["https://www.facebook.com/example", "https://www.facebook.com/r.php"],
+    ["https://docs.example/plan", "https://accounts.google.com/v3/signin/identifier"],
+  ])("isn't stored when %s leads to %s", async (seedUrl, to) => {
+    const { result, stored: runResult } = await prepare(seedUrl, redirectTransport(to, 200, page("Any title")));
+
+    expect(stored()).toEqual([]);
+    expect(result).toMatchObject({ publicSource: null, contentItemIds: [], partial: true, errors: [SENTENCE] });
+    // The run keeps the link that was given, and an agent may still work on it.
+    expect(result!.resolvedSource.canonicalUrl).toBe(seedUrl.replace("://www.", "://"));
+    expect(result).not.toHaveProperty("unreadable");
+    expect(runResult.source).toMatchObject({ publicSource: null, errors: [SENTENCE] });
+  });
+
+  it("isn't stored when the given link is the sign-in page itself", async () => {
+    await prepare("https://www.linkedin.com/login", answer(page("LinkedIn Login, Sign in | LinkedIn")));
+    expect(stored()).toEqual([]);
+  });
+
+  it.each([
+    ["https://www.linkedin.com/company/example", "Sign Up | LinkedIn"],
+    ["https://www.linkedin.com/company/example", "LinkedIn: Log In or Sign Up"],
+    ["https://www.linkedin.com/company/example", "Join LinkedIn"],
+    ["https://x.com/example", "Log in to X / X"],
+    ["https://www.facebook.com/example", "Log into Facebook"],
+    ["https://www.facebook.com/example", "Facebook – log in or sign up"],
+    ["https://vi-vn.facebook.com/example", "Đăng nhập Facebook"],
+    ["https://www.linkedin.com/company/example", "Đăng nhập hoặc đăng ký | LinkedIn".normalize("NFD")],
+  ])("is recognised by its title where the address says nothing: %s, %s", async (seedUrl, title) => {
+    const { result } = await prepare(seedUrl, answer(page(title)));
+    expect(stored()).toEqual([]);
+    expect(result).toMatchObject({ publicSource: null, errors: [SENTENCE] });
+  });
+
+  it.each([
+    ["an article about it on another site", "https://news.example/login", "Log in to LinkedIn", ""],
+    ["a site with the word in its address", "https://news.example/why-recaptcha-fails", "Sign in", ""],
+    ["a host that only ends alike", "https://notlinkedin.com/login", "Sign in | LinkedIn", ""],
+    ["an address that is a platform's only in its path", "https://news.example/linkedin.com/login", "Sign in", ""],
+    ["a post about it", "https://www.linkedin.com/posts/example_login-tips-activity-921", "Sign in to LinkedIn with a passkey | Ada Example", ""],
+    ["an article of a person with just that title", "https://www.linkedin.com/pulse/sign-in-linkedin-ada-example", "Sign in to LinkedIn",
+      '<script type="application/ld+json">{"@type":"Article","author":{"name":"Ada Example"}}</script>'],
+    ["a company with such a name", "https://www.linkedin.com/company/loginworks", "Login Works | LinkedIn", ""],
+    ["a person whose handle begins so", "https://x.com/loginworks", "Ada Example (@loginworks) / X", ""],
+    ["such a title on another site", "https://example.com/921", "Log in to LinkedIn", ""],
+    ["such a title on a host that only ends alike", "https://notlinkedin.com/921", "Sign in | LinkedIn", ""],
+    ["a platform's address in the path of another one", "https://www.facebook.com/notes/x.com/signup", "Example", ""],
+    ["a post about it without the word in its address", "https://www.linkedin.com/posts/example_activity-921", "Sign in to LinkedIn with a passkey", ""],
+    ["an article of a person without the word in its address", "https://www.linkedin.com/pulse/921-ada-example", "Sign in to LinkedIn",
+      '<script type="application/ld+json">{"@type":"Article","author":{"name":"Ada Example"}}</script>'],
+    ["a company of just that name", "https://www.linkedin.com/company/login", "Login | LinkedIn", ""],
+    ["a company that writes it in one word", "https://www.linkedin.com/company/921", "SignUp | LinkedIn", ""],
+    ["a handle that is such a word", "https://x.com/example", "Login (@login_) / X", ""],
+    ["a page with only such a name", "https://www.facebook.com/example", "Sign Up", ""],
+    ["the documentation of a product", "https://developers.facebook.com/docs/example", "Facebook Login", ""],
+    ["an article with an author the reader doesn't find", "https://www.linkedin.com/pulse/how-sign-in-linkedin-ada-example", "Sign in to LinkedIn", '<meta name="author" content="Ada Example">'],
+    ["a page named only after the platform", "https://www.facebook.com/example", "Facebook", ""],
+  ])("still stores %s", async (_name, seedUrl, title, more) => {
+    const { result } = await prepare(seedUrl, answer(page(title, more)));
+    expect(result).toMatchObject({ partial: false, errors: [] });
+    expect(stored()).toEqual([expect.objectContaining({ title })]);
+  });
+
+  it("keeps what was read well before", async () => {
+    const seedUrl = "https://www.linkedin.com/company/example";
+    await prepare(seedUrl, answer(page("Example Works", '<meta name="description" content="We build rockets.">')));
+    const before = stored();
+    expect(before).toEqual([expect.objectContaining({ title: "Example Works" })]);
+
+    await prepare(seedUrl, redirectTransport("https://www.linkedin.com/authwall", 200, page("Sign Up | LinkedIn")));
+    await prepare(seedUrl, answer(page("Sign Up | LinkedIn")));
+    expect(stored()).toEqual(before);
+  });
+
+  it("is named in the preview too", async () => {
+    const seedUrl = "https://www.linkedin.com/company/example";
+    expect(await previewSnowballSource({
+      seedUrl, transport: redirectTransport("https://www.linkedin.com/login", 200, page("Sign in")),
+    })).toMatchObject({
+      resolvedSource: { provider: "linkedin", kind: "organization" },
+      publicSource: null,
+      errors: [`${SENTENCE} Signals tries again at launch.`],
+    });
+  });
+
+  it("has a sentence that the run page shows whole", () => {
+    expect(formatWorkflowError(SENTENCE)).toEqual({ title: SENTENCE, category: "unknown" });
+  });
+});
