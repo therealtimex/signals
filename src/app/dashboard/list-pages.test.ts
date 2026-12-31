@@ -427,4 +427,62 @@ describe.each(pages)("the filters of the $name page (#935)", ({ label, other, sh
       expect(asked()).toEqual([query("a"), query("a", "b"), query("a", "b", "c")]);
     });
   });
+
+  it("offers to clear the filters where nothing matches, and only then", async () => {
+    await arrive(other);
+    expect(buttons("Clear filters")).toHaveLength(1);
+    await arrive("archived=true", true);
+    expect(buttons("Clear filters")).toEqual([]);
+    await arrive(other, true);
+    const [, inCard] = buttons("Clear filters");
+    expect(inCard!.closest('[data-slot="card"]')!.textContent).toMatch(/^No (companies|contacts) match your filters\./);
+    await click(inCard!);
+    expect(asked()).toEqual([""]);
+  });
+
+  it("names every field, and each still says what is chosen", async () => {
+    await arrive("niche=n1");
+    const names = [...container.querySelectorAll('[role="combobox"], input')].map((one) => one.getAttribute("aria-label"));
+    expect(names.length).toBeGreaterThan(5);
+    expect(names).not.toContain(null);
+    expect(new Set(names).size).toBe(names.length);
+    const niche = container.querySelector('[role="combobox"][aria-label="Niche"]')!;
+    expect(niche.textContent).toBe("Tea fair");
+  });
+});
+
+it("names the fields of each page after what they choose (#935)", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const said: Record<string, (string | null)[][]> = {};
+  for (const [page, address] of [
+    [pages[0]!, "people=multiple&source=agent&niche=n1&link=member&missing=domain&sort=name"],
+    [pages[1]!, "funnelStage=engaged&platform=x&relationshipGoalStatus=paused&hasRelationshipGoal=true&niche=n1&missing=email&fitTier=A&sort=enrichmentScore&order=asc&createdSource=agent&createdTemplateId=t1&createdWorkflowRunId=run-1"],
+  ] as const) {
+    const params = new URLSearchParams(address);
+    const container = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(container);
+    await act(async () => root.render(createElement(Address.Provider, { value: params }, page.show(params, false))));
+    said[page.name] = [...container.querySelectorAll('[role="combobox"]')].map((one) => [one.getAttribute("aria-label"), one.textContent]);
+    if (page.name === "Contacts") {
+      const more = [...container.querySelectorAll("button")].find((one) => one.textContent!.startsWith("Advanced filters"))!;
+      expect(more.getAttribute("aria-expanded")).toBe("true");
+      await act(async () => more.click());
+      expect(more.getAttribute("aria-expanded")).toBe("false");
+    }
+    act(() => root.unmount());
+    container.remove();
+  }
+  vi.unstubAllGlobals();
+  expect(said).toEqual({
+    Companies: [
+      ["People", "2+ people"], ["Source", "Agent-created"], ["Niche", "Tea fair"], ["Link to the niche", "Only members"],
+      ["Domain", "Missing: Domain"], ["Sort by", "Name (A–Z)"],
+    ],
+    Contacts: [
+      ["Saved view", expect.any(String)], ["Funnel stage", "Engaged"], ["Platform", "X / Twitter"], ["Relationship goal", "All goals"], ["Goal status", "Paused"],
+      ["Goal assigned", "Has goal assigned"], ["Enrichment", "All enrichment"], ["Niche", "Tea fair"], ["What is missing", "Missing: Email address"],
+      ["Fit tier", "Fit: A"], ["Sort by", "Enrichment (low first)"], ["Created via", "Agent / workflow"], ["Source detail", "All provenance tags"],
+      ["Workflow template", "Find people (2)"], ["Workflow run", "Find people · run-1 (2)"],
+    ],
+  });
 });

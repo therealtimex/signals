@@ -147,6 +147,21 @@ describe("the filters above the companies (#864)", () => {
     ]);
   });
 
+  it("doesn't ask for the link to a niche that it doesn't know (#935)", async () => {
+    const link = () => [...container.querySelectorAll("select")].some((one) => one.textContent!.includes("Members and employers"));
+    await show("niche=gone&link=member", []);
+    expect([link(), container.textContent!.includes("Niche: not found")]).toEqual([false, true]);
+    await show("niche=n1&link=member", [acme], "Tea fair");
+    expect(link()).toBe(true);
+  });
+
+  it("offers no filters to clear when all companies are archived (#935)", async () => {
+    await act(async () => root.render(createElement(OrganizationListClient, {
+      orgs: [], total: 0, page: 1, pageSize: 25, filters: parseOrgListFilters({}), isAllArchived: true, tagOptions: [], nicheOptions: [],
+    })));
+    expect([container.textContent!.includes("All companies are archived."), button("Clear filters")]).toEqual([true, undefined]);
+  });
+
   it("says that nothing matches with any filter, and that there are no companies without one", async () => {
     for (const address of ["tags=a", "excludeTags=a", "niche=gone", "people=unlinked", "source=import", "search=x"]) {
       await show(address, []);
