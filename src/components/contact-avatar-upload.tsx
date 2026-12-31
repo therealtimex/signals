@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Camera, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { contactDisplayInitials, uploadAndAttachContactAvatar } from "@/lib/contact-avatar-client";
+import { settleLateNotices, startSave } from "@/lib/late-notices";
 
 type ContactAvatarUploadProps = {
   contactId: string;
@@ -57,8 +58,10 @@ export function ContactAvatarUpload({
   async function handleUpload(file: File) {
     setUploading(true);
     setError(null);
+    const save = startSave(`picture of ${contactId}`);
     try {
       await uploadAndAttachContactAvatar(contactId, file);
+      settleLateNotices(save);
       router.refresh();
     } catch (uploadError) {
       setError(uploadError instanceof Error ? uploadError.message : "Upload failed");

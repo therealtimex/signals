@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, type ReactNode } from "react";
+import { useEffect, useState, useRef, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -73,7 +73,9 @@ import type { ArppPersonDocument } from "@/lib/arpp/types";
 import { shouldRunWebResearch } from "@/lib/contacts/web-research-router";
 import { EnrichContactButton } from "./enrich-contact-button";
 import { EnrichIdentitiesPrompt } from "./enrich-identities-prompt";
-import { NAME_MISSING, SIGNALS_UNREACHABLE, saveErrorMessage } from "@/lib/save-error-message";
+import { isGatewayError } from "@/lib/is-signals-there";
+import { addLateNotice, settleLateNotices, startSave } from "@/lib/late-notices";
+import { NAME_MISSING, SIGNALS_UNREACHABLE, saveErrorMessage, withoutOldRows } from "@/lib/save-error-message";
 
 const platformLabels: Record<string, string> = {
   x: "X / Twitter",
@@ -134,6 +136,13 @@ export function ContactDetailClient({
   const employmentsData = useRef<DraftContactEmployment[] | null>(null);
   /** Changes whenever the form opens or closes, so a save can tell its own form from a later one. */
   const formNumber = useRef(0);
+  /** What the roles in the form still need. */
+  const missingInRoles = useRef("");
+
+  // The page can go with its form open. Then nobody sees what the form says.
+  useEffect(() => () => {
+    formNumber.current += 1;
+  }, []);
 
   async function handleToggleSelf(nextValue: boolean) {
     setSelfSaving(true);
@@ -157,6 +166,7 @@ export function ContactDetailClient({
     setEditOpen(open);
     formChanges.current = {};
     employmentsData.current = null;
+    missingInRoles.current = "";
     setNotStoredFields([]);
     setSaveError(null);
   }
@@ -167,14 +177,20 @@ export function ContactDetailClient({
     const hasEmploymentChanges = employments !== null;
     if (Object.keys(data).length === 0 && !hasEmploymentChanges) return;
     // Only a name that was changed is in there.
-    if (data.name === "") {
-      setSaveError(NAME_MISSING);
+    const missing = [data.name === "" ? NAME_MISSING : "", missingInRoles.current].filter(Boolean).join(" ");
+    if (missing) {
+      setSaveError(missing);
       return;
     }
 
     // Once the form was closed, the answer to this save must leave the next one alone.
     const savedForm = formNumber.current;
     const isStillOpen = () => formNumber.current === savedForm;
+    const save = startSave(`changes to ${contact.id}`, [...Object.keys(data), ...(hasEmploymentChanges ? ["employments"] : [])]);
+    const say = (text: string, missing = save.fields) => {
+      if (isStillOpen()) setSaveError(text);
+      else addLateNotice({ about: `Changes to ${contact.name}`, text, save: { ...save, fields: missing } });
+    };
     setSaving(true);
     setSaveError(null);
     try {
@@ -186,11 +202,14 @@ export function ContactDetailClient({
           ...(hasEmploymentChanges ? { employments: draftsWithCompany(employments) } : {}),
         }),
       });
+      if (isGatewayError(res.status)) throw new Error("No answer from Signals");
       if (res.ok) {
         const saved = (await res.json()) as { notStored?: { field: string }[] };
         const notStored = new Set(saved.notStored?.map(({ field }) => field));
+        settleLateNotices({ ...save, fields: save.fields.filter((field) => !notStored.has(field)) });
         if (!isStillOpen()) {
-          // Saved; only the page behind the form has to follow.
+          // The page behind the form has to follow. The notes under the fields are gone with the form.
+          if (notStored.size > 0) say(`Not saved: ${[...notStored].join(", ")}. This contact has no account to keep it on. Add one under Identities & Channels.`, [...notStored]);
         } else if (notStored.size > 0) {
           // The rest is saved. Stay open, holding only what is not, or was typed since.
           formChanges.current = Object.fromEntries(
@@ -205,13 +224,10 @@ export function ContactDetailClient({
         }
         router.refresh();
       } else {
-        const message = saveErrorMessage(await res.json().catch(() => null));
-        if (isStillOpen()) setSaveError(message);
+        say(saveErrorMessage(await res.json().catch(() => null)));
       }
     } catch {
-      if (isStillOpen()) {
-        setSaveError(SIGNALS_UNREACHABLE);
-      }
+      say(SIGNALS_UNREACHABLE);
     } finally {
       setSaving(false);
     }
@@ -536,7 +552,7 @@ export function ContactDetailClient({
         </TabsContent>
 
         <TabsContent value="identities" className="space-y-8">
-          <ContactChannelsSection contactId={contact.id} channels={contact.channels} />
+          <ContactChannelsSection contactId={contact.id} contactName={contact.name} channels={contact.channels} />
           <IdentitiesSection
             contactId={contact.id}
             identities={contact.identities}
@@ -645,8 +661,10 @@ export function ContactDetailClient({
               onChange={(partial) => {
                 formChanges.current = { ...formChanges.current, ...partial };
               }}
-              onEmploymentsChange={(employments) => {
+              onEmploymentsChange={(employments, missing) => {
                 employmentsData.current = employments;
+                setSaveError(withoutOldRows(missingInRoles.current, missing));
+                missingInRoles.current = missing;
               }}
               notStoredFields={notStoredFields}
             />

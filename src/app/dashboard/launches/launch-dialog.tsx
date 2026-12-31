@@ -25,6 +25,7 @@ import { LAUNCH_STATUSES } from "@/lib/db/gtm-status";
 import { PLATFORMS } from "@/lib/db/platforms";
 import type { NewLaunchAudience } from "@/lib/db/queries/launch-audience";
 import type { Launch } from "@/lib/db/types";
+import { isGatewayError, isSignalsThere } from "@/lib/is-signals-there";
 import { DEFAULT_SAMPLE_SIZE, formatPeopleCount } from "@/lib/launches-display";
 
 interface LaunchDialogProps {
@@ -84,6 +85,7 @@ async function sendLaunch(id: string | undefined, launch: object): Promise<{ sav
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(launch),
     });
+    if (isGatewayError(res.status)) return {};
     if (!res.ok) {
       const payload = (await res.json().catch(() => null)) as { error?: string } | null;
       return { refusal: payload?.error ?? "Failed to save launch" };
@@ -132,11 +134,9 @@ export function LaunchDialog({
   const { name, brief, status, primaryPlatform, scope } = form;
   const change = (fields: Partial<LaunchForm>) => setForm((current) => ({ ...current, ...fields }));
 
-  /** Without an answer from Signals, `router.refresh` would leave the page for the browser's own error page. */
   async function reload() {
     needsReload.current = true;
-    const isThere = await fetch("/api/health").then((res) => res.ok, () => false);
-    if (!isThere || opening.current.isOpen || !needsReload.current) return;
+    if (!(await isSignalsThere()) || opening.current.isOpen || !needsReload.current) return;
     needsReload.current = false;
     router.refresh();
   }

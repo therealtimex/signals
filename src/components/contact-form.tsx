@@ -26,14 +26,15 @@ interface ContactFormProps {
   defaultValues?: Partial<ContactDTO> & { orgId?: string };
   onChange: (data: Record<string, string>) => void;
   showIdentities?: boolean;
-  onIdentitiesChange?: (identities: DraftContactIdentity[]) => void;
+  /** `missing` says what a row still needs to be saved, or is empty. */
+  onIdentitiesChange?: (identities: DraftContactIdentity[], missing: string) => void;
   /**
    * Renders the channels block. Omit it to leave channels out of the form entirely: the contact
    * detail page manages them per row under Identities & Channels (#534), and the legacy scalar
    * email/phone fields saved through rules that silently added or deleted channel rows.
    */
   onChannelsChange?: (channels: DraftContactChannel[]) => void;
-  onEmploymentsChange?: (employments: DraftContactEmployment[]) => void;
+  onEmploymentsChange?: (employments: DraftContactEmployment[], missing: string) => void;
   /** Profile fields the last save could not store, because the contact has no account (#754). */
   notStoredFields?: string[];
 }

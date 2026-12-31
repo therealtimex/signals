@@ -117,26 +117,6 @@ describe("AddContactDialog", () => {
     expect(body.identities).toBeUndefined();
   });
 
-  it("omits a job without a company from the save payload (#561)", async () => {
-    await act(async () => {
-      root.render(createElement(AddContactDialog));
-    });
-
-    await clickButton("Add Contact");
-    await clickButton("Add Role");
-    await act(async () => {
-      setInputValue(document.querySelector("#firstName") as HTMLInputElement, "Partial");
-      setInputValue(document.querySelector('input[id$="-title"]') as HTMLInputElement, "Chair");
-    });
-
-    await clickButton("Save Contact");
-
-    const [, requestInit] = fetchMock.mock.calls[0] as [string, RequestInit];
-    const body = JSON.parse(String(requestInit.body));
-    expect(body.name).toBe("Partial");
-    expect(body.employments).toBeUndefined();
-  });
-
   it("clears draft after a successful save so the next contact starts fresh", async () => {
     await act(async () => {
       root.render(createElement(AddContactDialog));
@@ -279,14 +259,19 @@ describe("AddContactDialog", () => {
   });
 
   it.each<[string, () => unknown, string]>([
-    ["refused", async () => answer(413, { error: "The file is too large" }), "The file is too large"],
-    ["not sent", async () => { throw new TypeError("fetch failed"); }, "Signals could not be reached"],
-  ])("a picture that was %s: the contact is saved, can't be saved a second time, and the page behind loads", async (_what, reply, reason) => {
+    ["refused", async () => answer(413, { error: "The file is too large" }), "The contact is saved, but the picture is not: The file is too large. You can add a picture on the contact's page."],
+    ["not answered", async () => { throw new TypeError("fetch failed"); }, "The contact is saved, but its picture may not be: Signals didn’t answer. Look on the contact's page."],
+    ["answered with status 502", async () => answer(502, null), "The contact is saved, but its picture may not be: Signals didn’t answer. Look on the contact's page."],
+    ["stored, and then answered with status 502 for the contact", async () => {
+      fetchMock.mockImplementationOnce(async () => answer(502, null));
+      return answer(201, { id: "asset-1" });
+    }, "The contact is saved, but its picture may not be: Signals didn’t answer. Look on the contact's page."],
+  ])("a picture that was %s: the contact is saved, can't be saved a second time, and the page behind loads", async (_what, reply, text) => {
     const onCreated = vi.fn();
     fetchMock.mockResolvedValueOnce(answer(201, { id: "contact-123" })).mockImplementationOnce(reply as () => Promise<unknown>);
     await fillIn(onCreated, true);
     await clickButton("Save Contact");
-    expect(alertText()).toBe(`The contact is saved, but the picture is not: ${reason}. You can add a picture on the contact's page.`);
+    expect(alertText()).toBe(text);
     expect(findButton("Save Contact")).toBeUndefined();
     expect(document.querySelector('a[href="/dashboard/contacts/contact-123"]')?.textContent).toBe("Open contact");
     expect(onCreated).not.toHaveBeenCalled();
@@ -424,6 +409,117 @@ describe("AddContactDialog", () => {
     await typeName("firstName", "");
     await clickButton("Save Contact");
     expect([alertText(), fetchMock.mock.calls.length]).toEqual(["Enter a first or last name.", 1]);
+  });
+
+  const typeIn = (selector: string, value: string) =>
+    act(async () => setInputValue(document.querySelector(selector) as HTMLInputElement, value));
+  const COMPANY = "Choose a company for role 1 from its list, or remove that role.";
+  const USER_ID = "Enter the user ID of identity 1, or remove that identity.";
+
+  it.each<[string, string, [string, string][], string, string]>([
+    ["an account with only a handle", "Add Identity", [["#identity-handle-0", "ida_reed"]], USER_ID, "Remove identity 1"],
+    ["an account with only an address", "Add Identity", [["#identity-url-0", "https://x.com/ida_reed"]], USER_ID, "Remove identity 1"],
+    ["a role with only a title", "Add Role", [["#employment-row-0-title", "CEO"]], COMPANY, "Remove role 1"],
+    ["a role whose company was typed, but not chosen", "Add Role", [["#employment-row-0-org", "Alder"]], COMPANY, "Remove role 1"],
+  ])("%s isn't left out without a word: the form asks for the rest and sends nothing", async (_what, add, typed, message, remove) => {
+    await fillIn(vi.fn());
+    await clickButton(add);
+    for (const [selector, value] of typed) await typeIn(selector, value);
+    await clickButton("Save Contact");
+    expect([alertText(), fetchMock.mock.calls.filter(([url]) => url === "/api/contacts").length]).toEqual([message, 0]);
+    expect((document.querySelector(typed[0][0]) as HTMLInputElement).value).toBe(typed[0][1]);
+    await act(async () => document.querySelector<HTMLButtonElement>(`button[aria-label="${remove}"]`)!.click());
+    await clickButton("Save Contact");
+    expect([alertText(), fetchMock.mock.calls.filter(([url]) => url === "/api/contacts").length]).toEqual([undefined, 1]);
+  });
+
+  it("everything that is missing is said at once, with the number of each row, and rows without text are left out", async () => {
+    await act(async () => root.render(createElement(AddContactDialog)));
+    await clickButton("Add Contact");
+    for (const add of ["Add Identity", "Add Identity", "Add Role", "Add Role"]) await clickButton(add);
+    await typeIn("#identity-handle-1", "ida_reed");
+    await typeIn("#employment-row-1-title", "CEO");
+    await clickButton("Save Contact");
+    expect(alertText()).toBe("Enter a first or last name. Enter the user ID of identity 2, or remove that identity. Choose a company for role 2 from its list, or remove that role.");
+    // Spaces are no text.
+    await typeIn("#firstName", "Ida");
+    await typeIn("#identity-handle-1", " ");
+    await typeIn("#employment-row-1-title", " ");
+    await clickButton("Save Contact");
+    const sent = JSON.parse(String(fetchMock.mock.calls[0][1].body));
+    expect([sent.name, sent.identities, sent.employments]).toEqual(["Ida", undefined, undefined]);
+  });
+
+  it("the question for a row goes when the rows change, and a refusal stays", async () => {
+    await act(async () => root.render(createElement(AddContactDialog)));
+    await clickButton("Add Contact");
+    await typeIn("#firstName", "Ida");
+    for (const add of ["Add Identity", "Add Identity", "Add Role", "Add Role"]) await clickButton(add);
+    const remove = (row: string) => act(async () => document.querySelector<HTMLButtonElement>(`button[aria-label="Remove ${row}"]`)!.click());
+    await typeIn("#identity-handle-1", "ida_reed");
+    await clickButton("Save Contact");
+    expect(alertText()).toBe("Enter the user ID of identity 2, or remove that identity.");
+    await remove("identity 1");
+    expect(alertText()).toBeUndefined();
+    await remove("identity 1");
+    await typeIn("#employment-row-1-title", "CEO");
+    await clickButton("Save Contact");
+    expect(alertText()).toBe("Choose a company for role 2 from its list, or remove that role.");
+    await remove("role 1");
+    expect(alertText()).toBeUndefined();
+    await remove("role 1");
+    fetchMock.mockResolvedValueOnce(answer(409, { error: "Taken" }));
+    await clickButton("Save Contact");
+    for (const add of ["Add Identity", "Add Role"]) await clickButton(add);
+    await typeIn("#identity-handle-0", "ida_reed");
+    expect(alertText()).toBe("Could not save the contact: Taken");
+  });
+
+  it("a user ID and a chosen company are sent, and the next form doesn't ask for what was missing in this one", async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockImplementation(async (url: string) => (url.startsWith("/api/orgs") ? answer(200, { data: [{ id: "org-1", name: "Alder" }] }) : answer(201, { id: "contact-123" })));
+      await fillIn(vi.fn());
+      await clickButton("Add Identity");
+      await typeIn("#identity-handle-0", "ida_reed");
+      await clickButton("Add Role");
+      const company = document.querySelector("#employment-row-0-org") as HTMLInputElement;
+      await act(async () => company.focus());
+      await typeIn("#employment-row-0-org", "Al");
+      await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+      await clickButton("Save Contact");
+      expect(alertText()).toBe(`${USER_ID} ${COMPANY}`);
+      await typeIn("#identity-user-id-0", "42");
+      await act(async () => document.querySelector<HTMLButtonElement>('[role="option"]')!.click());
+      await clickButton("Save Contact");
+      const saves = () => fetchMock.mock.calls.filter(([url]) => url === "/api/contacts").map(([, init]) => JSON.parse(String(init.body)));
+      expect(saves()).toHaveLength(1);
+      expect(saves()[0]).toMatchObject({ identities: [{ platformUserId: "42", platformHandle: "ida_reed" }], employments: [{ orgId: "org-1" }] });
+
+      await clickButton("Add Contact");
+      await clickButton("Add Role");
+      await typeIn("#employment-row-0-title", "CEO");
+      await clickButton("Cancel");
+      await clickButton("Add Contact");
+      await typeIn("#firstName", "Ada");
+      await clickButton("Save Contact");
+      expect([alertText(), saves().length]).toEqual([undefined, 2]);
+
+      await clickButton("Add Contact");
+      await typeIn("#firstName", "Eve");
+      // A company that was taken out again, with the keyboard or the button for it, leaves nothing typed.
+      for (const add of ["Add Role", "Add Role"]) await clickButton(add);
+      for (const text of ["Al", ""]) await typeIn("#employment-row-0-org", text);
+      await typeIn("#employment-row-1-org", "Al");
+      await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+      await act(async () => document.querySelector<HTMLButtonElement>('#employment-row-1-org ~ [role="listbox"] [role="option"]')!.click());
+      await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Clear organization"]')!.click());
+      expect((document.querySelector("#employment-row-1-org") as HTMLInputElement).value).toBe("");
+      await clickButton("Save Contact");
+      expect([alertText(), saves().length, saves()[2].employments]).toEqual([undefined, 3, undefined]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("the page behind hears when the form opens and closes", async () => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -28,6 +28,7 @@ import { PlatformMark } from "@/components/platform-mark";
 import { CRM_IDENTITY_PLATFORMS, platformLabels } from "@/lib/contact-identity-draft";
 import type { Platform } from "@/lib/db/platforms";
 import { isGatewayError, isSignalsThere } from "@/lib/is-signals-there";
+import { addLateNotice, settleLateNotices, startSave } from "@/lib/late-notices";
 import { SIGNALS_UNREACHABLE, saveErrorMessage } from "@/lib/save-error-message";
 
 const emptyForm = { platform: "x" as Platform, platformUserId: "", platformHandle: "", platformUrl: "" };
@@ -62,6 +63,12 @@ export function IdentitiesSection({
   /** A request got no answer, so the account can be there although the page doesn't show it. */
   const isUnanswered = useRef(false);
 
+  // The page can go with its form open. Then nobody sees what the form says.
+  useEffect(() => () => {
+    formNumber.current += 1;
+    isOpen.current = false;
+  }, []);
+
   async function loadAfterNoAnswer() {
     if (!(await isSignalsThere()) || isOpen.current || !isUnanswered.current) return;
     isUnanswered.current = false;
@@ -72,6 +79,11 @@ export function IdentitiesSection({
     if (!form.platformUserId) return;
     const sentForm = formNumber.current;
     const isStillOpen = () => formNumber.current === sentForm;
+    const save = startSave(`account ${contactId} ${form.platform} ${form.platformUserId}`);
+    const say = (text: string) => {
+      if (isStillOpen()) setError(text);
+      else addLateNotice({ about: `Account ${form.platformUserId}${contactName ? ` for ${contactName}` : ""}`, text, save });
+    };
     setAdding(true);
     setError(null);
     try {
@@ -83,18 +95,18 @@ export function IdentitiesSection({
       if (isGatewayError(res.status)) throw new Error("No answer from Signals");
       if (res.ok) {
         isUnanswered.current = false;
+        settleLateNotices(save);
         if (isStillOpen()) handleOpenChange(false);
         // The account that was sent goes, not one that was typed since.
         setForm((shown) => (shown === form ? emptyForm : shown));
         router.refresh();
       } else {
-        const message = saveErrorMessage(await res.json().catch(() => null), "add the account");
-        if (isStillOpen()) setError(message);
+        say(saveErrorMessage(await res.json().catch(() => null), "add the account"));
       }
     } catch {
       isUnanswered.current = true;
-      if (isStillOpen()) setError(SIGNALS_UNREACHABLE);
-      else if (!isOpen.current) void loadAfterNoAnswer();
+      say(SIGNALS_UNREACHABLE);
+      if (!isOpen.current) void loadAfterNoAnswer();
     } finally {
       if (isStillOpen()) setAdding(false);
     }

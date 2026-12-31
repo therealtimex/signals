@@ -14,9 +14,11 @@ import {
   channelTypeLabels,
 } from "@/lib/contact-channel-draft";
 import type { ContactChannel } from "@/lib/db/types";
+import { settleLateNotices, startSave } from "@/lib/late-notices";
 
 interface ContactChannelsSectionProps {
   contactId: string;
+  contactName?: string | null;
   channels: ContactChannel[];
 }
 
@@ -54,7 +56,7 @@ function ChannelValue({ channel }: { channel: ContactChannel }) {
   );
 }
 
-export function ContactChannelsSection({ contactId, channels }: ContactChannelsSectionProps) {
+export function ContactChannelsSection({ contactId, contactName, channels }: ContactChannelsSectionProps) {
   const router = useRouter();
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -107,16 +109,20 @@ export function ContactChannelsSection({ contactId, channels }: ContactChannelsS
     init: RequestInit,
     failure: string,
     afterSuccess: FocusTarget,
+    fields: readonly string[] = [],
   ) {
     if (busyId) return;
     setBusyId(channel.id);
     setActionError(null);
+    // As in the dialog: the notice on a refused edit goes once what it lacks is stored.
+    const save = startSave(`channel ${channel.id}`, fields);
     try {
       const res = await fetch(`/api/contacts/${contactId}/channels/${channel.id}`, init);
       if (!res.ok) {
         setActionError(failure);
         return;
       }
+      settleLateNotices(save);
       focusTarget(afterSuccess);
       pendingFocus.current = afterSuccess;
       router.refresh();
@@ -138,6 +144,7 @@ export function ContactChannelsSection({ contactId, channels }: ContactChannelsS
       `Could not make ${channel.value} primary. Try again.`,
       // The button disappears once the row is primary; keep the user on that row.
       { kind: "edit", channelId: channel.id },
+      ["isPrimary"],
     );
   }
 
@@ -255,6 +262,7 @@ export function ContactChannelsSection({ contactId, channels }: ContactChannelsS
         <ContactChannelDialog
           key={dialog.key}
           contactId={contactId}
+          contactName={contactName}
           open={dialog.open}
           onOpenChange={(open) => {
             if (!open) closeDialog();
@@ -265,9 +273,12 @@ export function ContactChannelsSection({ contactId, channels }: ContactChannelsS
           }}
           channel={dialog.channel}
           typesWithChannels={typesWithChannels}
-          onSaved={() => {
-            pendingFocus.current = dialogReturnTarget.current;
-            closeDialog();
+          onSaved={(isShown) => {
+            // Another dialog can be open by now. It stays.
+            if (isShown) {
+              pendingFocus.current = dialogReturnTarget.current;
+              closeDialog();
+            }
             router.refresh();
           }}
         />

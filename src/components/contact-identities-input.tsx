@@ -21,7 +21,8 @@ import {
 import type { Platform } from "@/lib/db/platforms";
 
 interface ContactIdentitiesInputProps {
-  onChange: (identities: DraftContactIdentity[]) => void;
+  /** `missing` asks for the user ID of each account that has none, except one in which nothing was typed. It is empty when there is none. */
+  onChange: (identities: DraftContactIdentity[], missing: string) => void;
 }
 
 export function ContactIdentitiesInput({ onChange }: ContactIdentitiesInputProps) {
@@ -30,7 +31,12 @@ export function ContactIdentitiesInput({ onChange }: ContactIdentitiesInputProps
 
   function sync(next: Array<DraftContactIdentity & { rowId: string }>) {
     setRows(next);
-    onChange(next.map(({ rowId: _rowId, ...identity }) => identity));
+    const missing = next.flatMap(({ platformUserId, platformHandle, platformUrl }, index) =>
+      !platformUserId.trim() && (platformHandle.trim() || platformUrl.trim())
+        ? [`Enter the user ID of identity ${index + 1}, or remove that identity.`]
+        : [],
+    );
+    onChange(next.map(({ rowId: _rowId, ...identity }) => identity), missing.join(" "));
   }
 
   function updateRow(rowId: string, patch: Partial<DraftContactIdentity>) {

@@ -1,6 +1,7 @@
 import { SidebarProvider, SidebarInset } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/app-sidebar";
 import { DashboardHeader } from "@/components/dashboard-header";
+import { LateNotices } from "@/components/late-notices";
 import { PersonalityOnboardingDialog } from "@/components/personality-onboarding-dialog";
 import { getSnowballCandidateStats } from "@/lib/workflows/snowball-candidates";
 
@@ -18,7 +19,9 @@ export default function DashboardLayout({
       <AppSidebar quarantineCount={open - unfinished} />
       <SidebarInset>
         <DashboardHeader />
-        <main className="flex-1 overflow-auto p-6 min-w-0">{children}</main>
+        <LateNotices />
+        {/* `LateNotices` gives this part the focus once its last notice is dismissed. */}
+        <main id="page-content" className="flex-1 overflow-auto p-6 min-w-0 outline-none">{children}</main>
         <PersonalityOnboardingDialog />
       </SidebarInset>
     </SidebarProvider>
