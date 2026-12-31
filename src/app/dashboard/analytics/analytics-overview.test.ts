@@ -17,8 +17,9 @@ import { resetCoreTables } from "@/test/db";
 vi.mock("recharts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("recharts")>()),
   ResponsiveContainer: ({ children }: { children: ReactElement<{ width: number; height: number }> }) =>
-    cloneElement(children, { width: 600, height: 250 }),
+    cloneElement(children, { width: chartWidth, height: 250 }),
 }));
+let chartWidth = 600;
 
 const daysAgo = (days: number) => Math.floor(Date.now() / 1000) - days * 86_400;
 
@@ -37,6 +38,8 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  chartWidth = 600;
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
 });
 
@@ -147,5 +150,37 @@ describe("chart cards", () => {
     await show(createElement(DonutChartCard, { title: "Example", data: [{ name: "x", value: 1 }, { name: "gmail", value: 2 }] }));
     const colours = [...container.querySelectorAll<HTMLElement>("li > span")].map((mark) => mark.style.backgroundColor);
     expect(colours).toEqual(["var(--chart-1)", "var(--chart-2)"]);
+  });
+});
+
+describe("the names below standing bars", () => {
+  function draw(names: string[]) {
+    // A card in a window of 320 px, and letters as wide as on a screen: Recharts leaves out what doesn't fit.
+    chartWidth = 222;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return new DOMRect(0, 0, (this.textContent ?? "").length * 7, 14);
+    });
+    act(() => root.render(createElement(BarChartCard, {
+      title: "Example", xAxisKey: "name", data: names.map((name) => ({ name, value: 3 })),
+      dataKeys: [{ key: "value", label: "Value", color: "var(--chart-1)" }],
+    })));
+    return { labels: ticks(container, "xAxis"), slanted: container.querySelector(".recharts-xAxis text[transform]") !== null };
+  }
+
+  it("are all there on a small phone", () => {
+    const scores = ["0-20", "21-40", "41-60", "61-80", "81-100"];
+    expect(draw(scores)).toEqual({ labels: scores, slanted: false });
+    const types = ["agent", "enrich", "prune", "search", "sequence", "sync"];
+    expect(draw(types)).toEqual({ labels: types, slanted: true });
+    expect(draw(["agent", "sequence"])).toEqual({ labels: ["agent", "sequence"], slanted: true });
+  });
+
+  it("are left out where they are days or weeks in a row", () => {
+    const days = Array.from({ length: 30 }, (_, i) => `2026-12-${String(i + 1).padStart(2, "0")}`);
+    const shown = draw(days);
+    expect(shown.slanted).toBe(false);
+    expect(shown.labels.length).toBeGreaterThan(1);
+    expect(shown.labels.length).toBeLessThan(10);
+    expect(draw(Array.from({ length: 13 }, (_, i) => `2026-W${i + 10}`)).labels.length).toBeLessThan(6);
   });
 });
