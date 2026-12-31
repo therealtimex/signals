@@ -320,7 +320,7 @@ Filters/sort live in URL params (pattern from `contact-list-client.tsx`), two em
 | Method | Path | Body | Response |
 |---|---|---|---|
 | POST | `/api/orgs/[id]/contacts` | `{ contactId, title?, isCurrent? = true, startedAt? }` | `201 OrgPersonRow` with the new job · `404` org/contact · `200 OrgPersonRow` if that current employment is stored already · `409 CONFLICT` if it has another title or start, or is private (use PATCH) |
-| PATCH | `/api/orgs/[id]/contacts/[contactId]` | `{ title?, isCurrent?, endedAt? }` | `200 OrgPersonRow` |
+| PATCH | `/api/orgs/[id]/contacts/[contactId]` | `{ title?, isCurrent?, endedAt? }` | `200 OrgPersonRow` from shared entries; a private job, or a job at a private company, has its ID, its scope, `redacted` and what was sent, unless `?includeLocalOnly=true` |
 | DELETE | `/api/orgs/[id]/contacts/[contactId]` | — | `204` — deletes all employments for (contact, org) → `afterEmploymentMutation` re-projects `works_at` |
 | GET | `/api/orgs/[id]/relationships` | `?includeLocalOnly` | summary §5.3 |
 | GET | `/api/orgs/[id]/contacts` | + §5.4 params | `{data: OrgPersonRow[], total}` (additive) |

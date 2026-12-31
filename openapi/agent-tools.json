@@ -2166,7 +2166,7 @@
                           },
                           "includeLocalOnly": {
                             "type": "boolean",
-                            "description": "Give the run's agent what is private about the contact too: persona, seen posts, exchanges and runbook. Default false: the run works with shared evidence only. The task and the returned tactic never use private evidence."
+                            "description": "Give the run's agent what is private about the contact too: persona, seen posts, exchanges and runbook. It also makes a private connection count for goal connect when the run is started, unless the contact is archived. Default false: the run works with shared evidence only. The task and the returned tactic never use private evidence."
                           },
                           "replyThread": {
                             "type": "object",

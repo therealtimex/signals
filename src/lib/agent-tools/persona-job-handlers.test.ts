@@ -19,6 +19,7 @@ import {
   PERSONA_JOB_COMPLETION_LEASE_MS,
 } from "@/lib/db/queries/persona-jobs";
 import { getActivePersona, upsertPersona } from "@/lib/db/queries/personas";
+import { logSeenPost } from "@/lib/db/queries/seen-posts";
 import { createWorkflowRun, getWorkflowRun } from "@/lib/db/queries/workflows";
 import { contactPersonas, personaJobs } from "@/lib/db/schema";
 import { reconcileStalePersonaJobCompletion } from "@/lib/persona/agent-job/service";
@@ -55,7 +56,7 @@ describe("PersonaAgentJob agent-tool handlers", () => {
     else process.env.RTX_APP_ID = originalRtxAppId;
   });
 
-  function seedRunningJob(runtimeSessionId = "") {
+  function seedRunningJob(runtimeSessionId = "", evidence: "shared" | "local_only" = "shared") {
     const contact = createContact({ name: `Persona Subject ${nanoid()}` });
     createIdentity({
       contactId: contact.id,
@@ -64,6 +65,7 @@ describe("PersonaAgentJob agent-tool handlers", () => {
       platformHandle: "persona-subject",
       isActive: 1,
     });
+    logSeenPost({ contactId: contact.id, url: `https://x.com/persona-subject/status/${nanoid()}`, excerpt: "We ship devtools.", scope: evidence });
     const bundle = assemblePersonaEvidence(contact.id);
     const run = createWorkflowRun({
       workflowType: "persona",
@@ -151,6 +153,22 @@ describe("PersonaAgentJob agent-tool handlers", () => {
       expect.objectContaining({ id: job.id, rtxRuntimeSessionId: "cli-agent:persona-1" }),
       expect.objectContaining({ status: "completed" }),
     );
+  });
+
+  it.each([
+    ["shared", `Archetype: ${validSynthesis.archetype}`],
+    ["local_only", "Persona saved."],
+  ] as const)("reports a %s persona to the persona thread", async (scope, words) => {
+    const releaseSpy = vi.mocked(personaTerminalTeardown.releasePersonaJobTerminalSession);
+    const { contact, job } = seedRunningJob("", scope);
+
+    await handleCompletePersonaJob({ jobId: job.id, success: true, synthesis: validSynthesis });
+
+    expect(getActivePersona(contact.id, { includeLocalOnly: true })).toMatchObject({ scope, archetype: validSynthesis.archetype });
+    const report = releaseSpy.mock.calls.at(-1)![1];
+    expect(report.status).toBe("completed");
+    expect(report.summary).toContain(words);
+    if (scope === "local_only") expect(report.summary).toBe(words);
   });
 
   it("persists a valid synthesis with frozen provenance and is idempotent", async () => {

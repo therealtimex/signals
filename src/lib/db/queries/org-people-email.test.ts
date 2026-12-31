@@ -34,3 +34,20 @@ describe("company people active email", () => {
     });
   });
 });
+
+describe("company people with one job that is asked for", () => {
+  beforeEach(resetCoreTables);
+
+  it("lists the shared jobs and that one, and no other private job", () => {
+    const [org, other] = [createOrg({ name: "Acme" }).id, createOrg({ name: "Elsewhere" }).id];
+    const employ = (orgId: string, scope: "shared" | "local_only") =>
+      createContactEmployment({ contactId: createContact({ name: "Person" }).id, orgId, scope, source: "test" }).id;
+    const [shared, asked, elsewhere] = [employ(org, "shared"), employ(org, "local_only"), employ(other, "local_only")];
+    employ(org, "local_only");
+    const listed = (alsoJobId?: string) => listOrgPeople(org, { alsoJobId }).data.map((row) => row.employment.id).sort();
+
+    expect(listed()).toEqual([shared]);
+    expect(listed(asked)).toEqual([shared, asked].sort());
+    expect(listed(elsewhere)).toEqual([shared]);
+  });
+});

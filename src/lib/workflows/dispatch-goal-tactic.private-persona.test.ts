@@ -14,7 +14,7 @@ import { upsertGraphEdge } from "@/lib/db/queries/graph";
 import { createOrg } from "@/lib/db/queries/orgs";
 import { upsertPersona } from "@/lib/db/queries/personas";
 import { getTasksByContact, listTasks } from "@/lib/db/queries/tasks";
-import { contactPersonas, tasks, workflowRuns, workflowSteps } from "@/lib/db/schema";
+import { contactPersonas, contacts, tasks, workflowRuns, workflowSteps } from "@/lib/db/schema";
 import type { PersonalityStatusDependencies } from "@/lib/personality/status";
 import { PRIVATE_CONTACT_DATA_NOTE } from "@/lib/personas/goal-tactics";
 import { resetPersonalityStore } from "@/lib/personality/store-paths";
@@ -373,21 +373,80 @@ describe("dispatch_goal_tactic keeps a private persona out of what Signals store
     });
   });
 
-  it("says where a private connection was seen only when asked for private data", async () => {
-    const contact = createDispatchContact("Lee Probe");
-    const ownerId = getOwnerContactId()!;
-    upsertGraphEdge({
-      srcType: "contact", srcId: ownerId, dstType: "contact", dstId: contact.id, edgeType: "connected_to", source: SENTINEL, scope: "local_only",
+  describe("connect, for a contact with a connection to the owner", () => {
+    const connectOwner = (contactId: string, scope: "shared" | "local_only", source = SENTINEL) => upsertGraphEdge({
+      srcType: "contact", srcId: getOwnerContactId()!, dstType: "contact", dstId: contactId, edgeType: "connected_to", source, scope,
     });
-    const refusal = async (flag: { includeLocalOnly?: boolean }) => {
-      const error = await viaTool(contact.id, "connect", flag).then(() => null, (thrown: unknown) => thrown as AgentToolError);
+    const refusal = async (contactId: string, flag: { includeLocalOnly?: boolean } = {}) => {
+      const error = await viaTool(contactId, "connect", flag).then(() => null, (thrown: unknown) => thrown as AgentToolError);
       return JSON.stringify([error?.message, error?.details]);
     };
+    const namesSource = expect.stringContaining(`"source":"${SENTINEL}"`);
 
-    expect(await refusal({})).toContain("already_connected");
-    expect(await refusal({})).not.toContain(SENTINEL);
-    expect(await refusal({ includeLocalOnly: true })).toContain(SENTINEL);
-    expect((await viaRoute(contact.id, "connect")).text).toContain(SENTINEL);
+    it("counts a private connection for a caller who asks for private data, and from the contact's playbook", async () => {
+      const contact = createDispatchContact("Lee Probe");
+      connectOwner(contact.id, "local_only");
+
+      expect(await refusal(contact.id, { includeLocalOnly: true })).toMatch(new RegExp(`already_connected.*${SENTINEL}|${SENTINEL}.*already_connected`));
+      expect(await refusal(contact.id, { includeLocalOnly: true })).toEqual(namesSource);
+      expect((await viaRoute(contact.id, "connect")).text).toEqual(namesSource);
+      expect(getTasksByContact(contact.id)).toHaveLength(0);
+    });
+
+    it("starts the run for any other caller", async () => {
+      const [plain, connected] = [createDispatchContact("Lee Probe"), createDispatchContact("Lee Probe")];
+      connectOwner(connected!.id, "local_only");
+      const start = async (contactId: string) => {
+        const { status, text } = await dispatch(contactId, "connect", () => viaTool(contactId, "connect"));
+        expect(status).toBe(201);
+        const { workflowRunId, taskId } = JSON.parse(text) as { workflowRunId: string; taskId: string };
+        // The instructions: look at LinkedIn first, and propose nothing to somebody who is connected there.
+        expect(text).toContain("already a 1st-degree connection, follow the existing-connection rule in nurture step N3 and stop");
+        expect(readBrief(text)).toMatch(/N3\. Observe only: [^\n]*Read, never interact\.\n[^\n]*already shows a first-degree connection, mark the goal achieved with [^\n]*? and stop\. [^]*\nN3a\./);
+        endRuns();
+        return [contactId, workflowRunId, taskId]
+          .reduce((rest, id) => rest.replaceAll(id, "ID"), text)
+          .replace(/"(\w+At|dueDate)":\d+/g, '"$1":0');
+      };
+      expect(await start(connected!.id)).toBe(await start(plain!.id));
+    });
+
+    it.each([
+      ["shared", [], {}],
+      ["local_only", ["the run"], {}],
+      ["local_only", ["the run"], { includeLocalOnly: true }],
+    ] as const)("a run that waits is checked again against shared connections: %s, %j, started with %j", async (scope, sent, flag) => {
+      const [ahead, contact] = [createDispatchContact("Contact Ahead"), createDispatchContact("Lee Probe")];
+      await dispatch(ahead!.id, "connect");
+      const { text } = await dispatch(contact!.id, "connect", () => viaTool(contact!.id, "connect", flag));
+      expect(JSON.parse(text)).toMatchObject({ waiting: { behindRunId: expect.any(String) } });
+      connectOwner(contact!.id, scope);
+      db.update(workflowRuns).set({ status: "completed" }).where(eq(workflowRuns.status, "running")).run();
+
+      const nobodyWorks = async () => new Response(JSON.stringify({ success: true, workspaces: [] }));
+      const env = { ...process.env, RTX_APP_ID: "test-app-id", RTX_API_BASE_URL: "http://127.0.0.1:3001", STORAGE_DIR: state.storageDir };
+      expect((await sendWaitingRuns({ env, fetchImpl: nobodyWorks })).sent).toEqual(sent.map(() => dispatchRunId(text)));
+      const [task] = getTasksByContact(contact!.id);
+      expect(task!.status === "blocked").toBe(scope === "shared");
+      expect(JSON.stringify(task).includes("1st-degree LinkedIn connection")).toBe(scope === "shared");
+    });
+
+    it("refuses for an achieved connect goal by that goal", async () => {
+      const contact = createDispatchContact("Lee Probe");
+      connectOwner(contact.id, "local_only");
+      db.update(contacts).set({ relationshipGoal: "connect", relationshipGoalStatus: "achieved" }).where(eq(contacts.id, contact.id)).run();
+      const answer = await refusal(contact.id);
+      expect(answer).toContain("connect goal is already achieved");
+      expect(answer).not.toContain("1st-degree");
+    });
+
+    it("refuses for a shared connection, whoever asks", async () => {
+      const contact = createDispatchContact("Lee Probe");
+      connectOwner(contact.id, "shared", "sync:linkedin");
+      for (const flag of [{}, { includeLocalOnly: true }]) {
+        expect(await refusal(contact.id, flag)).toContain("seen by LinkedIn sync");
+      }
+    });
   });
 
   it("instructions of the caller's own hold no private text, and no word about any", async () => {

@@ -1,4 +1,4 @@
-import { and, eq, ne } from "drizzle-orm";
+import { and, eq, ne, or } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import {
   contactChannels,
@@ -54,6 +54,8 @@ export type ListOrgPeopleOptions = {
    * person their own data.
    */
   sharedEmailsOnly?: boolean;
+  /** The ID of a job at this company that is listed even if it is private. The other filters still hold. */
+  alsoJobId?: string;
 };
 
 function emailStatus(contactId: string, sharedOnly: boolean): OrgPersonRow["emailStatus"] {
@@ -89,7 +91,10 @@ export function listOrgPeople(orgId: string, options: ListOrgPeopleOptions = {})
     .where(
       and(
         eq(contactEmployments.orgId, orgId),
-        options.includeLocalOnly ? undefined : eq(contactEmployments.scope, "shared"),
+        options.includeLocalOnly ? undefined : or(
+          eq(contactEmployments.scope, "shared"),
+          options.alsoJobId ? eq(contactEmployments.id, options.alsoJobId) : undefined,
+        ),
       ),
     )
     .all();

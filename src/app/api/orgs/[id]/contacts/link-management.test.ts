@@ -3,10 +3,12 @@ import { NextRequest } from "next/server";
 import { POST } from "./route";
 import { DELETE, PATCH } from "./[contactId]/route";
 import { createContact } from "@/lib/db/queries/contacts";
+import { createContactChannel } from "@/lib/db/queries/contact-channels";
 import { createContactEmployment } from "@/lib/db/queries/contact-employments";
+import { logInteraction } from "@/lib/db/queries/interactions";
 import { createOrg } from "@/lib/db/queries/orgs";
 import { db } from "@/lib/db/client";
-import { contactEmployments, graphEdges } from "@/lib/db/schema";
+import { contactEmployments, graphEdges, orgs } from "@/lib/db/schema";
 import { resetCoreTables } from "@/test/db";
 
 describe("company people link management", () => {
@@ -66,5 +68,84 @@ describe("company people link management", () => {
     );
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ contact: { id: contactId }, employment: { id: edited.id, title: "VP" } });
+  });
+
+  describe("the person in the answer to an edit", () => {
+    const SHARED_AT = 1_780_000_000;
+    const PRIVATE_AT = 1_790_000_000;
+
+    function seedPerson(jobScope: "shared" | "local_only", entries: ("shared" | "local_only")[]) {
+      const org = createOrg({ name: "Link Co" });
+      const { id: contactId } = createContact({ name: "Person" });
+      const job = createContactEmployment({
+        contactId, orgId: org.id, title: "Engineer", startedAt: 1_700_000_000, isCurrent: true, source: "test", scope: jobScope,
+      });
+      for (const scope of entries) {
+        createContactChannel({ contactId, channelType: "email", value: `${scope}@example.com`, scope, isVerified: scope === "local_only", source: "test" });
+        logInteraction({
+          contactId, interactionType: "dm", direction: "inbound", platform: "linkedin", scope,
+          occurredAt: scope === "shared" ? SHARED_AT : PRIVATE_AT,
+        });
+      }
+      return { orgId: org.id, contactId, jobId: job.id };
+    }
+
+    async function edit({ orgId, contactId }: { orgId: string; contactId: string }, change: object, query = "") {
+      const response = await PATCH(
+        new NextRequest(`http://localhost/api/orgs/${orgId}/contacts/${contactId}${query}`, { method: "PATCH", body: JSON.stringify(change) }),
+        { params: Promise.resolve({ id: orgId, contactId }) },
+      );
+      expect(response.status).toBe(200);
+      return response.json();
+    }
+
+    it.each(["shared", "local_only"] as const)("comes from shared entries for a %s job", async (jobScope) => {
+      const both = await edit(seedPerson(jobScope, ["local_only", "shared"]), { title: "VP" });
+      expect(both).toMatchObject({ emailStatus: { status: "unverified", address: "shared@example.com" }, lastInteractionAt: SHARED_AT });
+
+      const onlyShared = await edit(seedPerson(jobScope, ["shared"]), { title: "VP" });
+      expect(both.strength.components).toEqual(onlyShared.strength.components);
+      expect(both.strength.components).not.toEqual([]);
+
+      const none = await edit(seedPerson(jobScope, ["local_only"]), { title: "VP" });
+      expect(none).toMatchObject({ emailStatus: { status: "none", address: null }, lastInteractionAt: null });
+    });
+
+    it.each(["shared", "local_only"] as const)("has every entry for a %s job when the caller asks for private entries", async (jobScope) => {
+      const person = seedPerson(jobScope, ["shared", "local_only"]);
+      expect(await edit(person, { title: "VP" }, "?includeLocalOnly=true")).toMatchObject({
+        worksAtTitle: "VP",
+        employment: { id: person.jobId, title: "VP", isCurrent: true, startedAt: 1_700_000_000, source: "test" },
+        emailStatus: { status: "verified", address: "local_only@example.com" },
+        lastInteractionAt: PRIVATE_AT,
+      });
+    });
+
+    it("names of a private job what the call sent, and stores the edit", async () => {
+      const person = seedPerson("local_only", ["shared"]);
+      const answer = await edit(person, { isCurrent: false });
+      expect(answer.employment).toEqual({ id: person.jobId, isCurrent: false, scope: "local_only", redacted: true });
+      expect(answer.contact.id).toBe(person.contactId);
+      expect(answer).not.toHaveProperty("worksAtTitle");
+      expect((await edit(person, { title: null })).worksAtTitle).toBeNull();
+      expect((await edit(person, { title: "VP" })).worksAtTitle).toBe("VP");
+      expect(db.select().from(contactEmployments).all()).toMatchObject([{ id: person.jobId, title: "VP", isCurrent: false, scope: "local_only" }]);
+    });
+
+    it("names of a job at a private company what the call sent", async () => {
+      const person = seedPerson("shared", ["shared"]);
+      db.update(orgs).set({ scope: "local_only" }).run();
+      const answer = await edit(person, { isCurrent: false });
+      expect(answer.employment).toEqual({ id: person.jobId, isCurrent: false, scope: "shared", redacted: true });
+      expect(answer).not.toHaveProperty("worksAtTitle");
+      expect((await edit(person, { title: "VP" }, "?includeLocalOnly=true")).employment).toMatchObject({ title: "VP", startedAt: 1_700_000_000 });
+    });
+
+    it("has the whole shared job", async () => {
+      const person = seedPerson("shared", ["shared"]);
+      expect((await edit(person, { isCurrent: false })).employment).toEqual({
+        id: person.jobId, title: "Engineer", isCurrent: false, startedAt: 1_700_000_000, endedAt: null, source: "test",
+      });
+    });
   });
 });
