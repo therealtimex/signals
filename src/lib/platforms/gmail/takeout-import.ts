@@ -84,7 +84,7 @@ function processTakeoutRow(
     }).id;
   }
   keepPhoneNumbers(contactId, row);
-  matcher.remember(card, contactId, mapTakeoutRowToAccount(row));
+  matcher.remember(card, contactId, mapTakeoutRowToAccount(row), { isNew: found.kind === "new" });
   recalcEnrichment(contactId);
   jobs.add(contactId, row.displayName || row.email || row.resourceId, row);
   if (found.kind === "known") {

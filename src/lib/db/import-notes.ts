@@ -33,6 +33,8 @@ type Note = {
   picked?: ImportedFrom | "scan" | null;
   /** The ids of the companies that the job had before somebody corrected it here. A card with one of them means this job. */
   was?: string[];
+  /** The company that a card named, by the key of the name it had there. The company can have another name since then. */
+  names?: Record<string, string>;
 };
 type Row = { metadata?: string | null; title?: string | null; source: string; createdAt: number; updatedAt: number };
 
@@ -47,12 +49,13 @@ function objectIn(metadata: string | null | undefined): Record<string, unknown> 
 
 const readNote = (metadata: string | null | undefined) => (objectIn(metadata)?.[NOTE_KEY] ?? {}) as Note;
 
-function withNote(metadata: string | null, { title, picked, was }: Note): string | null {
+function withNote(metadata: string | null, { title, picked, was, names }: Note): string | null {
   const root = objectIn(metadata);
   if (!root) return metadata;
   const { [NOTE_KEY]: before, ...rest } = root;
-  if (title === undefined && picked === undefined && !was?.length) return before === undefined ? metadata : JSON.stringify(rest);
-  return JSON.stringify({ ...rest, [NOTE_KEY]: { title, picked, ...(was?.length ? { was } : {}) } });
+  const hasNames = Object.keys(names ?? {}).length > 0;
+  if (title === undefined && picked === undefined && !was?.length && !hasNames) return before === undefined ? metadata : JSON.stringify(rest);
+  return JSON.stringify({ ...rest, [NOTE_KEY]: { title, picked, ...(was?.length ? { was } : {}), ...(hasNames ? { names } : {}) } });
 }
 
 /** A row for everything that leaves the database layer. */
@@ -131,24 +134,45 @@ export function canImportTitle(job: Row & { title: string | null }, from: Import
  * source. What is known of the row stays.
  */
 export function noteOfSameValue(row: Row & { metadata: string | null }, { title, isPicked }: Write, source: string): string | null {
-  const { title: ofTitle, picked, was } = readNote(row.metadata);
+  const note = readNote(row.metadata);
+  const { title: ofTitle, picked } = note;
   const from = (isUntouched(row) && importedFrom(row.source)) || importedFrom(source);
   if (!from) return row.metadata;
   return withNote(row.metadata, {
+    ...note,
     title: ofTitle === undefined && title ? { from, value: title } : ofTitle,
     picked: (picked === undefined || picked === "scan") && isPicked ? from : picked,
-    was,
   });
 }
 
 /** Whether a job had this company before it was corrected here. */
 export const wasAtCompany = (job: Row & { orgId: string }, orgId: string) => job.orgId !== orgId && (readNote(job.metadata).was?.includes(orgId) ?? false);
 
+/** The metadata of a job once a card named its company, or an earlier one of it. */
+export function noteOfCompanyName(metadata: string | null, key: string, orgId: string): string | null {
+  const note = readNote(metadata);
+  return note.names?.[key] === orgId ? metadata : withNote(metadata, { ...note, names: { ...note.names, [key]: orgId } });
+}
+
+/** The id of the company that had this name when a card brought it for the job. */
+export function companyNamedOnCard(metadata: string | null, key: string): string | undefined {
+  const { names = {} } = readNote(metadata);
+  return Object.hasOwn(names, key) ? names[key] : undefined;
+}
+
+/** Whether a card brought this company for the job under another name, and none under this one. */
+export function hasCompanyByOtherName(metadata: string | null, key: string, orgId: string): boolean {
+  const { names = {} } = readNote(metadata);
+  return companyNamedOnCard(metadata, key) !== orgId && Object.values(names).includes(orgId);
+}
+
 /** The metadata of a job that had company `before`, once that one became a part of `after`. */
 export function noteOfMergedCompany(metadata: string | null, before: string, after: string): string | null {
   const note = readNote(metadata);
-  if (!note.was?.includes(before)) return metadata;
-  return withNote(metadata, { ...note, was: [...new Set(note.was.map((id) => (id === before ? after : id)))] });
+  const names = Object.entries(note.names ?? {});
+  if (!note.was?.includes(before) && !names.some(([, id]) => id === before)) return metadata;
+  const kept = (id: string) => (id === before ? after : id);
+  return withNote(metadata, { ...note, was: [...new Set(note.was?.map(kept))], names: Object.fromEntries(names.map(([key, id]) => [key, kept(id)])) });
 }
 
 /**
@@ -165,5 +189,6 @@ export function noteOfFold(
     title: takes.title || (same.title && taken.title === null) ? taken.title : note.title,
     picked: takes.isPicked || (same.isPicked && taken.picked === null) ? taken.picked : note.picked,
     was: [...new Set([...(note.was ?? []), ...(taken.was ?? [])])],
+    names: { ...taken.names, ...note.names },
   });
 }

@@ -1,4 +1,6 @@
 import { and, eq, gte, lt, or, sql } from "drizzle-orm";
+import { parseContactAliases } from "@/lib/contact-aliases";
+import { foldLatinLetters } from "@/lib/contacts/dedupe/normalize";
 import { db } from "@/lib/db/client";
 import type { ChannelType } from "@/lib/db/channel-types";
 import { listChannelsByNormalizedValue, listContactChannels } from "@/lib/db/queries/contact-channels";
@@ -8,7 +10,7 @@ import { getContactById, getContactsByIds, isContactArchived, parseName } from "
 import { createIdentity, listIdentitiesByContact } from "@/lib/db/queries/identities";
 import { contactIdentities, contacts } from "@/lib/db/schema";
 import type { ContactIdentity, NewContactIdentity } from "@/lib/db/types";
-import { fullNameOf, hasFullName, hasRealName, haveSameWords, isRealName, isSameName, namesFit, readName, saysLess, withoutPartner, withoutTextBehindComma, type PersonName } from "@/lib/platforms/gmail/same-person";
+import { fullNameOf, hasFullName, hasRealName, haveSameWords, isRealName, isSameName, isSameWord, namesFit, readName, saysLess, spellingKey, withoutPartner, withoutTextBehindComma, type PersonName } from "@/lib/platforms/gmail/same-person";
 import { takeoutNameKey } from "@/lib/platforms/gmail/takeout-parse";
 
 export type KnownContact = NonNullable<ReturnType<typeof getContactById>>;
@@ -38,8 +40,8 @@ export type CardAccount = Omit<NewContactIdentity, "id" | "contactId" | "platfor
 export type FoundContact =
   /**
    * `seen` is the name the card had when Signals last put it on this contact, and `isFromCard` says
-   * that the contact's full name is the one the card had then. `keepsName`: the card only stays here from an
-   * earlier version, so it doesn't say what the contact is called.
+   * that the contact's full name is the one the card had then. `keepsName`: the card stays here from an
+   * earlier version, or the contact was renamed in Signals, so it doesn't say what the contact is called.
    */
   | { kind: "known"; contact: KnownContact; seen?: PersonName; isFromCard?: boolean; keepsName?: boolean }
   /** `knownAddress`: another contact already has an email address of the card. */
@@ -206,15 +208,17 @@ function sharesChannel(card: CardOwner, contactId: string): boolean {
 /**
  * What Signals keeps with a remembered card: the last name it had, or every name that came with an address, the
  * last one at the end. A card without a name leaves none, because it can be anybody's at that address.
+ * `addedContact` is the id of the contact that the card added.
  */
-type CardNames = { cardName?: PersonName; cardNames?: string[] };
+type CardNames = { cardName?: PersonName; cardNames?: string[]; addedContact?: string };
 
-export function savedNames(identity: ContactIdentity | undefined): CardNames {
+export function savedNames(identity: Pick<ContactIdentity, "platformData"> | undefined): CardNames {
   try {
-    const { cardName, cardNames } = JSON.parse(identity?.platformData ?? "{}") as CardNames;
+    const { cardName, cardNames, addedContact } = JSON.parse(identity?.platformData ?? "{}") as CardNames;
     return {
       cardName: cardName && typeof cardName === "object" && hasRealName(cardName) ? cardName : undefined,
       cardNames: Array.isArray(cardNames) ? cardNames.filter((name) => typeof name === "string") : undefined,
+      addedContact: typeof addedContact === "string" ? addedContact : undefined,
     };
   } catch {
     return {};
@@ -240,6 +244,84 @@ function rememberedNames(contactId: string): PersonName[] {
   });
 }
 
+/** Small words of family names, and usual middle names in Vietnam: having one of them in common says nothing. */
+const SMALL_WORDS = new Set(["al", "bin", "da", "de", "der", "di", "el", "la", "le", "thi", "van", "von"]);
+
+/** Whether two names have the first or the last name in common, also in the other order or without accents. An initial says too little. */
+function sharesFirstOrLastName(a: PersonName, b: PersonName): boolean {
+  const [left, right] = [a, b].map((person) => {
+    const { words } = readName(fullNameOf(person));
+    return [words[0], words.at(-1)].filter((word): word is string => !!word && !/^[^\p{Script=Han}\p{Script=Hangul}]$/u.test(word) && !SMALL_WORDS.has(foldLatinLetters(word)));
+  });
+  return left!.some((word) => right!.some((other) => isSameWord(word, other)));
+}
+
+/**
+ * Whether this card added the contact, or has the name of the card that did: Google can have two cards of one person. Only the
+ * mark says it (`addedContact`). An earlier version could put the card of somebody else there, even in the import that added the
+ * contact, and the account that added it can be gone since then. After a merge the mark has the id of the contact that is gone.
+ */
+function hasAdded(account: ContactIdentity, contact: KnownContact): boolean {
+  const own = savedNames(account);
+  if (own.addedContact === contact.id) return true;
+  return listIdentitiesByContact(contact.id).some((identity) => {
+    const { addedContact, cardName } = identity.platform === "gmail" ? savedNames(identity) : {};
+    return addedContact === contact.id && !!cardName && !!own.cardName && fullNameOf(cardName) === fullNameOf(own.cardName);
+  });
+}
+
+/** Whether two names differ only in the order of their words, as "Hill Robert" and "Robert Hill". The card then says which one is the first name. */
+function isTurned(a: PersonName, b: PersonName): boolean {
+  const [left, right] = [a, b].map((name) => readName(fullNameOf(name)).words);
+  const sorted = (words: string[]) => [...words].sort().join(" ");
+  return isSameName(a, b, "accents count") && left!.join(" ") !== right!.join(" ") && sorted(left!) === sorted(right!);
+}
+
+/** The names that somebody goes by, shown, in the fields and `more`, as words without capitals, accents, titles and suffixes. */
+const namesAsWords = ({ name, firstName, lastName }: PersonName, more: (string | null)[] = []): string[][] =>
+  [...new Set([name, [firstName, lastName].filter(isRealName).join(" "), ...more])].flatMap((one) => (isRealName(one) ? [readName(one).words.map(foldLatinLetters)] : []));
+
+/** Whether two names can be one: the same words in any order and spelling, or one has only a part or an initial of the other. */
+function canBeOneName(a: string[], b: string[]): boolean {
+  const { left, right } = withoutPartner(a, b);
+  return left.length === 0 || right.length === 0;
+}
+
+/** Everybody's names, with the id of the contact, the card or the account. Each stands at its words, and at the letters that they begin with. */
+type NamesInUse = Map<string, { words: string[]; whose: string }[]>;
+const isLetter = (word: string) => word.length === 1;
+
+/** The names of all contacts, archived ones included, of these cards, and of all accounts: of remembered cards and LinkedIn rows, and as shown. */
+function namesInUse(cards: CardOwner[]): NamesInUse {
+  const inUse: NamesInUse = new Map();
+  const add = (whose: string, person: PersonName, more?: (string | null)[]) => {
+    for (const words of namesAsWords(person, more)) {
+      for (const place of new Set(words.flatMap((word) => (isLetter(word) ? word : [spellingKey(word), `${word[0]}*`])))) {
+        const there = inUse.get(place);
+        if (there) there.push({ words, whose });
+        else inUse.set(place, [{ words, whose }]);
+      }
+    }
+  };
+  const { id, name, firstName, lastName, aliases } = contacts;
+  for (const one of db.select({ id, name, firstName, lastName, aliases }).from(contacts).all()) add(one.id, one, parseContactAliases(one.aliases));
+  for (const one of cards) add(one.id, one.name);
+  const { platform, platformUserId, platformData, displayName } = contactIdentities;
+  const accounts = db.select({ id: contactIdentities.id, platform, platformUserId, platformData, displayName }).from(contactIdentities)
+    .where(or(sql`${displayName} IS NOT NULL`, sql`instr(${platformData}, '"cardName')`)).all();
+  for (const one of accounts) {
+    const { cardName, cardNames = [] } = savedNames(one);
+    add(one.platform === "gmail" ? one.platformUserId : one.id, cardName ?? {}, [...cardNames, one.displayName]);
+  }
+  return inUse;
+}
+
+/** Whether somebody else can have one of these names. Only names with a word in common are compared, or with a letter that can stand for one. */
+const canBeSomebodyElses = (names: string[][], inUse: NamesInUse, own: Set<string>) =>
+  names.some((words) =>
+    words.flatMap((word) => (isLetter(word) ? [word, `${word}*`] : [spellingKey(word), word[0]!]))
+      .some((place) => inUse.get(place)?.some((other) => !own.has(other.whose) && canBeOneName(words, other.words))));
+
 /**
  * Finds the contacts that the cards of one import or sync belong to (#766). Two people can share an
  * email address, so an address alone never says who it is; the names have to fit too. `alsoThere` are more contacts with the
@@ -248,8 +330,11 @@ function rememberedNames(contactId: string): PersonName[] {
  */
 export function createCardMatcher(merged: MergedNames = createMergedNames(), alsoThere: KnownContact[] = [], sharedOnly = false) {
   const cardsByAddress = new Map<string, CardOwner[]>();
+  const expected: CardOwner[] = [];
   /** The cards that have gone to a contact so far. */
   const cardsByContact = new Map<string, CardOwner[]>();
+  /** Read once, for the first renamed contact, because that goes through everybody. Whom this import adds is in `expected`. */
+  let inUse: NamesInUse | undefined;
 
   /**
    * The other names a contact goes by. Who was merged into it is the same person: the user said so.
@@ -337,6 +422,16 @@ export function createCardMatcher(merged: MergedNames = createMergedNames(), als
     );
   };
 
+  /**
+   * Whether a contact that was renamed in Signals can be somebody else than its card now: the names have nothing in common, the
+   * contact has a card with another name, too, or another contact, card or account can have the new name. Then a second contact is better than an overwritten person.
+   */
+  const isSomebodyElse = (card: CardOwner, contact: KnownContact) => {
+    if (!sharesFirstOrLastName(card.name, contact)) return true;
+    if (rememberedNames(contact.id).some((name) => hasRealName(name) && !haveOneName(card.name, name))) return true;
+    return canBeSomebodyElses(namesAsWords(contact, contact.aliases), (inUse ??= namesInUse(expected)), new Set([contact.id, card.id]));
+  };
+
   /** Note which contact a card has gone to, so that a card with another name doesn't go there too. */
   const take = (card: CardOwner, contactId: string): void => {
     cardsByContact.set(contactId, [...(cardsByContact.get(contactId) ?? []), card]);
@@ -354,6 +449,7 @@ export function createCardMatcher(merged: MergedNames = createMergedNames(), als
     /** Say which cards come with this one, before the first of them is looked up. */
     expect(cards: CardOwner[]): void {
       for (const card of cards) {
+        expected.push(card);
         for (const key of new Set(card.emails.map(addressKey))) {
           cardsByAddress.set(key, [...(cardsByAddress.get(key) ?? []), card]);
         }
@@ -363,15 +459,20 @@ export function createCardMatcher(merged: MergedNames = createMergedNames(), als
     find(card: CardOwner): FoundContact {
       const own = card.idIsAddress ? undefined : rememberedCard(card.id);
       const contact = own && getContactById(own.contactId);
+      let renamed: FoundContact | undefined;
       if (contact && !isOfAnotherCard(card, contact)) {
         const seen = savedNames(own).cardName;
         const isFromCard = seen?.name === contact.name;
-        if (fits(card.name, contact)) return { kind: "known", contact, seen, isFromCard };
+        // Renamed in Signals: the card is still the one that added the contact, with the name it had. After a merge the cards decide.
+        const isSameCard = !!seen && hasRealName(card.name) && fullNameOf(seen) === fullNameOf(card.name);
+        const isRenamed = isSameCard && fullNameOf(card.name) !== fullNameOf(contact) && !isTurned(card.name, contact) && merged.of(contact.id).length === 0 && hasAdded(own!, contact);
+        if (fits(card.name, contact)) return { kind: "known", contact, seen, isFromCard, keepsName: isRenamed || undefined };
         if (staysHere(card, contact)) return { kind: "known", contact, seen, keepsName: true };
         // Renamed in Google: the contact still is called exactly like the card before, and has an address or a number of
         // it. A card that said less, such as "Hill" on Alice Hill, never said who it is, so it is looked up like a new one.
         const hadItsName = !!seen && (haveOneName(seen, { name: fullNameOf(contact) }) || isSameName(seen, contact, "accents count")) && !isOnlyPart(contact, contact);
         if (hadItsName && sharesChannel(card, contact.id)) return { kind: "known", contact, seen, isFromCard };
+        if (isRenamed && !isSomebodyElse(card, contact)) renamed = { kind: "known", contact, seen, keepsName: true };
       }
       if (card.match) {
         const known = findContactByNameAndPhone(card.match);
@@ -386,7 +487,7 @@ export function createCardMatcher(merged: MergedNames = createMergedNames(), als
       const isInUse = (one: KnownContact) => !isContactArchived(one.metadata);
       const fitting = [...candidates.values()].filter((one) => fits(card.name, one) || staysHere(card, one));
       const free = fitting.filter((one) => !isOfAnotherCard(card, one));
-      if (free.length === 0) return { kind: "new", knownAddress: withAddress.length > 0 };
+      if (free.length === 0) return renamed ?? { kind: "new", knownAddress: withAddress.length > 0 };
       // A remembered contact that was archived is still known, but one that is in use comes first. The contact of
       // another card counts here too: that it is taken doesn't make the one that is left over the right one.
       const possible = free.some(isInUse) ? fitting.filter(isInUse) : free;
@@ -408,9 +509,9 @@ export function createCardMatcher(merged: MergedNames = createMergedNames(), als
      * first contact that got it; everybody else with that address gets it with the contact's id behind.
      *
      * Only the contact sync brings a known account up to date (`isSync`). A file changes nothing but the
-     * name on it: the time of the last sync decides which account a profile value is shown from (#754).
+     * name on it: the time of the last sync decides which account a profile value is shown from (#754). `isNew`: the card added the contact.
      */
-    remember(card: CardOwner, contactId: string, data: CardAccount, isSync = false): void {
+    remember(card: CardOwner, contactId: string, data: CardAccount, { isSync = false, isNew = false } = {}): void {
       take(card, contactId);
       if (card.idIsAddress) {
         const name = fullNameOf(card.name);
@@ -441,7 +542,7 @@ export function createCardMatcher(merged: MergedNames = createMergedNames(), als
       // While the contact doesn't have the new name, or the card has none now, the old one stays: it is what the card is known by.
       const isNewName = hasRealName(card.name) && !(isHere && contact && !fits(card.name, contact));
       const cardName = isNewName ? card.name : isHere ? savedNames(existing).cardName : undefined;
-      const platformData = withNames(isHere && !isSync ? existing.platformData : data.platformData, { cardName });
+      const platformData = withNames(isHere && !isSync ? existing.platformData : data.platformData, { cardName, addedContact: isNew ? contactId : isHere ? savedNames(existing).addedContact : undefined });
       if (isHere) {
         const { platformHandle, lastSyncedAt } = data;
         // Through the rule for profile values, which keeps the note of what was typed or cleared here (#754).
