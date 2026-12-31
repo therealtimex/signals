@@ -242,7 +242,7 @@ export function ContactListClient({
             value={filters.funnelStage ?? "all"}
             onValueChange={(v) => updateParams("funnelStage", v)}
           >
-            <SelectTrigger className="w-[160px]">
+            <SelectTrigger className="w-[160px]" aria-label="Funnel stage">
               <SelectValue placeholder="Funnel stage" />
             </SelectTrigger>
             <SelectContent>
@@ -257,7 +257,7 @@ export function ContactListClient({
             value={filters.platform ?? "all"}
             onValueChange={(v) => updateParams("platform", v)}
           >
-            <SelectTrigger className="w-[160px]">
+            <SelectTrigger className="w-[160px]" aria-label="Platform">
               <SelectValue placeholder="Platform" />
             </SelectTrigger>
             <SelectContent>
@@ -285,7 +285,7 @@ export function ContactListClient({
             value={filters.relationshipGoal ?? "all"}
             onValueChange={(v) => updateParams("relationshipGoal", v)}
           >
-            <SelectTrigger className="w-[180px]">
+            <SelectTrigger className="w-[180px]" aria-label="Relationship goal">
               <SelectValue placeholder="Relationship goal" />
             </SelectTrigger>
             <SelectContent>
@@ -301,7 +301,7 @@ export function ContactListClient({
             value={filters.relationshipGoalStatus ?? "all"}
             onValueChange={(v) => updateParams("relationshipGoalStatus", v)}
           >
-            <SelectTrigger className="w-[160px]">
+            <SelectTrigger className="w-[160px]" aria-label="Goal status">
               <SelectValue placeholder="Goal status" />
             </SelectTrigger>
             <SelectContent>
@@ -317,7 +317,7 @@ export function ContactListClient({
             value={filters.hasRelationshipGoal ? "true" : "all"}
             onValueChange={(v) => updateParams("hasRelationshipGoal", v)}
           >
-            <SelectTrigger className="w-[170px]">
+            <SelectTrigger className="w-[170px]" aria-label="Goal assigned">
               <SelectValue placeholder="Goal assigned" />
             </SelectTrigger>
             <SelectContent>
@@ -329,7 +329,7 @@ export function ContactListClient({
             value={filters.enrichmentTier ?? "all"}
             onValueChange={(v) => updateParams("enrichmentTier", v)}
           >
-            <SelectTrigger className="w-[180px]">
+            <SelectTrigger className="w-[180px]" aria-label="Enrichment">
               <SelectValue placeholder="Enrichment" />
             </SelectTrigger>
             <SelectContent>
@@ -387,7 +387,7 @@ export function ContactListClient({
             </SelectContent>
           </Select>
           <Select value={sortValue} onValueChange={updateSort}>
-            <SelectTrigger className="w-[200px]">
+            <SelectTrigger className="w-[200px]" aria-label="Sort by">
               <SelectValue placeholder="Sort" />
             </SelectTrigger>
             <SelectContent>
@@ -409,6 +409,7 @@ export function ContactListClient({
           <button
             type="button"
             onClick={() => setAdvancedOpen((open) => !open)}
+            aria-expanded={advancedOpen}
             className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground transition-colors"
           >
             {advancedOpen ? (
@@ -429,7 +430,7 @@ export function ContactListClient({
                 value={filters.createdSource ?? "all"}
                 onValueChange={(v) => updateParams("createdSource", v)}
               >
-                <SelectTrigger className="w-[170px]">
+                <SelectTrigger className="w-[170px]" aria-label="Created via">
                   <SelectValue placeholder="Created via" />
                 </SelectTrigger>
                 <SelectContent>
@@ -445,7 +446,7 @@ export function ContactListClient({
                 value={filters.createdSourceDetail ?? "all"}
                 onValueChange={(v) => updateParams("createdSourceDetail", v)}
               >
-                <SelectTrigger className="w-[220px]">
+                <SelectTrigger className="w-[220px]" aria-label="Source detail">
                   <SelectValue placeholder="Source detail" />
                 </SelectTrigger>
                 <SelectContent>
@@ -461,7 +462,7 @@ export function ContactListClient({
                 value={filters.createdTemplateId ?? "all"}
                 onValueChange={(v) => updateParams("createdTemplateId", v)}
               >
-                <SelectTrigger className="w-[220px]">
+                <SelectTrigger className="w-[220px]" aria-label="Workflow template">
                   <SelectValue placeholder="Workflow template" />
                 </SelectTrigger>
                 <SelectContent>
@@ -477,7 +478,7 @@ export function ContactListClient({
                 value={filters.createdWorkflowRunId ?? "all"}
                 onValueChange={(v) => updateParams("createdWorkflowRunId", v)}
               >
-                <SelectTrigger className="w-[240px]">
+                <SelectTrigger className="w-[240px]" aria-label="Workflow run">
                   <SelectValue placeholder="Workflow run" />
                 </SelectTrigger>
                 <SelectContent>
@@ -497,10 +498,11 @@ export function ContactListClient({
 
       {contacts.length === 0 ? (
         <Card>
-          <CardContent className="pt-6">
+          <CardContent className="flex flex-col items-center gap-3 pt-6">
             <p className="text-sm text-muted-foreground text-center">
               No contacts match your filters.
             </p>
+            {hasUserFilters ? <Button variant="outline" size="sm" onClick={clearFilters}>Clear filters</Button> : null}
           </CardContent>
         </Card>
       ) : (

@@ -47,4 +47,17 @@ export function pageOrLast<List extends { total: number }>(
   return asked > last ? { ...list(last), page: last } : { ...found, page: asked };
 }
 
+/** How many entries a list shows, under its heading: "3 of 25 companies" when a filter leaves some out, else "25 companies". */
+export function formatListCount(
+  total: number,
+  unfilteredTotal: number,
+  hasFilters: boolean,
+  [one, many]: readonly [one: string, many: string],
+): string {
+  if (hasFilters && total !== unfilteredTotal) {
+    return `${total.toLocaleString()} of ${unfilteredTotal.toLocaleString()} ${many}`;
+  }
+  return total === 1 ? `1 ${one}` : `${total.toLocaleString()} ${many}`;
+}
+
 export { DEFAULT_PAGE_SIZE };
