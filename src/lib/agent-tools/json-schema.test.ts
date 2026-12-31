@@ -37,7 +37,7 @@ describe("zodToParameters", () => {
     expect(params.properties.when.type).toEqual(["number", "null"]);
     expect(params.properties.kind).toMatchObject({ type: ["string", "null"], enum: ["a", "b", null] });
     expect(params.properties.plain.type).toBe("string");
-    expect(params.properties.loose.type).toBeUndefined();
+    expect(params.properties.loose).toEqual({ anyOf: [{ type: "string" }, { type: "number" }, { type: "null" }] });
   });
 
   it("lets the event tools and upsert_goal clear fields with null, with null listed once", () => {
@@ -72,5 +72,63 @@ describe("zodToParameters", () => {
 
     expect(params.properties.avatarUrl.description).toContain("server-attested identity");
     expect(params.properties.avatarUrl.description).toContain("never synthesize a profile slug");
+  });
+
+  const field = (schema: z.ZodTypeAny) =>
+    (zodToParameters(z.object({ field: schema })) as { properties: Record<string, unknown> }).properties.field;
+  const kinds = z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("none") }).strict(),
+    z.object({ kind: z.literal("own"), id: z.string() }).passthrough(),
+  ]);
+
+  it.each<[string, z.ZodTypeAny, unknown]>([
+    ["any value", z.unknown(), {}],
+    ["any value, or null", z.any().nullable().describe("why"), { description: "why" }],
+    ["a list of any values", z.array(z.unknown()), { type: "array", items: {} }],
+    ["any keys", z.record(z.unknown()), { type: "object", additionalProperties: true }],
+    ["keys with numbers", z.record(z.number()), { type: "object", additionalProperties: { type: "number" } }],
+    ["a text or an object", z.union([z.string(), z.record(z.unknown())]).optional().describe("either"), {
+      anyOf: [{ type: "string" }, { type: "object", additionalProperties: true }],
+      description: "either",
+    }],
+    ["an address or nothing", z.string().email().optional().or(z.literal("")), { anyOf: [{ type: "string" }, { const: "" }] }],
+    ["numbers to choose from", z.union([z.literal(1), z.literal(2)]).describe("tier"), {
+      type: "number",
+      enum: [1, 2],
+      description: "tier",
+    }],
+    ["values of two types", z.union([z.literal(1), z.literal("all")]).nullable(), {
+      type: ["number", "string", "null"],
+      enum: [1, "all", null],
+    }],
+    ["one value, or null", z.literal("live").nullable().describe("mode"), {
+      anyOf: [{ const: "live" }, { type: "null" }],
+      description: "mode",
+    }],
+    ["objects told apart by a key", kinds, {
+      anyOf: [
+        { type: "object", properties: { kind: { const: "none" } }, required: ["kind"], additionalProperties: false },
+        {
+          type: "object",
+          properties: { kind: { const: "own" }, id: { type: "string" } },
+          required: ["kind", "id"],
+          additionalProperties: true,
+        },
+      ],
+    }],
+    ["a description on an object, a check or a fixed value", z.array(
+      z.object({ a: z.literal("x").describe("fixed"), b: z.string().refine(Boolean).describe("checked") }).describe("row"),
+    ), {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { a: { const: "x", description: "fixed" }, b: { type: "string", description: "checked" } },
+        required: ["a", "b"],
+        additionalProperties: false,
+        description: "row",
+      },
+    }],
+  ])("publishes %s", (_, schema, expected) => {
+    expect(field(schema)).toEqual(expected);
   });
 });
