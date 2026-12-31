@@ -58,6 +58,14 @@ const nextConfig = {
   outputFileTracingExcludes: {
     "/*": ["node_modules/sharp/**/*", "node_modules/@img/**/*"],
   },
+  // `next build` checks types without the test files: with them the check needs about 2 GB of heap,
+  // which is all that Node normally takes on a computer with less than about 15 GB of memory.
+  // `npm run typecheck` checks every file. The npm package has no tsconfig.build.json.
+  typescript: {
+    tsconfigPath: existsSync(resolve(import.meta.dirname, "tsconfig.build.json"))
+      ? "tsconfig.build.json"
+      : "tsconfig.json",
+  },
   serverExternalPackages: ["better-sqlite3", "playwright", "playwright-core"],
   devIndicators: false,
   // A request src/proxy.ts handles is buffered and cut at this size, 10 MB by default. Under a

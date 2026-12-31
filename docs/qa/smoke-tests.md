@@ -7,8 +7,9 @@ Runtime Playwright in `src/lib/browser/*` (publish/engage sessions) is separate 
 ## Quick start
 
 ```bash
-# Build production app first (integration uses next start)
-npm run build
+# Build the production app first (integration uses next start). The build migrates the database that
+# it finds, normally your own one in ~/.signals, so give it a throwaway folder
+SIGNALS_DATA_DIR=$(mktemp -d) npm run check:build
 
 # Run integration smoke (starts server via vitest globalSetup)
 npm run test:integration

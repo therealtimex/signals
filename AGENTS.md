@@ -51,7 +51,7 @@ the live CRM's port. `test:integration` refuses a data dir in `~/.signals` (its 
 fallback included) and any port something already listens on, before it deletes or migrates
 anything, and removes the data dir it created when it ends (`INTEGRATION_KEEP_DATA=1` keeps it).
 `db:migrate`, `dev`, and `build` do not isolate.
-Never delete or hand-edit `data.db*` or committed migrations in `src/lib/db/migrations/` (31 files)
+Never delete or hand-edit `data.db*` or committed migrations in `src/lib/db/migrations/`
 — add a new one with `npm run db:generate`.
 
 **Seed changes need no restart.** `seedTemplates()` runs at boot, and the dev server hot-reloads
@@ -74,9 +74,9 @@ applies it in about a second (`SIGNALS_DATA_DIR=/tmp/copy npm run reseed` to reh
 | One project | `npx vitest run --project unit` (also `combinations`, `latency`, `import-safety`, `embedded`; integration only through `npm run test:integration`, which sets `SIGNALS_INTEGRATION=1`) |
 | Integration suite | `npm run test:integration` |
 | Coverage (gated) | `npm run test:coverage` |
-| Migrations | `npm run db:generate` → `npm run db:migrate` |
+| Migrations | `npm run db:generate` → `npm run db:migrate` (migrates the database: set `SIGNALS_DATA_DIR` first, section 2) |
 | React Doctor (blocking in CI) | `npm run doctor` |
-| Production build | `npm run build` |
+| Production build | `npm run build` (migrates the database, too: set `SIGNALS_DATA_DIR` first, section 2) |
 
 `npm run check:all` = `check` → `check:build`, and is the same gate CI runs.
 
@@ -193,7 +193,7 @@ because those caches start cold. Worktrees are for attributing a failure to a ba
 | Agent-tools request auth | `src/lib/agent-tools/auth.ts:4` |
 | DB handle / native open | `src/lib/db/client.ts:48` (`db`); line 21 opens better-sqlite3 and is what throws on the wrong Node |
 | Schema | `src/lib/db/schema.ts` |
-| Boot hook / scheduler | `src/instrumentation.ts:204` (`initScheduler`; off in the standalone runtime via `SIGNALS_SCHEDULER_ENABLED=0`) |
+| Boot hook / scheduler | `src/instrumentation.ts`, then `src/lib/instance/boot-maintenance.ts` (`initScheduler`; off in the standalone runtime via `SIGNALS_SCHEDULER_ENABLED=0`) |
 | RTX host handshake | `src/lib/rtx/bootstrap.ts:56` (`bootstrapRtxIfEmbedded`) |
 | Enrichment routing | `src/lib/agents/router.ts:31` (`routeUrl`) |
 | Health probe | `src/app/api/health/route.ts:7` |
@@ -509,7 +509,8 @@ Two things had to be fixed for this to work, so do not "helpfully" revert either
 Vitest needs no special handling: all five projects and the coverage thresholds run unchanged
 through the symlink, because Vite resolves the real path.
 
-Building in a fresh worktree, run migrations first — `npm run db:migrate && npm run build`. A bare
+Building in a fresh worktree, set a disposable `SIGNALS_DATA_DIR` (section 2) and run migrations
+first — `npm run db:migrate && npm run build`. A bare
 `next build` against an unmigrated `SIGNALS_DATA_DIR` races page-data collection against schema
 creation and dies with `table \`contact_identities\` already exists`. `npm run check:all` already
 orders these correctly.
