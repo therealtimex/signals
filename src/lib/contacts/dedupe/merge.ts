@@ -30,10 +30,21 @@ import { noteOfFold } from "@/lib/db/import-notes";
 import { recalcContactEnrichment } from "@/lib/db/contact-enrichment-recalc";
 import { projectWorksAtFromEmployments } from "@/lib/db/employment-works-at-projection";
 import { listKeptConnections } from "@/lib/db/private-owner-connection";
-import { mergeNodeAttachments, mergeNodeEmbeddings } from "@/lib/db/merge-node-references";
-import { loadContactAvatarUploadAssetId } from "@/lib/db/queries/contact-dto";
+import {
+  bump,
+  bumpDuplicate,
+  bumpRows,
+  mergeNodeAttachments,
+  mergeNodeEmbeddings,
+  type MergeCounters as Counters,
+} from "@/lib/db/merge-node-references";
+import { listPrivateRows } from "@/lib/db/private-merge-rows";
+import { listPrivateIds } from "@/lib/db/queries/private-entries";
+import { assembleContactDto, loadContactAvatarUploadAssetId } from "@/lib/db/queries/contact-dto";
 import { getContactDtoById } from "@/lib/db/queries/contact-read-model";
+import { isSharedEmployment } from "@/lib/db/queries/contact-employments";
 import { foldGoalLink } from "@/lib/db/queries/goal-members";
+import type { ContactChannel } from "@/lib/db/types";
 import { supersedePersonaJobsForMergedContact } from "@/lib/db/queries/persona-jobs";
 import { supersedeRunbookJobsForMergedContact } from "@/lib/db/queries/runbook-jobs";
 import {
@@ -69,18 +80,19 @@ import {
  */
 const SIMPLE_REPOINTS: {
   label: string;
-  repoint: (primaryId: string, secondaryId: string) => number;
+  /** Answers how many rows moved, without those in `uncounted`. */
+  repoint: (primaryId: string, secondaryId: string, uncounted: Set<string>) => number;
 }[] = [
   {
     label: "interactions",
-    repoint: (primaryId, secondaryId) =>
-      Number(
-        db
-          .update(interactions)
-          .set({ contactId: primaryId })
-          .where(eq(interactions.contactId, secondaryId))
-          .run().changes ?? 0,
-      ),
+    repoint: (primaryId, secondaryId, uncounted) =>
+      db
+        .update(interactions)
+        .set({ contactId: primaryId })
+        .where(eq(interactions.contactId, secondaryId))
+        .returning({ id: interactions.id })
+        .all()
+        .filter(({ id }) => !uncounted.has(id)).length,
   },
   {
     label: "engagements",
@@ -150,26 +162,26 @@ const SIMPLE_REPOINTS: {
   },
   {
     label: "orgActivities",
-    repoint: (primaryId, secondaryId) =>
-      Number(
-        db
-          .update(orgActivities)
-          .set({ contactId: primaryId })
-          .where(eq(orgActivities.contactId, secondaryId))
-          .run().changes ?? 0,
-      ),
+    repoint: (primaryId, secondaryId, uncounted) =>
+      db
+        .update(orgActivities)
+        .set({ contactId: primaryId })
+        .where(eq(orgActivities.contactId, secondaryId))
+        .returning({ id: orgActivities.id })
+        .all()
+        .filter(({ id }) => !uncounted.has(id)).length,
   },
   {
     // Orgs the secondary owned. Its own `orgs` row is not a reference; only owner_contact_id is.
     label: "orgs",
-    repoint: (primaryId, secondaryId) =>
-      Number(
-        db
-          .update(orgs)
-          .set({ ownerContactId: primaryId })
-          .where(eq(orgs.ownerContactId, secondaryId))
-          .run().changes ?? 0,
-      ),
+    repoint: (primaryId, secondaryId, uncounted) =>
+      db
+        .update(orgs)
+        .set({ ownerContactId: primaryId })
+        .where(eq(orgs.ownerContactId, secondaryId))
+        .returning({ id: orgs.id })
+        .all()
+        .filter(({ id }) => !uncounted.has(id)).length,
   },
   {
     label: "snowballCandidates",
@@ -191,6 +203,8 @@ export interface MergeContactsOptions {
   autoRecalculateScore?: boolean;
   /** Validate and report without writing. */
   dryRun?: boolean;
+  /** Leaves private rows out of `moved` and `dropped`. */
+  sharedOnly?: boolean;
   reason?: string;
   workflowRunId?: string;
 }
@@ -298,13 +312,6 @@ function parseTags(raw: string | null | undefined): string[] {
   }
 }
 
-type Counters = { moved: Record<string, number>; dropped: Record<string, number> };
-
-function bump(counters: Record<string, number>, label: string, delta: number): void {
-  if (delta <= 0) return;
-  counters[label] = (counters[label] ?? 0) + delta;
-}
-
 /**
  * Channels are unique per (contactId, channelType, valueNormalized), so a
  * secondary row whose key the primary already holds must be dropped, not moved.
@@ -359,6 +366,7 @@ function mergeChannels(primaryId: string, secondaryId: string, counters: Counter
     if (kept) {
       duplicates.push(row.id);
       replacedBy.set(row.id, kept);
+      bumpDuplicate(counters, "contactChannels", row.id, kept);
       const same = primaryRows.find(({ id }) => id === kept);
       if (same?.isPrimary && row.isPrimary) {
         const metadata = noteOfFold(same.metadata, row.metadata, { same: { isPicked: true } });
@@ -378,14 +386,13 @@ function mergeChannels(primaryId: string, secondaryId: string, counters: Counter
 
   if (duplicates.length > 0) {
     db.delete(contactChannels).where(inArray(contactChannels.id, duplicates)).run();
-    bump(counters.dropped, "contactChannels", duplicates.length);
   }
   if (movable.length > 0) {
     db.update(contactChannels)
       .set({ contactId: primaryId, updatedAt: nowUnix() })
       .where(inArray(contactChannels.id, movable))
       .run();
-    bump(counters.moved, "contactChannels", movable.length);
+    bumpRows(counters, "moved", "contactChannels", movable);
   }
   if (demoted.length > 0) {
     db.update(contactChannels)
@@ -454,7 +461,7 @@ function mergeEmailCandidates(
   // Drop first: a moved row takes an address whose survivor row may be among the drops.
   if (drops.length > 0) {
     db.delete(contactEmailCandidates).where(inArray(contactEmailCandidates.id, drops)).run();
-    bump(counters.dropped, "contactEmailCandidates", drops.length);
+    bumpRows(counters, "dropped", "contactEmailCandidates", drops);
   }
   for (const row of movable) {
     const promotedChannelId = row.promotedChannelId
@@ -465,7 +472,7 @@ function mergeEmailCandidates(
       .where(eq(contactEmailCandidates.id, row.id))
       .run();
   }
-  bump(counters.moved, "contactEmailCandidates", movable.length);
+  bumpRows(counters, "moved", "contactEmailCandidates", movable.map(({ id }) => id));
 }
 
 /**
@@ -520,10 +527,10 @@ function mergeIdentities(primaryId: string, secondaryId: string, counters: Count
  *
  * Stints at a *differently named* org slip past that fold — "World Labs / Stanford
  * University" and "Stanford University / World Labs" are two org rows — and then win the
- * same tie-break for the same reason. So a merge never changes who the survivor currently
- * works for unless the incoming stint carries a `startedAt` proving it is the more recent
- * one; otherwise it moves across as history. Nothing is lost either way, and the survivor's
- * headline cannot silently degrade — which matters most when no human is watching the merge.
+ * same tie-break for the same reason. So among the stints of one kind, shared or private, a merge
+ * never changes which is current unless the incoming one carries a `startedAt` proving it is the more
+ * recent; otherwise it moves across as history. Neither kind ends the other. For an agent that doesn't
+ * ask for private entries, only the shared ones decide the headline; a page shows the later of the two by `pickCurrentEmployment`.
  */
 function mergeEmployments(primaryId: string, secondaryId: string, counters: Counters): void {
   const primaryRows = db
@@ -541,11 +548,12 @@ function mergeEmployments(primaryId: string, secondaryId: string, counters: Coun
 
   const folded: string[] = [];
   const movable: typeof rows = [];
+  const privateOrgIds = listPrivateIds("org", rows.map((row) => row.orgId));
 
   for (const row of rows) {
     // Shared with mergeOrgs so the two merges cannot drift (ADR-445-2).
     const sameOrg = primaryRows.filter((existing) => existing.orgId === row.orgId);
-    const target = pickEmploymentFoldTarget(row, sameOrg);
+    const target = pickEmploymentFoldTarget(row, sameOrg, privateOrgIds.has(row.orgId));
 
     if (!target) {
       movable.push(row);
@@ -563,22 +571,19 @@ function mergeEmployments(primaryId: string, secondaryId: string, counters: Coun
 
   if (folded.length > 0) {
     db.delete(contactEmployments).where(inArray(contactEmployments.id, folded)).run();
-    bump(counters.dropped, "contactEmployments", folded.length);
+    bumpRows(counters, "dropped", "contactEmployments", folded);
   }
   if (movable.length === 0) return;
 
   // Read the primary's current stints after the fold, which may have set isCurrent on one.
   const primaryCurrent = primaryRows.filter((row) => row.isCurrent);
-  const primaryBestStart = primaryCurrent.reduce(
-    (best, row) => Math.max(best, row.startedAt ?? -1),
-    -1,
-  );
 
   const moved: string[] = [];
   const demoted: string[] = [];
   for (const row of movable) {
-    const provesNewer = (row.startedAt ?? -1) > primaryBestStart;
-    if (primaryCurrent.length > 0 && row.isCurrent && !provesNewer) demoted.push(row.id);
+    const rivals = primaryCurrent.filter((current) => isSharedEmployment(current) === isSharedEmployment(row));
+    const provesNewer = (row.startedAt ?? -1) > Math.max(-1, ...rivals.map((current) => current.startedAt ?? -1));
+    if (rivals.length > 0 && row.isCurrent && !provesNewer) demoted.push(row.id);
     else moved.push(row.id);
   }
 
@@ -594,7 +599,7 @@ function mergeEmployments(primaryId: string, secondaryId: string, counters: Coun
       .where(inArray(contactEmployments.id, demoted))
       .run();
   }
-  bump(counters.moved, "contactEmployments", movable.length);
+  bumpRows(counters, "moved", "contactEmployments", [...moved, ...demoted]);
 }
 
 /** Personas are versioned; only one may stay `active` after the merge. */
@@ -621,7 +626,7 @@ function mergePersonas(primaryId: string, secondaryId: string, counters: Counter
     })
     .where(eq(contactPersonas.contactId, secondaryId))
     .run();
-  bump(counters.moved, "contactPersonas", rows.length);
+  bumpRows(counters, "moved", "contactPersonas", rows.map(({ id }) => id));
 }
 
 /**
@@ -648,13 +653,15 @@ function mergeRunbooks(primaryId: string, secondaryId: string, counters: Counter
         inArray(contactRunbooks.goal, survivorGoals),
       ),
     )
-    .run().changes;
+    .returning({ id: contactRunbooks.id })
+    .all();
   const moved = db
     .update(contactRunbooks)
     .set({ contactId: primaryId, updatedAt: now })
     .where(eq(contactRunbooks.contactId, secondaryId))
-    .run().changes;
-  bump(counters.moved, "contactRunbooks", superseded + moved);
+    .returning({ id: contactRunbooks.id })
+    .all();
+  bumpRows(counters, "moved", "contactRunbooks", [...superseded, ...moved].map(({ id }) => id));
 }
 
 /**
@@ -663,10 +670,8 @@ function mergeRunbooks(primaryId: string, secondaryId: string, counters: Counter
  * and can also fold an edge between the two duplicates into a self-loop.
  * When a goal was linked to both duplicates, by `targets` (#620) or as members (#628), the one
  * link left keeps the narrower scope: a private link on either side keeps the survivor's private.
- * The numbers leave out `uncounted`: these links count neither as moved nor as dropped, and a link that
- * meets one of them counts as moved. From then on, the one that is left counts like any other.
  */
-function mergeGraphEdges(primaryId: string, secondaryId: string, counters: Counters, uncounted: Set<string>): void {
+function mergeGraphEdges(primaryId: string, secondaryId: string, counters: Counters): void {
   const rows = db
     .select({
       id: graphEdges.id,
@@ -711,8 +716,6 @@ function mergeGraphEdges(primaryId: string, secondaryId: string, counters: Count
   );
 
   const drops: string[] = [];
-  let moved = 0;
-  let dropped = 0;
   for (const row of rows) {
     const srcId = row.srcType === "contact" && row.srcId === secondaryId ? primaryId : row.srcId;
     const dstId = row.dstType === "contact" && row.dstId === secondaryId ? primaryId : row.dstId;
@@ -721,7 +724,7 @@ function mergeGraphEdges(primaryId: string, secondaryId: string, counters: Count
     // no information, so it goes rather than moves.
     if (row.srcType === "contact" && row.dstType === "contact" && srcId === dstId) {
       drops.push(row.id);
-      if (!uncounted.has(row.id)) dropped += 1;
+      bumpRows(counters, "dropped", "graphEdges", [row.id]);
       continue;
     }
 
@@ -730,9 +733,7 @@ function mergeGraphEdges(primaryId: string, secondaryId: string, counters: Count
     if (kept) {
       if (row.srcType === "goal") foldGoalLink(kept.id, row);
       drops.push(row.id);
-      if (uncounted.has(row.id)) continue;
-      if (uncounted.delete(kept.id)) moved += 1;
-      else dropped += 1;
+      bumpDuplicate(counters, "graphEdges", row.id, kept.id);
       continue;
     }
     existingByKey.set(key, { id: row.id });
@@ -740,19 +741,17 @@ function mergeGraphEdges(primaryId: string, secondaryId: string, counters: Count
       .set({ srcId, dstId, updatedAt: nowUnix() })
       .where(eq(graphEdges.id, row.id))
       .run();
-    if (!uncounted.has(row.id)) moved += 1;
+    bumpRows(counters, "moved", "graphEdges", [row.id]);
   }
 
   if (drops.length > 0) {
     db.delete(graphEdges).where(inArray(graphEdges.id, drops)).run();
-    bump(counters.dropped, "graphEdges", dropped);
   }
-  bump(counters.moved, "graphEdges", moved);
 }
 
 function repointSimple(primaryId: string, secondaryId: string, counters: Counters): void {
   for (const target of SIMPLE_REPOINTS) {
-    bump(counters.moved, target.label, target.repoint(primaryId, secondaryId));
+    bump(counters.moved, target.label, target.repoint(primaryId, secondaryId, counters.uncounted));
   }
 }
 
@@ -917,7 +916,7 @@ export function mergeContacts(input: MergeContactsInput, confirm?: () => void): 
   const dryRun = options.dryRun === true;
   const autoRecalculateScore = options.autoRecalculateScore !== false;
 
-  const counters: Counters = { moved: {}, dropped: {} };
+  const counters: Counters = { moved: {}, dropped: {}, uncounted: new Set() };
   const merged: MergedMember[] = [];
 
   const run = (): typeof contacts.$inferSelect => {
@@ -927,7 +926,11 @@ export function mergeContacts(input: MergeContactsInput, confirm?: () => void): 
       throw new MergeContactsError("NOT_FOUND", `Primary contact not found: ${input.primaryContactId}`);
     }
     if (!dryRun) confirm?.();
-    const uncounted = new Set([primaryId, ...input.secondaryContactIds].flatMap((id) => listKeptConnections(id)));
+    const all = [primaryId, ...input.secondaryContactIds];
+    counters.uncounted = options.sharedOnly ? listPrivateRows("contact", all) : new Set(all.flatMap(listKeptConnections));
+    // Stands for a picture that the primary shows only because of uncounted channels.
+    const uncountedPicture = `${primaryId} picture`;
+    counters.uncounted.add(uncountedPicture);
 
     // De-duplicated so a file listing the same secondary twice does not double-count.
     for (const rawSecondaryId of [...new Set(input.secondaryContactIds)]) {
@@ -986,22 +989,26 @@ export function mergeContacts(input: MergeContactsInput, confirm?: () => void): 
 
       // Read before the secondary's identities move: an avatar it brings must not replace a picture
       // the survivor already showed, from any source.
-      const primaryShowsAvatar = getContactDtoById(primaryId)?.resolvedAvatarUrl != null;
+      const shown = getContactDtoById(primaryId);
+      const showsPicture = (channels: ContactChannel[]) => shown !== undefined
+        && assembleContactDto({ ...primary, metadata: shown.metadata }, shown.identities, channels, []).resolvedAvatarUrl !== null;
+      const channels = shown?.channels ?? [];
+      const showsCountedPicture = showsPicture(channels.filter(({ id }) => !counters.uncounted.has(id)));
+      const otherAvatarId = showsCountedPicture ? primaryId : showsPicture(channels) ? uncountedPicture : undefined;
       const lostLinkedIn = mergeIdentities(primaryId, secondary.id, counters);
       const replacedChannels = mergeChannels(primaryId, secondary.id, counters);
       mergeEmailCandidates(primaryId, secondary.id, replacedChannels, counters);
       mergeEmployments(primaryId, secondary.id, counters);
       mergePersonas(primaryId, secondary.id, counters);
       mergeRunbooks(primaryId, secondary.id, counters);
-      mergeGraphEdges(primaryId, secondary.id, counters, uncounted);
-      mergeNodeEmbeddings("contact", primaryId, secondary.id, counters.moved, counters.dropped);
+      mergeGraphEdges(primaryId, secondary.id, counters);
+      mergeNodeEmbeddings("contact", primaryId, secondary.id, counters);
       mergeNodeAttachments(
         "contact",
         primaryId,
         secondary.id,
-        counters.moved,
-        counters.dropped,
-        primaryShowsAvatar,
+        counters,
+        otherAvatarId,
       );
       // Persona jobs stay on the contact they ran for: moved, they would count as the survivor's
       // newer jobs, and `claimPersonaJobCompletion` would supersede the survivor's own running job.

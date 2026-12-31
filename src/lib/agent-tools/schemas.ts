@@ -531,7 +531,7 @@ export const mergeOrgsSchema = z.object({
   primaryOrgId: z.string().min(1),
   secondaryOrgIds: z.array(z.string().min(1)).min(1).max(20),
   dryRun: z.boolean().optional().describe(
-    "Run the merge and roll it back, returning exactly what a committed call would do. Call this first and show the plan before merging.",
+    "Run the merge and roll it back. The answer is the one that a committed call gives, so without includeLocalOnly: true it has shared rows only. Call this first and show the plan before merging.",
   ),
   domain: z.string().optional().describe(
     "Which member domain becomes the survivor's primary. Must already belong to one of the merged orgs; adding a new domain is updateOrg's job.",
@@ -542,7 +542,7 @@ export const mergeOrgsSchema = z.object({
   reason: z.string().optional(),
   workflowRunId: z.string().min(1).optional(),
   includeLocalOnly: privateFlag(
-    "Name private companies in the answer. Default false: with one among them, the answer has only IDs and what happened to each.",
+    "Name private companies in the answer, and count private rows in `moved`, `dropped` and `plan.employments`. Default false: these have shared rows only, and with a private company among them, the answer has only IDs and what happened to each.",
   ),
 });
 
@@ -557,6 +557,7 @@ export const mergeContactsSchema = z.object({
       workflowRunId: z.string().optional(),
     })
     .optional(),
+  includeLocalOnly: privateFlag("Count private rows in `moved` and `dropped`, too. Default false: shared rows only."),
 });
 
 export const upsertContactIdentitySchema = z

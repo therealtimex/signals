@@ -209,6 +209,44 @@ describe("mergeOrgs", () => {
     expect(equalRows).toHaveLength(1);
   });
 
+  describe("jobs of different scopes", () => {
+    type Scope = "shared" | "local_only";
+    /** Merges Goner into Keeper. Ida has a job at each; gives the jobs afterwards. */
+    let pair = 0;
+    const merge = (kept: { org: Scope; job: Scope; title: string | null }, other: { org: Scope; job: Scope; title: string | null }) => {
+      pair += 1;
+      const contactId = createContact({ name: "Ida" }).id;
+      const [keeper, goner] = [["Keeper", kept], ["Goner", other]].map(([name, { org, job, title }]: any) => {
+        const id = createOrg({ name: `${name} ${pair}`, source: "test" }).id;
+        db.update(orgs).set({ scope: org }).where(eq(orgs.id, id)).run();
+        employAt(contactId, id, title);
+        db.update(contactEmployments).set({ scope: job }).where(eq(contactEmployments.orgId, id)).run();
+        return id;
+      });
+      mergeOrgs({ primaryOrgId: keeper!, secondaryOrgIds: [goner!], options: { force: true } });
+      return db.select().from(contactEmployments).where(eq(contactEmployments.contactId, contactId)).all().map(({ orgId, title, scope }) => {
+        expect(orgId).toBe(keeper);
+        return `${title} ${scope}`;
+      }).sort();
+    };
+
+    it("stay two jobs, each with its own title", () => {
+      expect(merge({ org: "shared", job: "shared", title: null }, { org: "shared", job: "local_only", title: "Cook" })).toEqual(["Cook local_only", "null shared"]);
+      expect(merge({ org: "shared", job: "local_only", title: "Cook" }, { org: "shared", job: "shared", title: "Cook" })).toEqual(["Cook local_only", "Cook shared"]);
+    });
+
+    it("are private when they come from a private company to a shared one", () => {
+      expect(merge({ org: "shared", job: "shared", title: null }, { org: "local_only", job: "shared", title: "Cook" })).toEqual(["Cook local_only", "null shared"]);
+      expect(merge({ org: "shared", job: "local_only", title: null }, { org: "local_only", job: "shared", title: "Cook" })).toEqual(["Cook local_only"]);
+      expect(merge({ org: "shared", job: "shared", title: "Baker" }, { org: "local_only", job: "shared", title: "Cook" })).toEqual(["Baker shared", "Cook local_only"]);
+    });
+
+    it("keep their scope at a private company, and between two private ones", () => {
+      expect(merge({ org: "local_only", job: "shared", title: null }, { org: "shared", job: "shared", title: "Cook" })).toEqual(["Cook shared"]);
+      expect(merge({ org: "local_only", job: "shared", title: "Baker" }, { org: "local_only", job: "shared", title: "Cook" })).toEqual(["Baker shared", "Cook shared"]);
+    });
+  });
+
   it("never folds two rows whose start dates disagree", () => {
     const survivor = createOrg({ name: "Rehire", source: "test" });
     const doomed = createOrg({ name: "Rehire Inc", source: "test" });

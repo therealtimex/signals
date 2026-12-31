@@ -30,7 +30,7 @@ Invoke body: `{ "tool": "<name>", "input": { ... } }`
 | `score_contact_fit` | Write ICP fit for up to 200 contacts per call (`items[]` of `contactId`, `fitScore` 0–100, `fitTier` A/B/C/unknown, optional `fitProduct`, `fitConfidence` 0–1, `fitRationale`, `fitScoreVersion`); one result per row, rescoring overwrites. Use this, not `enrich_contact.metadata`, for fit |
 | `archive_contact` | Archive with `reason` |
 | `find_duplicate_contacts` | Find duplicate contact groups (tiers 1-3) among all contacts that aren't archived, or only `contactIds`, with a suggested primary. `total` is the length of the list, `groupsFound` counts all groups. Tier 1 with `confidence` below 1: same email, but maybe two people, so check the names and decide about each such group alone. After a merge, search again before you merge another group with one of its contacts. For a file nobody has read, use `reconcile --merge --min-confidence 1` |
-| `merge_contacts` | Merge duplicates into `primaryContactId`; idempotent, `options.dryRun` previews |
+| `merge_contacts` | Merge duplicates into `primaryContactId`; idempotent, `options.dryRun` previews. The numbers have shared rows only, unless `includeLocalOnly: true` |
 | `query_analytics` | Dashboard metrics, plus `goals` (counts by status, active goals' progress) |
 | `query_workflows` | List workflow runs; `runId` returns one exact run (or none). Filter by `workflowType` (`sync`, `import`, `enrich`, `search`, `prune`, `sequence`, `agent`, `simulate`, `calibrate`, `persona`, `runbook`) or `status`. Unknown filters are rejected |
 | `list_workflow_templates` | Templates available to start |

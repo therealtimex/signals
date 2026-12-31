@@ -2122,7 +2122,7 @@ export async function handleArchiveContact(input: z.infer<typeof archiveContactS
 export async function handleMergeOrgs(input: z.infer<typeof mergeOrgsSchema>) {
   const { primaryOrgId, secondaryOrgIds, includeLocalOnly, ...options } = input;
   try {
-    const result = mergeOrgs({ primaryOrgId, secondaryOrgIds, options });
+    const result = mergeOrgs({ primaryOrgId, secondaryOrgIds, options: { ...options, sharedOnly: !includeLocalOnly } });
     const hidden = includeLocalOnly
       ? new Set<string>()
       : listPrivateIds("org", [result.primaryOrgId, ...result.merged.map((org) => org.orgId)]);
@@ -2210,8 +2210,9 @@ export async function handleFindDuplicateContacts(
 }
 
 export async function handleMergeContacts(input: z.infer<typeof mergeContactsSchema>) {
+  const { includeLocalOnly, options, ...contacts } = input;
   try {
-    return mergeContacts(input);
+    return mergeContacts({ ...contacts, options: { ...options, sharedOnly: !includeLocalOnly } });
   } catch (error) {
     if (error instanceof MergeContactsError) {
       // invoke() turns a thrown Error into a 4xx/5xx envelope; keep the code

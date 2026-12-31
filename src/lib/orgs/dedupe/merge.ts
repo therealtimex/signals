@@ -7,6 +7,7 @@ import {
 } from "@/lib/db/employment-fold";
 import { noteOfMergedCompany } from "@/lib/db/import-notes";
 import { mergeNodeAttachments, mergeNodeEmbeddings } from "@/lib/db/merge-node-references";
+import { listPrivateRows } from "@/lib/db/private-merge-rows";
 import { afterEmploymentMutation } from "@/lib/db/queries/contact-employments";
 import { foldGoalLink, followsItsEnds } from "@/lib/db/queries/goal-members";
 import { recalcOrgEnrichment } from "@/lib/db/queries/orgs";
@@ -43,6 +44,8 @@ export interface MergeOrgsOptions {
    * accident from a caller that trusted the containment tier.
    */
   force?: boolean;
+  /** Leaves private rows out of `moved`, `dropped` and the plan. */
+  sharedOnly?: boolean;
   reason?: string;
   workflowRunId?: string;
 }
@@ -126,17 +129,11 @@ function bump(counters: Record<string, number>, key: string, by = 1): void {
 }
 
 /** Re-point a plain `org_id` column. None of these carry a key that both sides could hold. */
-function repointSimpleTables(primaryId: string, secondaryId: string, moved: Record<string, number>): void {
+function repointSimpleTables(primaryId: string, secondaryId: string, moved: Record<string, number>, uncounted: Set<string>): void {
   const repoint = (key: string, run: () => number) => bump(moved, key, run());
 
-  const count = (table: string, column: string): number =>
-    Number(
-      (
-        db.get(
-          sql`SELECT COUNT(*) AS n FROM ${sql.identifier(table)} WHERE ${sql.identifier(column)} = ${secondaryId}`,
-        ) as { n: number } | undefined
-      )?.n ?? 0,
-    );
+  const list = (table: string, column: string) =>
+    db.all<{ id: string }>(sql`SELECT id FROM ${sql.identifier(table)} WHERE ${sql.identifier(column)} = ${secondaryId}`);
 
   // Two primary identities would make the survivor's profile resolution ambiguous, exactly as two
   // primary contact identities do — mergeContacts demotes for the same reason.
@@ -164,13 +161,13 @@ function repointSimpleTables(primaryId: string, secondaryId: string, moved: Reco
     ["snowball_candidates", "promoted_org_id", "snowballCandidates"],
   ] as const) {
     repoint(key, () => {
-      const n = count(table, column);
-      if (n > 0) {
+      const rows = list(table, column);
+      if (rows.length > 0) {
         db.run(
           sql`UPDATE ${sql.identifier(table)} SET ${sql.identifier(column)} = ${primaryId} WHERE ${sql.identifier(column)} = ${secondaryId}`,
         );
       }
-      return n;
+      return rows.filter(({ id }) => !uncounted.has(id)).length;
     });
   }
 }
@@ -223,6 +220,7 @@ function mergeGraphEdges(
   secondaryId: string,
   moved: Record<string, number>,
   dropped: Record<string, number>,
+  uncounted: Set<string>,
 ): void {
   const rows = db
     .select()
@@ -268,15 +266,17 @@ function mergeGraphEdges(
     if (selfLoop || keptId) {
       if (keptId && row.srcType === "goal") foldGoalLink(keptId, { ...row, scope });
       collisions.push(row.id);
+      // Beside an uncounted link this one counts as moved, and from then on the one that is left counts like any other.
+      if (!uncounted.has(row.id)) bump(keptId && uncounted.delete(keptId) ? moved : dropped, "graphEdges");
       continue;
     }
     survivorKeys.set(key, row.id);
     updates.push({ id: row.id, srcId, dstId, scope });
+    if (!uncounted.has(row.id)) bump(moved, "graphEdges");
   }
 
   if (collisions.length > 0) {
     db.delete(graphEdges).where(inArray(graphEdges.id, collisions)).run();
-    bump(dropped, "graphEdges", collisions.length);
   }
   for (const update of updates) {
     db.update(graphEdges)
@@ -284,12 +284,12 @@ function mergeGraphEdges(
       .where(eq(graphEdges.id, update.id))
       .run();
   }
-  bump(moved, "graphEdges", updates.length);
 }
 
 /**
  * Employment collisions fold by the shared rule (ADR-445-2). `works_at` edges are derived, so the
- * projection is rebuilt after the transaction rather than patched here.
+ * projection is rebuilt after the transaction rather than patched here. A job that moves from a private company to a shared
+ * one becomes private.
  */
 function mergeOrgEmployments(
   primaryId: string,
@@ -298,6 +298,7 @@ function mergeOrgEmployments(
   dropped: Record<string, number>,
   plan: OrgMergeEmploymentPlan[],
   touchedContacts: Set<string>,
+  uncounted: Set<string>,
 ): void {
   // Jobs that were corrected from this company are now corrected from the one that is kept.
   for (const { id, metadata } of db
@@ -317,8 +318,11 @@ function mergeOrgEmployments(
 
   const folded: string[] = [];
   const movable: string[] = [];
+  const privateOrgIds = listPrivateIds("org", [primaryId, secondaryId]);
+  const becomesPrivate = privateOrgIds.has(secondaryId) && !privateOrgIds.has(primaryId);
 
-  for (const row of incoming) {
+  for (const stored of incoming) {
+    const row = becomesPrivate ? { ...stored, scope: "local_only" as const } : stored;
     touchedContacts.add(row.contactId);
     const survivorRows = db
       .select()
@@ -328,10 +332,10 @@ function mergeOrgEmployments(
       )
       .all();
 
-    const target = pickEmploymentFoldTarget(row, survivorRows);
+    const target = pickEmploymentFoldTarget(row, survivorRows, privateOrgIds.has(primaryId));
     if (!target) {
       movable.push(row.id);
-      plan.push({ contactId: row.contactId, action: "stint", keptId: row.id });
+      if (!uncounted.has(row.id)) plan.push({ contactId: row.contactId, action: "stint", keptId: row.id });
       continue;
     }
 
@@ -341,19 +345,19 @@ function mergeOrgEmployments(
       db.update(contactEmployments).set(updates).where(eq(contactEmployments.id, target.id)).run();
     }
     folded.push(row.id);
-    plan.push({ contactId: row.contactId, action: "fold", keptId: target.id, foldedId: row.id });
+    if (!uncounted.has(row.id)) plan.push({ contactId: row.contactId, action: "fold", keptId: target.id, foldedId: row.id });
   }
 
   if (folded.length > 0) {
     db.delete(contactEmployments).where(inArray(contactEmployments.id, folded)).run();
-    bump(dropped, "contactEmployments", folded.length);
+    bump(dropped, "contactEmployments", folded.filter((id) => !uncounted.has(id)).length);
   }
   if (movable.length > 0) {
     db.update(contactEmployments)
-      .set({ orgId: primaryId })
+      .set({ orgId: primaryId, ...(becomesPrivate ? { scope: "local_only" as const } : {}) })
       .where(inArray(contactEmployments.id, movable))
       .run();
-    bump(moved, "contactEmployments", movable.length);
+    bump(moved, "contactEmployments", movable.filter((id) => !uncounted.has(id)).length);
   }
 }
 
@@ -558,6 +562,7 @@ export function mergeOrgs(input: MergeOrgsInput): MergeOrgsResult {
   const touchedContacts = new Set<string>();
 
   const run = (): MergeOrgsResult => {
+    const uncounted = options?.sharedOnly ? listPrivateRows("org", [survivingPrimaryId, ...secondaryOrgIds]) : new Set<string>();
     const actuallyMerged: string[] = [];
 
     for (const secondaryId of secondaryOrgIds) {
@@ -601,12 +606,12 @@ export function mergeOrgs(input: MergeOrgsInput): MergeOrgsResult {
         continue;
       }
 
-      mergeOrgEmployments(survivingPrimaryId, secondaryId, moved, dropped, employmentPlan, touchedContacts);
+      mergeOrgEmployments(survivingPrimaryId, secondaryId, moved, dropped, employmentPlan, touchedContacts, uncounted);
       mergeEmailPatterns(survivingPrimaryId, secondaryId, moved, dropped);
-      mergeGraphEdges(survivingPrimaryId, secondaryId, moved, dropped);
-      repointSimpleTables(survivingPrimaryId, secondaryId, moved);
-      mergeNodeEmbeddings("org", survivingPrimaryId, secondaryId, moved, dropped);
-      mergeNodeAttachments("org", survivingPrimaryId, secondaryId, moved, dropped);
+      mergeGraphEdges(survivingPrimaryId, secondaryId, moved, dropped, uncounted);
+      repointSimpleTables(survivingPrimaryId, secondaryId, moved, uncounted);
+      mergeNodeEmbeddings("org", survivingPrimaryId, secondaryId, { moved, dropped, uncounted });
+      mergeNodeAttachments("org", survivingPrimaryId, secondaryId, { moved, dropped, uncounted });
       fillEmptyFields(survivingPrimaryId, secondaryId);
       tombstone(secondaryId, survivingPrimaryId, options);
 
