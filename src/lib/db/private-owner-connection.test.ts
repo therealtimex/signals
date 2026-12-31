@@ -69,10 +69,43 @@ describe("archiving a contact", () => {
     }
   });
 
+  const markOwner = (id: string) => void updateContact(id, { isSelf: true });
+  it.each<[string, () => unknown]>([
+    ["somebody else is the owner at a start", async () => {
+      archiveContact(ada, "not a fit");
+      markOwner(bea);
+      await runGraphIntegrityJobAtBoot();
+      markOwner(owner);
+      restoreContact(ada);
+    }],
+    ["somebody else is the owner at that time", async () => {
+      markOwner(bea);
+      archiveContact(ada, "not a fit");
+      markOwner(owner);
+      await runGraphIntegrityJobAtBoot();
+      restoreContact(ada);
+    }],
+    ["the owner is archived and restored", async () => {
+      archiveContact(owner, "a mistake");
+      await runGraphIntegrityJobAtBoot();
+      restoreContact(owner);
+      markOwner(owner);
+    }],
+  ])("keeps a private connection when %s", async (_name, change) => {
+    link(ada, owner);
+    importAgain(cleo);
+    await change();
+    importAgain();
+    importAgain(cleo);
+    expect(links().filter((one) => one.startsWith("connected_to"))).toEqual(PRIVATE);
+    expect(links(cleo)).toEqual(["connected_to shared"]);
+  });
+
   it("removes every other link, also at the next start", async () => {
     const others = () => {
       link(ada, owner, "connected_to", "shared");
-      link(ada, bea);
+      link(ada, bea, "follows");
+      upsertGraphEdge({ srcType: "contact", srcId: ada, dstType: "org", dstId: org, edgeType: "connected_to", scope: "local_only" });
       link(ada, owner, "follows");
       link(owner, ada, "relationship");
     };
@@ -85,7 +118,8 @@ describe("archiving a contact", () => {
   });
 
   it("removes the links of the owner", () => {
-    link(ada, owner);
+    link(ada, owner, "connected_to", "shared");
+    link(owner, bea, "follows");
     archiveContact(owner, "a mistake");
     expect(links(owner)).toEqual([]);
   });
@@ -120,6 +154,7 @@ describe("a private connection of an archived contact", () => {
   const READERS: [string, () => unknown][] = [
     ["query_graph of the owner", () => query("query_graph", { nodeType: "contact", nodeId: owner })()],
     ["query_graph of the owner, private entries too", () => query("query_graph", { nodeType: "contact", nodeId: owner, includeLocalOnly: true })()],
+    ["query_graph of a colleague, private entries too", () => query("query_graph", { nodeType: "contact", nodeId: bea, includeLocalOnly: true })()],
     ["query_graph of the contact", () => query("query_graph", { nodeType: "contact", nodeId: ada })()],
     ["the company", () => getOrgRelationshipSummary(org)],
     ["the company, private entries too", () => getOrgRelationshipSummary(org, { includeLocalOnly: true })],
@@ -138,17 +173,17 @@ describe("a private connection of an archived contact", () => {
       return query("merge_contacts", { primaryContactId: bea, secondaryContactIds: [ada] })();
     }],
   ];
-  it.each(READERS)("changes nothing in %s", async (_name, ask) => {
+  it.each(READERS.flatMap(([name, ask]) => [[name, "the owner", ask], [name, "a colleague", ask]] as const))("changes nothing in %s: one with %s", async (_name, who, ask) => {
     vi.useFakeTimers({ toFake: ["Date"], now: Date.UTC(2026, 0, 12) });
     try {
-      link(ada, owner);
+      link(ada, who === "the owner" ? owner : bea);
       const alive = await answered(ask);
       archiveContact(ada, "not a fit");
       expect(links()).toEqual(PRIVATE);
       const kept = await answered(ask);
       db.delete(graphEdges).where(and(eq(graphEdges.edgeType, "connected_to"), eq(graphEdges.srcId, ada))).run();
       expect(kept).toEqual(await answered(ask));
-      if (_name.includes("query_graph of the owner, private")) expect(alive).not.toEqual(kept);
+      if (_name.includes(`query_graph of ${who}, private`)) expect(alive).not.toEqual(kept);
     } finally { vi.useRealTimers(); }
   });
 
@@ -179,6 +214,7 @@ describe("a private connection of an archived contact", () => {
     archiveContact(ada, "not a fit");
     link(ada, owner);
     link(ada, bea);
+    link(ada, bea, "follows");
     expect(mergeContacts({ primaryContactId: cleo, secondaryContactIds: [ada] }).moved.graphEdges).toBe(1);
   });
 

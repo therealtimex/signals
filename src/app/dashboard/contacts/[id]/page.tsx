@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { isSharedEmployment } from "@/lib/db/queries/contact-employments";
 import { getContactById } from "@/lib/db/queries/contacts";
 import { getContactExploreCard } from "@/lib/db/queries/contact-explore";
 import { getTasksByContact } from "@/lib/db/queries/tasks";
@@ -41,6 +42,7 @@ export default async function ContactDetailPage({
   return (
     <ContactDetailClient
       contact={contact}
+      privateJobIds={contact.employments.flatMap((job) => (isSharedEmployment(job) ? [] : [job.id]))}
       tasks={tasks}
       explore={explore}
       createdTemplateName={createdTemplateName}

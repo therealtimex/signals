@@ -36,6 +36,17 @@ export function isGoalMemberEdge(edge: { edgeType: string; srcType: string; dstT
   return edge.srcType === "goal" && (edge.dstType === "org" || edge.dstType === "contact") && edge.edgeType !== GOAL_NICHE_EDGE_TYPE;
 }
 
+/** Edges that are private with the niche, company or launch at one of their ends. */
+const EDGES_PRIVATE_WITH_AN_END = new Set([
+  "belongs_to_niche", "works_at", "targets", "contributes_to", "organized", "sponsored",
+]);
+
+/** These, and any type between a goal and a member (#628), also one that leads to the goal. */
+export function followsItsEnds(edge: { edgeType: string; srcType: string; dstType: string }): boolean {
+  return EDGES_PRIVATE_WITH_AN_END.has(edge.edgeType) || isGoalMemberEdge(edge)
+    || isGoalMemberEdge({ ...edge, srcType: edge.dstType, dstType: edge.srcType });
+}
+
 type ReadOptions = { includeLocalOnly?: boolean };
 
 function parseProperties(raw: string | null): Record<string, unknown> {

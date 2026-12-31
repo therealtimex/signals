@@ -42,6 +42,8 @@ export type UpsertGraphEdgeInput = {
    * values filled. The names of the sent values that were left as they were are added to the list.
    */
   keepPrivate?: string[];
+  /** With `keepPrivate`: the edge is private with one of its ends, so its values are kept whatever scope it has. */
+  hasPrivateEnd?: boolean;
   source?: string | null;
   /** Backfills preserve the writer of an existing edge and leave identical rows untouched. */
   backfill?: boolean;
@@ -74,10 +76,10 @@ function nextEdgeScope(stored: GraphEdge["scope"], input: UpsertGraphEdgeInput) 
 /** The values to write on a stored edge: all that were sent, or with `keepPrivate` those that fill a gap. */
 function keepPrivateValues(
   stored: GraphEdge,
-  { weight, properties, propertiesPrivate, source, keepPrivate }: UpsertGraphEdgeInput,
+  { weight, properties, propertiesPrivate, source, keepPrivate, hasPrivateEnd }: UpsertGraphEdgeInput,
 ): Partial<Pick<UpsertGraphEdgeInput, "weight" | "properties" | "propertiesPrivate" | "source">> {
   const sent = { weight, properties, propertiesPrivate, source };
-  if (!keepPrivate || stored.scope !== "local_only") return sent;
+  if (!keepPrivate || (stored.scope !== "local_only" && !hasPrivateEnd)) return sent;
   const { fields, kept } = fillPrivateEntry<GraphEdge>(stored, sent);
   keepPrivate.push(...kept);
   return fields;

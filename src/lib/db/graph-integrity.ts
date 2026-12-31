@@ -3,7 +3,7 @@ import { db, sqlite } from "@/lib/db/client";
 import { contactIdentities, contacts, embeddings, graphEdges, niches, orgIdentities } from "@/lib/db/schema";
 import { nodeExists } from "@/lib/db/queries/graph";
 import { isContactArchived } from "@/lib/db/contact-archive";
-import { isPrivateOwnerConnection } from "@/lib/db/private-owner-connection";
+import { isPrivateConnection } from "@/lib/db/private-owner-connection";
 import type { GraphEdge, GraphNodeType } from "@/lib/db/types";
 
 export type GraphIntegrityIssueReason =
@@ -77,7 +77,7 @@ function endpointIssue(
     };
   }
 
-  if (nodeType === "contact" && isArchivedContact(nodeId) && !isPrivateOwnerConnection(edge)) {
+  if (nodeType === "contact" && isArchivedContact(nodeId) && !isPrivateConnection(edge)) {
     return {
       edgeId: edge.id,
       edgeType: edge.edgeType,
@@ -191,7 +191,7 @@ export function deleteEdgesTouchingContact(contactId: string, { isArchiving = fa
       ),
     )
     .all()
-    .filter((edge) => !isArchiving || !isPrivateOwnerConnection(edge));
+    .filter((edge) => !isArchiving || !isPrivateConnection(edge));
 
   for (const edge of edges) {
     db.delete(graphEdges).where(eq(graphEdges.id, edge.id)).run();

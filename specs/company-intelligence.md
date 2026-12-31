@@ -319,11 +319,11 @@ Filters/sort live in URL params (pattern from `contact-list-client.tsx`), two em
 ### 5.5 Link management (through employments only)
 | Method | Path | Body | Response |
 |---|---|---|---|
-| POST | `/api/orgs/[id]/contacts` | `{ contactId, title?, isCurrent? = true, startedAt? }` | `201 OrgPersonRow` with the new job · `404` org/contact · `200 OrgPersonRow` if that current employment is stored already · `409 CONFLICT` if it has another title or start, or is private (use PATCH) |
+| POST | `/api/orgs/[id]/contacts` | `{ contactId, title?, isCurrent? = true, startedAt? }` | `201 OrgPersonRow` with the new job · `404` org/contact · `200 OrgPersonRow` if that current employment is stored already · `409 CONFLICT` if it has another title or start, or is private (use PATCH); the email status comes from shared addresses, unless `?includeLocalOnly=true` |
 | PATCH | `/api/orgs/[id]/contacts/[contactId]` | `{ title?, isCurrent?, endedAt? }` | `200 OrgPersonRow` from shared entries; a private job, or a job at a private company, has its ID, its scope, `redacted` and what was sent, unless `?includeLocalOnly=true` |
 | DELETE | `/api/orgs/[id]/contacts/[contactId]` | — | `204` — deletes all employments for (contact, org) → `afterEmploymentMutation` re-projects `works_at` |
 | GET | `/api/orgs/[id]/relationships` | `?includeLocalOnly` | summary §5.3 |
-| GET | `/api/orgs/[id]/contacts` | + §5.4 params | `{data: OrgPersonRow[], total}` (additive) |
+| GET | `/api/orgs/[id]/contacts` | + §5.4 params | `{data: OrgPersonRow[], total}` (additive) from shared entries, or from all with `includeLocalOnly=true`; for a private company without it, no people and `redacted: true` |
 All writes call `createContactEmployment`/`updateContactEmployment`/`deleteContactEmployment` (`contact-employments.ts`) with `source` = write tag, then `afterEmploymentMutation(contactId)`, `recalcOrgEnrichment(orgId)`, and log `org_activities` `contact_linked`/`contact_unlinked` (Phase 4 table; in Phase 2 the call is a no-op stub). `<LinkContactDialog>` = new `contact-picker.tsx` (typeahead over `GET /api/contacts?search=`, mirrors `org-picker.tsx`) + title field + "Create new person" (opens `AddContactDialog` with `orgId` prefilled).
 Snowball: `organization-detail-client` passes `seedValue={org.name}` **and** `config.orgId` so `workflow-run-subjects` links the run to the company; the relationship card shows "Last Snowball run · 3 days ago · 7 people added" from `workflow_runs` where `config.orgId = id` and template = Network Snowball.
 

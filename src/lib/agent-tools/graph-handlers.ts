@@ -58,7 +58,7 @@ import {
 } from "@/lib/db/queries/simulations";
 import { getNeighbors, upsertGraphEdge } from "@/lib/db/queries/graph";
 import { upsertContactConnection } from "@/lib/graph/relationship-edges";
-import { isGoalMemberEdge } from "@/lib/db/queries/goal-members";
+import { followsItsEnds } from "@/lib/db/queries/goal-members";
 import { findOtherGoalEvent, findOtherGoalNiche, GOAL_NICHE_EDGE_TYPE } from "@/lib/db/queries/goals";
 import {
   EventNotFoundError,
@@ -554,17 +554,7 @@ export async function handleUpdateOrg(input: z.infer<typeof updateOrgSchema>) {
   }
 }
 
-/** Edges that are private with the niche, company or launch at one of their ends. */
-const EDGES_PRIVATE_WITH_AN_END = new Set([
-  "belongs_to_niche", "works_at", "targets", "contributes_to", "organized", "sponsored",
-]);
-
-/** These, and what links a goal to a member, which can have any type (#628). */
-function followsItsEnds(edge: { edgeType: string; srcType: string; dstType: string }): boolean {
-  return EDGES_PRIVATE_WITH_AN_END.has(edge.edgeType) || isGoalMemberEdge(edge);
-}
-
-/** Leaves such edges out, whatever scope the edge itself has. */
+/** Leaves out the edges that are private with one of their ends, whatever scope the edge itself has. */
 function withoutPrivateEnds<
   T extends { edgeType: string; srcType: string; srcId: string; dstType: string; dstId: string },
 >(edges: T[]): T[] {
@@ -666,6 +656,7 @@ export async function handleUpsertEdge(input: z.infer<typeof upsertEdgeSchema>) 
       : undefined,
     scope: input.scope,
     keepPrivate: left,
+    hasPrivateEnd: left !== undefined && withoutPrivateEnds([input]).length === 0,
     source: contactRelationship && ["connected_to", "follows"].includes(input.edgeType)
       ? "agent:upsert_edge" : input.source ?? "agent",
   };
@@ -686,7 +677,7 @@ export async function handleUpsertEdge(input: z.infer<typeof upsertEdgeSchema>) 
     scope: edge.scope,
     ...(kept.length > 0 ? { kept } : {}),
     message: kept.length > 0
-      ? `Graph edge upserted. This edge is private and stays private (scope: local_only). Left as it was: ${kept.join(", ")}.${left ? " includeLocalOnly: true lets a write replace its values." : ""}`
+      ? `Graph edge upserted. ${edge.scope === "local_only" ? "This edge is private (scope: local_only)." : "This edge belongs to a private entry."} Left as it was: ${kept.join(", ")}.${left ? " includeLocalOnly: true lets a write replace its values." : ""}`
       : "Graph edge upserted.",
   };
 }

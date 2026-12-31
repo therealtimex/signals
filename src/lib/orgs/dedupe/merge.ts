@@ -8,7 +8,7 @@ import {
 import { noteOfMergedCompany } from "@/lib/db/import-notes";
 import { mergeNodeAttachments, mergeNodeEmbeddings } from "@/lib/db/merge-node-references";
 import { afterEmploymentMutation } from "@/lib/db/queries/contact-employments";
-import { foldGoalLink } from "@/lib/db/queries/goal-members";
+import { foldGoalLink, followsItsEnds } from "@/lib/db/queries/goal-members";
 import { recalcOrgEnrichment } from "@/lib/db/queries/orgs";
 import { listPrivateIds } from "@/lib/db/queries/private-entries";
 import { mergedIntoOrgId, resolveSurvivingOrgId } from "@/lib/orgs/tombstone";
@@ -237,7 +237,7 @@ function mergeGraphEdges(
   const identity = (edgeType: string, srcType: string, srcId: string, dstType: string, dstId: string) =>
     `${edgeType} ${srcType} ${srcId} ${dstType} ${dstId}`;
 
-  // A goal's link to a private company is private: one that moves away from it, and one that moves to it.
+  // Some links are private with a company, such as those of a goal: one that moves away from it, and one that moves to it.
   const isPrivate = listPrivateIds("org", [primaryId, secondaryId]).size > 0;
   const survivorKeys = new Map(
     db
@@ -263,7 +263,7 @@ function mergeGraphEdges(
     const key = identity(row.edgeType, row.srcType, srcId, row.dstType, dstId);
 
     const selfLoop = row.srcType === "org" && row.dstType === "org" && srcId === dstId;
-    const scope = isPrivate && row.srcType === "goal" ? "local_only" : row.scope;
+    const scope = isPrivate && followsItsEnds(row) ? "local_only" : row.scope;
     const keptId = survivorKeys.get(key);
     if (selfLoop || keptId) {
       if (keptId && row.srcType === "goal") foldGoalLink(keptId, { ...row, scope });

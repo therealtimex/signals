@@ -367,7 +367,7 @@ export const updateContactSchema = z.object({
   phone: z.string().optional(),
   channels: z.array(channelInputSchema).optional(),
   employments: z.array(employmentInputSchema).optional().describe(
-    "Replaces the contact's jobs: a job that the list doesn't name is deleted, and [] deletes all. Send every job to keep with its id from get_contact; a job named by id keeps what you don't send, its company too. An entry without an id keeps the stored job that has the same company, title and start. An entry without a company, and without the id of one of the contact's jobs, isn't stored; the answer has a warning, and a list of only such entries deletes nothing. Without includeLocalOnly: true, private jobs are never deleted, an entry without an id never changes one, and the id of one counts as unknown in an entry without a company.",
+    "Replaces the contact's jobs: a job that the list doesn't name is deleted, and [] deletes all. Send every job to keep with its id from get_contact; a job named by id keeps what you don't send, its company too. An entry without an id keeps the stored job that has the same company, title and start. An entry without a company, and without the id of one of the contact's jobs, isn't stored; the answer has a warning, and a list of only such entries deletes nothing. Without includeLocalOnly: true, private jobs are never deleted, an entry without an id never changes one, and the id of one counts as unknown in an entry without a company. Without includeLocalOnly: true, a private job named by its id together with a company gets only a title and a start that it lacks.",
   ),
   company: z.string().optional(),
   title: z.string().optional(),
@@ -390,7 +390,7 @@ export const updateContactSchema = z.object({
     ),
   is_self: z.boolean().optional(),
   includeLocalOnly: privateFlag(
-    "Default false: private channels and employments that are missing from channels[] and employments[] are kept. true: both lists replace everything, private rows included, and the answer shows private values.",
+    "Default false: private channels and employments that are missing from channels[] and employments[] are kept, and a private employment that the list names by id, with a company, gets from the list only the title and startedAt that it lacks; a warning names what the list left. An entry without an id never changes a private employment, and of the employments already stored, company and title change only shared ones; company can add one, also at a private company when the contact has no current one there. true: both lists replace everything, private rows included, and the answer shows private values.",
   ),
 });
 
@@ -497,7 +497,7 @@ export const enrichContactSchema = z.object({
     .max(50)
     .optional(),
   includeLocalOnly: privateFlag(
-    "Return private values that the contact has already. Default false: such a field answers kept_existing without the value.",
+    "Return private values that the contact has already. Default false: such a field answers kept_existing without the value, and linkedinConnection answers already_present for a shared connection only.",
   ),
 });
 

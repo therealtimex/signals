@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { NextRequest } from "next/server";
-import { POST } from "./route";
+import { GET, POST } from "./route";
 import { DELETE, PATCH } from "./[contactId]/route";
 import { createContact } from "@/lib/db/queries/contacts";
 import { createContactChannel } from "@/lib/db/queries/contact-channels";
@@ -68,6 +68,47 @@ describe("company people link management", () => {
     );
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ contact: { id: contactId }, employment: { id: edited.id, title: "VP" } });
+  });
+
+  describe("the list of a company's people", () => {
+    const list = async (orgId: string, query = "") =>
+      (await GET(new NextRequest(`http://localhost/api/orgs/${orgId}/contacts${query}`), { params: Promise.resolve({ id: orgId }) })).json();
+
+    it("has shared addresses, and private ones for a caller who asks for them", async () => {
+      const orgId = createOrg({ name: "Link Co" }).id;
+      const contactId = createContact({ name: "Person" }).id;
+      createContactEmployment({ contactId, orgId, source: "test" });
+      createContactChannel({ contactId, channelType: "email", value: "own@example.com", scope: "local_only", isVerified: true, source: "test" });
+      expect(await list(orgId)).toMatchObject({ total: 1, data: [{ emailStatus: { status: "none", address: null } }] });
+      expect(await list(orgId, "?includeLocalOnly=true")).toMatchObject({ total: 1, data: [{ emailStatus: { status: "verified", address: "own@example.com" } }] });
+      createContactChannel({ contactId, channelType: "email", value: "shared@example.com", source: "test" });
+      expect(await list(orgId)).toMatchObject({ data: [{ emailStatus: { status: "unverified", address: "shared@example.com" } }] });
+    });
+
+    it("of a private company has people only for a caller who asks for private entries", async () => {
+      const orgId = createOrg({ name: "Link Co" }).id;
+      createContactEmployment({ contactId: createContact({ name: "Person" }).id, orgId, source: "test" });
+      db.update(orgs).set({ scope: "local_only" }).run();
+      expect(await list(orgId)).toEqual({ data: [], total: 0, redacted: true });
+      expect(await list(orgId, "?includeLocalOnly=true")).toMatchObject({ total: 1, data: [{ name: "Person" }] });
+    });
+  });
+
+  it("answers a new link, and the same call again, with shared addresses, and with private ones for a caller who asks for them", async () => {
+    const orgId = createOrg({ name: "Link Co" }).id;
+    const link = async (contactId: string, query = "") => {
+      const response = await POST(
+        new NextRequest(`http://localhost/api/orgs/${orgId}/contacts${query}`, { method: "POST", body: JSON.stringify({ contactId, title: "CTO" }) }),
+        { params: Promise.resolve({ id: orgId }) },
+      );
+      return { status: response.status, emailStatus: (await response.json()).emailStatus };
+    };
+    for (const [query, emailStatus] of [["", { status: "none", address: null }], ["?includeLocalOnly=true", { status: "verified", address: "own@example.com" }]] as const) {
+      const contactId = createContact({ name: "Person" }).id;
+      createContactChannel({ contactId, channelType: "email", value: "own@example.com", scope: "local_only", isVerified: true, source: "test" });
+      expect(await link(contactId, query)).toMatchObject({ status: 201, emailStatus });
+      expect(await link(contactId, query)).toMatchObject({ status: 200, emailStatus });
+    }
   });
 
   describe("the person in the answer to an edit", () => {

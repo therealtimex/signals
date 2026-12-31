@@ -115,7 +115,7 @@ export function CompanyPeopleTable({ orgId, companyName, people: initialPeople }
     if (!contactId.trim()) return;
     setPending(true); setMessage(null);
     try {
-      const response = await fetch(`/api/orgs/${orgId}/contacts`, {
+      const response = await fetch(`/api/orgs/${orgId}/contacts?includeLocalOnly=true`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ contactId: contactId.trim(), title: title.trim() || null }),
       });

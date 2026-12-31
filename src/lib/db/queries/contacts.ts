@@ -191,7 +191,7 @@ function applyEmploymentWrites(
   if (extras.company !== undefined) legacy.company = extras.company;
   if (extras.title !== undefined) legacy.title = extras.title;
   if (Object.keys(legacy).length > 0) {
-    applyLegacyCompanyTitle(contactId, legacy, source, provenance);
+    applyLegacyCompanyTitle(contactId, legacy, source, provenance, extras.keepPrivateRows);
   }
 }
 
@@ -815,7 +815,7 @@ export function countContactsWithEmail(): number {
   return result?.value ?? 0;
 }
 
-/** Marks the contact and removes its links, except a private connection with the owner, in one transaction. */
+/** Marks the contact and removes its links, except a private connection with a person, in one transaction. */
 export function archiveContact(
   id: string,
   reason: string,

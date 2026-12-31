@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { BriefcaseBusiness, Pencil } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { ContactWithIdentities } from "@/lib/db/types";
@@ -36,14 +37,18 @@ function formatEmploymentPeriod(employment: ContactWithIdentities["employments"]
 
 export function ContactProfileSection({
   contact,
+  privateJobIds = [],
   onEdit,
 }: {
   contact: ContactWithIdentities;
+  /** The private jobs, and those at a private company. */
+  privateJobIds?: string[];
   onEdit: () => void;
 }) {
   const hasProfileDetails = Boolean(
     contact.profile.bio || contact.profile.headline || contact.employments.length > 0,
   );
+  const privateJobs = new Set(privateJobIds);
   const orderedEmployments = [...contact.employments].sort(
     (a, b) => Number(b.isCurrent) - Number(a.isCurrent) || (b.startedAt ?? 0) - (a.startedAt ?? 0),
   );
@@ -100,6 +105,7 @@ export function ContactProfileSection({
                       <span className="absolute -left-[1.18rem] top-1.5 size-2 rounded-full bg-primary" />
                       <p className="text-sm font-medium">
                         {employment.title ?? "Role not recorded"}
+                        {privateJobs.has(employment.id) ? <Badge variant="outline" className="ml-2">Private</Badge> : null}
                       </p>
                       <Link
                         href={`/dashboard/organizations/${employment.orgId}`}
