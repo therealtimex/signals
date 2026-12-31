@@ -71,15 +71,15 @@ text, with its words in that order. `GET /api/contacts`, `GET /api/orgs` and `GE
 
 - **Upper and lower case and accents normally don't count**, neither in the call nor in the stored text: `nguyen`,
   `Nguyễn` and `NGUYỄN` list the same rows. Letters such as `Đ`, `ø` and `ß` count as `d`, `o` and `ss`. Some marks
-  of other scripts do count: Japanese `き` doesn't find `ぎ`. To find one spelling only, compare the rows.
+  of other scripts do count: Japanese `き` doesn't find `ぎ`, `ｶ` doesn't find `ｶﾞ`, and a single Korean letter doesn't find a syllable with it. To find one spelling only, compare the rows.
 - **`%`, `_` and `\` are ordinary characters**, not wildcards.
 - Spaces outside are dropped. A search of only spaces is no filter; one of only accents finds nothing.
 - **Where it looks:** a contact's name, email addresses, accounts (handle, user ID, displayed name, headline), job titles
   and current companies; a company's name and primary domain; a launch's name; a niche's name and slug; an event's name
   and venue. Several rows can match: compare the name before you write to the only one that comes back.
-- **An exact name comes first:** in their usual order by date, the lists of contacts and companies begin with those whose
-  whole name is the search, after your own contact. An order that the call names otherwise, such as by score, stays.
-- In Signals 0.2.48 and older, accents count in all five. In the search of contacts, companies and launches, there, `%`
+- **An exact name comes first:** in their usual order, the newest first, the lists of contacts and companies begin with
+  those whose whole name is the search, after your own contact. Another order, such as by score or the oldest first, stays.
+- In Signals 0.2.49 and older, accents count in all five. In the search of contacts, companies and launches, there, `%`
   and `_` are wildcards, spaces outside count, and a capital letter with an accent, such as `Ễ`, doesn't find the small one.
 
 ## Contact avatars

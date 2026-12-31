@@ -251,6 +251,31 @@ it("found contacts with the same time or score come by ID, each on one page", ()
   for (const order of orders) expect(order).toMatch(/, "contacts"\."id" asc limit \?$/);
 });
 
+it("an exact name isn't in front of the oldest when they are asked for first", async () => {
+  db.insert(contacts).values([{ id: "old", name: "Alexa Sample", createdAt: 1 }, { id: "mid", name: "Lena Sample", createdAt: 2 }, { id: "exact", name: "Lê", createdAt: 3 }]).run();
+  const asked = async (order: string) => [
+    ((await invokeAgentTool("query_contacts", { search: "Lê", sort: "createdAt", order })) as { contacts: { id: string }[] }).contacts,
+    ((await (await getContacts(new NextRequest(`http://localhost/api/contacts?search=le&order=${order}`))).json()) as { data: { id: string }[] }).data,
+  ].map((rows) => rows.map(({ id }) => id));
+  expect(await asked("asc")).toEqual([["old", "mid", "exact"], ["old", "mid", "exact"]]);
+  expect(await asked("desc")).toEqual([["exact", "mid", "old"], ["exact", "mid", "old"]]);
+});
+
+it("spaces around a stored name don't count for an exact one", () => {
+  const names = { spaces: "  Lê ", noBreak: "\u00a0LE\u00a0", newer: "Lena Sample" };
+  Object.entries(names).forEach(([id, name], index) => {
+    db.insert(contacts).values({ id, name, createdAt: index }).run();
+    db.insert(orgs).values({ id, name, orgType: "company", source: "test", updatedAt: index }).run();
+  });
+  expect(listContacts({ search: "le" }).data.map(({ id }) => id)).toEqual(["noBreak", "spaces", "newer"]);
+  expect(listOrgs({ search: "le" }).data.map(({ id }) => id)).toEqual(["noBreak", "spaces", "newer"]);
+});
+
+it("the highest score first stays so with an exact name", () => {
+  db.insert(contacts).values([{ id: "exact", name: "Lê", enrichmentScore: 10 }, { id: "high", name: "Alexa Sample", enrichmentScore: 90 }]).run();
+  expect(listContacts({ search: "le", sort: "enrichmentScore", order: "desc" }).data.map(({ id }) => id)).toEqual(["high", "exact"]);
+});
+
 it("the own contact stays in front of an exact name", () => {
   db.insert(contacts).values([{ id: "exact", name: "Lê", createdAt: 5 }, { id: "self", name: "Alexa Sample", isSelf: true, createdAt: 1 }]).run();
   expect(listContacts({ search: "le" }).data.map(({ id }) => id)).toEqual(["self", "exact"]);

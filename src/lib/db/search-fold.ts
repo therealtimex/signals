@@ -45,12 +45,12 @@ export function hasNeedle(needle: string, ...columns: AnyColumn[]): SQL {
 }
 
 /**
- * The rows whose whole name was searched for, in front of an order by date. "Lê" is part of many
- * names, and the fields that choose a contact or company show only the first 8 to 20 rows.
+ * The rows whose whole name was searched for, in front of those that were added or changed last. "Lê"
+ * is part of many names, and the fields that choose a contact or company show only the first 8 to 20 rows.
  */
 export function exactNameFirst(search: string | undefined, name: AnyColumn): SQL[] {
   const needle = foldSearchNeedle(search ?? "");
-  return needle === null ? [] : [desc(sql`${folded(name)} = ${needle}`)];
+  return needle === null ? [] : [desc(sql`trim(${folded(name)}) = ${needle}`)];
 }
 
 /** The condition of a list's `search`: none for a blank one, and `match` gets the folded needle. */

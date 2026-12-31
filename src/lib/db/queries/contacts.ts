@@ -587,7 +587,7 @@ export function listContacts(opts?: {
       isSortedByScore ? contacts.enrichmentScore : contacts.createdAt;
     const orderDirection = opts?.order ?? (isSortedByScore ? "asc" : "desc");
     const orderByClause = orderDirection === "asc" ? asc(sortField) : desc(sortField);
-    orderBy = [desc(contacts.isSelf), ...(isSortedByScore ? [] : exactNameFirst(opts?.search, contacts.name)), orderByClause];
+    orderBy = [desc(contacts.isSelf), ...(isSortedByScore || orderDirection === "asc" ? [] : exactNameFirst(opts?.search, contacts.name)), orderByClause];
     // Rows of one import share their time. The ID makes these lists come in one order on every page.
     if (opts?.search || opts?.missing || opts?.missingPlatform || opts?.excludeTags) orderBy.push(asc(contacts.id));
   }
