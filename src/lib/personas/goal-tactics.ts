@@ -1,5 +1,6 @@
 import { greetingName } from "@/lib/contacts/greeting-name";
 import { stripSeenPostCitations } from "@/lib/persona/citations";
+import { isResearchHandle, publicName, RESEARCH_PRIVACY_RULE, withoutPrivateIdentifiers } from "@/lib/privacy/public-research";
 import {
   RELATIONSHIP_GOAL_LABELS,
   type RelationshipGoal,
@@ -202,12 +203,12 @@ const NOTE_EVIDENCE_MIN = 40;
 
 /**
  * A connection note within CONNECTION_NOTE_MAX. The evidence is shortened to the room the sentence
- * leaves, never the finished note; a name too long to leave room for it is dropped.
+ * leaves, never the finished note; a name too long to leave room for it is dropped. Without a name it greets with "Hi, ".
  */
-function connectionNote(name: string, evidence: string, sentence: (evidence: string) => string): string {
+function connectionNote(name: string | null, evidence: string, sentence: (evidence: string) => string): string {
   const roomFor = (greeting: string) => CONNECTION_NOTE_MAX - greeting.length - sentence("").length;
   const named = `Hi ${name}, `;
-  const greeting = roomFor(named) >= Math.min(evidence.length, NOTE_EVIDENCE_MIN) ? named : "Hi, ";
+  const greeting = name && roomFor(named) >= Math.min(evidence.length, NOTE_EVIDENCE_MIN) ? named : "Hi, ";
   return greeting + sentence(clipEvidenceText(evidence, roomFor(greeting)));
 }
 
@@ -264,6 +265,8 @@ function contactDataBlock(data: Record<string, unknown>, dispatched: boolean, is
     serializeUntrustedData(data),
     `</${CONTACT_DATA_TAG}>`,
     "END CONTACT DATA.",
+    // The brief of a workflow run has the sentence already.
+    ...(dispatched ? [] : [RESEARCH_PRIVACY_RULE]),
   ].join("\n");
 }
 
@@ -407,6 +410,16 @@ function suggestedDraftForGoal(input: {
   }
 }
 
+/**
+ * What the texts of a tactic call the contact: as they are greeted, without a phone number or email address (#743).
+ * Where something had to be cut, the first word can be a piece of it, so the whole rest is used.
+ */
+function shownName(contact: ContactGoalContext): string | null {
+  const stored = [contact.firstName, contact.lastName].filter(Boolean).join(" ");
+  const cut = publicName(stored);
+  return cut === stored || !stored ? publicName(greetingName(contact)) : cut ?? publicName(contact.name);
+}
+
 export function generateGoalTactic(
   contact: ContactGoalContext,
   persona?: PersonaGoalContext | null,
@@ -419,10 +432,13 @@ export function generateGoalTactic(
   }
 
   const readiness = computeGoalTacticReadiness(contact, persona, goal);
-  const name = greetingName(contact) ?? "this contact";
-  const handle = contact.platformHandle ? `@${contact.platformHandle.replace(/^@/, "")}` : name;
-  const company = known(contact.company);
-  const role = known(contact.title) || known(persona?.archetype);
+  const publicContactName = shownName(contact);
+  const name = publicContactName ?? "this contact";
+  // The agent looks for the person's posts with these, so it gets public handles only (#743).
+  const hasPublicHandle = isResearchHandle((contact.platform || "x").toLowerCase(), contact.platformHandle);
+  const handle = hasPublicHandle ? `@${contact.platformHandle!.replace(/^@/, "")}` : name;
+  const company = known(withoutPrivateIdentifiers(contact.company));
+  const role = known(withoutPrivateIdentifiers(contact.title)) || known(persona?.archetype);
   const tone = known(persona?.tone) || "thoughtful and authentic";
 
   const interests = knownList(persona?.interests);
@@ -472,8 +488,8 @@ export function generateGoalTactic(
     ({ interactionType, direction: "outbound", platform: platformTarget, ...extra });
 
   const contactData = (extra: Record<string, unknown> = {}) => contactDataBlock({
-    name,
-    handle: contact.platformHandle ? handle : undefined,
+    name: publicContactName ?? undefined,
+    handle: hasPublicHandle ? handle : undefined,
     company: company ?? undefined,
     tone,
     topics: interests.length > 0 ? interests.slice(0, 3) : undefined,
@@ -495,9 +511,9 @@ export function generateGoalTactic(
           ? interests.slice(0, 2).join(" and ")
           : null;
       const note = seenPostQuote
-        ? connectionNote(name, seenPostQuote, (quote) => `I saw your post “${quote}” and would like to connect.`)
+        ? connectionNote(publicContactName, seenPostQuote, (quote) => `I saw your post “${quote}” and would like to connect.`)
         : noteTopic
-          ? connectionNote(name, noteTopic, (topic) => `I'd like to connect about ${topic}.`)
+          ? connectionNote(publicContactName, noteTopic, (topic) => `I'd like to connect about ${topic}.`)
           : "";
       const request = note
         ? seenPostQuote
@@ -708,7 +724,7 @@ ${contactData({ proposedNote: note || undefined })}
             ? `Identify a complementary distribution or integration hook between your product and ${company}; if none is evidenced, do not send a pitch.`
             : `Identify a complementary distribution or integration hook from stored evidence; if none is evidenced, do not send a pitch.`,
           `Draft a structured proposal${topic ? ` around ${topic}` : " only after a real topic or complement is found"}.`,
-          markDone(`Reach out through ${handle} with concrete mutual value and no invented alignment.`, outreachDone),
+          markDone(`Reach out ${contact.platformHandle && !hasPublicHandle ? `to ${name}` : `through ${handle}`} with concrete mutual value and no invented alignment.`, outreachDone),
         ],
         suggestedDraft,
         agentPrompt: proposalPrompt("Prepare a partnership proposal for the contact.", [

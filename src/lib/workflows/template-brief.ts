@@ -1,5 +1,7 @@
 import type { WorkflowTemplate } from "@/lib/db/types";
 import { parseTemplateConfig } from "@/lib/workflows/template-config";
+import { NAME_NOT_KNOWN } from "@/lib/privacy/contact-labels";
+import { publicName, RESEARCH_PRIVACY_RULE } from "@/lib/privacy/public-research";
 import { signalsCliCommand } from "@/lib/signals-pp-cli/command";
 import {
   buildSocialPatrolBriefSection,
@@ -182,6 +184,9 @@ function stripInternalConfigKeys(config: Record<string, unknown>): Record<string
         key !== ACCOUNT_OBJECTIVE_RUN_CONFIG_KEY,
     )
   );
+  if (typeof visible.targetContactName === "string") {
+    visible.targetContactName = publicName(visible.targetContactName) ?? NAME_NOT_KNOWN;
+  }
   if (isNetworkSnowballTemplateConfig(visible)) {
     const participantAccess = readNetworkSnowballConfig(visible).participantAccess;
     if (!participantAccess.enabled) {
@@ -366,7 +371,7 @@ export function buildAgentWorkflowBrief(input: {
     "6. When you create contacts or orgs via agent-tools, pass `workflowRunId` and `templateId` from this brief so Signals can attribute them to this run.",
     `7. Discover tools: GET ${input.signalsBaseUrl}/api/agent-tools`,
     `8. For single-record edits, invoke tools (${tools}) via POST ${input.signalsBaseUrl}/api/agent-tools/invoke with JSON { \"tool\": \"...\", \"input\": { ... } }.`,
-    "9. Perform web search and browser work in RealTimeX (not via agent-tools).",
+    `9. Perform web search and browser work in RealTimeX (not via agent-tools). ${RESEARCH_PRIVACY_RULE}`,
     `10. FINALIZATION: When finished, call complete_workflow_run via POST ${input.signalsBaseUrl}/api/agent-tools/invoke with { "tool": "complete_workflow_run", "input": { "runId": "${input.workflowRunId}", "status": "completed", "summary": "..." } } to trigger automated follow-on cascades and webhook dispatch.`,
     `11. TEARDOWN & RESOURCE RELEASE: ${teardownContract}`,
     `12. SEVERAL RUNS IN ONE THREAD: This thread can hold other runs of this template, and this brief can reach you while you still work on one of them. It doesn't replace that run: take one run to its end, or to the question it needs answered, before you go on with the other, and call complete_workflow_run for each with its own run ID. Complete each run as soon as it is finished. Where this brief tells you to stop working or writing in this thread after that, do so only once no other run you were given here is open. Name run ${input.workflowRunId} in every question and approval request you write here. If an answer here names no run and more than one run is waiting for an answer, ask which run it is for before you act on it.`,

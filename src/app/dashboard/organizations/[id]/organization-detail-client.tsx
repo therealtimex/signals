@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { SnowballDialog } from "@/components/snowball-dialog";
+import { orgSnowballSeed } from "@/components/snowball-dialog-config";
 import { ProvenanceLine } from "@/components/provenance-line";
 import { AgentProfileView } from "@/components/agent-profile-view";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -240,7 +241,7 @@ export function OrganizationDetailClient({
         open={snowballOpen}
         onClose={() => setSnowballOpen(false)}
         seedType="org_id"
-        seedValue={org.name}
+        seedValue={orgSnowballSeed(org)}
         entityName={org.name}
         orgId={org.id}
       />

@@ -70,6 +70,7 @@ import { ContactEventsSection } from "@/components/contact-events-section";
 import type { ContactEvent } from "@/lib/db/queries/events";
 import { AgentProfileView } from "@/components/agent-profile-view";
 import { SnowballDialog } from "@/components/snowball-dialog";
+import { contactSnowballSeed } from "@/components/snowball-dialog-config";
 import { formatWebsiteLabel, hrefForWebsite, isRedundantHeadline } from "@/lib/contact-detail-format";
 import type { ArppPersonDocument } from "@/lib/arpp/types";
 import { shouldRunWebResearch } from "@/lib/contacts/web-research-router";
@@ -766,7 +767,7 @@ export function ContactDetailClient({
         open={snowballOpen}
         onClose={() => setSnowballOpen(false)}
         seedType="contact_id"
-        seedValue={primaryIdentity?.platformHandle ? `@${primaryIdentity.platformHandle}` : contact.name}
+        seedValue={contactSnowballSeed(contact)}
         entityName={contact.name}
       />
     </div>

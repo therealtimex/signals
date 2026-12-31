@@ -356,7 +356,7 @@ bash <skill>/scripts/run-signals-pp-cli.sh agent-tools invoke --agent \
 
 ### Research → CRM (with RTX browser)
 
-1. Use RTX browser / web tools to gather profile data
+1. Use RTX browser / web tools to gather profile data. Search by name, company and the handles of public profiles. Never put a person's phone number or email address, whole or masked, into a web search or the address of a page, and don't search for a person's WhatsApp, Telegram or Google account
 2. `create_contact` or `query_contacts` to find existing record
 3. `enrich_contact` with discovered fields (fill-gaps only); read `fields[]` for what was stored. For many contacts, try each call with `dryRun: true` first, or send `strict: true`. An older Signals ignores `dryRun`, `strict` and `createEmployerOrgs`: it writes what it can and creates organizations. So check first that the tool has the parameter `dryRun` (`reference.md`)
 4. `create_task` for follow-up if appropriate

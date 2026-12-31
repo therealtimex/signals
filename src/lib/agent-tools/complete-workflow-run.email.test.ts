@@ -401,3 +401,19 @@ describe("a missing email address in unresolvedFields", () => {
     expect(await stateFor(["email", field])).toBe("partial");
   });
 });
+
+it("a run for a contact known only by its number ends without errors, as partial (#743)", async () => {
+  seedTemplates();
+  const person = createContact({ name: "+1 555 010 0222" });
+  const run = createWorkflowRun({
+    templateId: getSystemTemplateByName(CONTACT_WEB_RESEARCH_TEMPLATE_NAME)!.id,
+    workflowType: "enrich", status: "running",
+    config: JSON.stringify({ ...buildContactWebResearchTemplateConfig(), contactId: person.id }),
+  });
+
+  const nothingFound = { partial: true, unresolvedFields: ["sameAs"], verifiedProfileUrls: [], profileSectionsInspected: [], visitedUrls: [] };
+  expect(await complete(run.id, nothingFound)).toMatchObject({ success: true, status: "completed" });
+
+  expect(JSON.parse(getWorkflowRun(run.id)!.errors ?? "[]")).toEqual([]);
+  expect(await api(person.id)).toMatchObject({ status: "partial", unresolvedFields: ["sameAs"] });
+});

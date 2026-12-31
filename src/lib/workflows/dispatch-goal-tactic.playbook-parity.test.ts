@@ -172,7 +172,10 @@ describe("playbook preview and dispatch identity parity on tied imports (#733)",
     await invokeAgentTool("dispatch_goal_tactic", { contactId: contact.id, goal: "follow_back" });
 
     expect(state.rtxCalls[0]?.config?.targetPlatform).toBe(used);
-    expect(state.rtxCalls[0]?.systemPrompt).toContain(`"handle": "@first-${used}"`);
+    const { systemPrompt } = state.rtxCalls[0]!;
+    // A mailbox is no public profile, so the agent gets no handle of it (#743).
+    if (used === "gmail") expect(systemPrompt).not.toContain('"handle"');
+    else expect(systemPrompt).toContain(`"handle": "@first-${used}"`);
   });
 
   it("connect: the preview and the run share the eligible first-imported LinkedIn identity when createdAt ties and X is primary", async () => {
