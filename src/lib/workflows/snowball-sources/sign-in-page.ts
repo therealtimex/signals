@@ -30,18 +30,18 @@ const SIGN_IN_WORD_IN_ADDRESS =
   /(?<![a-z])(?:(?:log[-._]in|sign[-._](?:in|up)|join|dang[-._](?:nhap|ky))(?![a-z])|login|signin(?!g)|signup|dangnhap|dangky)/;
 
 /** The names of the platform that a host belongs to. */
-function platformNames(domain: string): string[] {
-  if (domain === "linkedin.com") return ["linkedin"];
-  return domain === "x.com" || domain === "twitter.com" ? ["x", "twitter"] : ["facebook"];
+function platformNames(domain: string): ReadonlySet<string> {
+  if (domain === "linkedin.com") return new Set(["linkedin"]);
+  return new Set(domain === "x.com" || domain === "twitter.com" ? ["x", "twitter"] : ["facebook"]);
 }
 
 /** "Log in to X / X", "Sign Up | LinkedIn": the page's own platform, words for signing in, and no others. */
-function isSignInTitle(title: string, platforms: string[]): boolean {
+function isSignInTitle(title: string, platforms: ReadonlySet<string>): boolean {
   const rest = title.replace(SIGN_IN_WORDS, " ");
   const words = rest.split(/[^\p{L}\p{N}]+/u);
   return rest !== title && !title.includes("@")
-    && words.every((word) => WORDS_BESIDE.has(word) || platforms.includes(word))
-    && words.some((word) => platforms.includes(word));
+    && words.every((word) => WORDS_BESIDE.has(word) || platforms.has(word))
+    && words.some((word) => platforms.has(word));
 }
 
 /**
@@ -69,7 +69,7 @@ export function signInPageMessage(input: {
   const { facts } = input.publicSource;
   const title = input.publicSource.title.normalize("NFC").toLowerCase();
   const platforms = platformNames(domain);
-  if (facts.length === 0 && platforms.includes(title)) return EMPTY_PAGE_MESSAGE;
+  if (facts.length === 0 && platforms.has(title)) return EMPTY_PAGE_MESSAGE;
   return !SIGN_IN_WORD_IN_ADDRESS.test(path) && isSignInTitle(title, platforms)
     && !facts.some(({ label }) => label === "author" || label === "date published")
     ? SIGN_IN_PAGE_MESSAGE
