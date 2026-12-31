@@ -4,12 +4,13 @@ import { getContactById, isContactArchived, updateContact } from "@/lib/db/queri
 import { wasAtCompany } from "@/lib/db/import-notes";
 import { ensureContactEmployment } from "@/lib/db/queries/contact-employment-writes";
 import { listContactEmployments, resolveCurrentEmployment } from "@/lib/db/queries/contact-employments";
+import { isRejectedGuess } from "@/lib/orgs/rejected-links";
 import { logInteraction } from "@/lib/db/queries/interactions";
 import {
   listHimalayaMailAccounts,
   type MailAccountView,
 } from "@/lib/db/queries/mail-accounts";
-import { ensureOrgByDomain } from "@/lib/db/queries/orgs";
+import { ensureOrgByDomain, getOrgByDomain } from "@/lib/db/queries/orgs";
 import type { CreationProvenance } from "@/lib/db/creation-provenance-input";
 import { updatePlatformAccount } from "@/lib/db/queries/platform-accounts";
 import { getSyncCursor, updateSyncCursor } from "@/lib/db/queries/sync";
@@ -228,6 +229,8 @@ function applyOrgProjection(
   // The address only suggests a company, so it is for a contact without a current job. Asked first: no company is made without people.
   if (resolveCurrentEmployment(contactId, { visibility: "shared" })) return;
 
+  // Without a domain, as an import or an agent stores it, the company is known by the name that it would get here.
+  if (isRejectedGuess(contactId, { orgId: getOrgByDomain(domain)?.id, name: domain.replace(/^www\./, "").split(".")[0] })) return;
   const org = ensureOrgByDomain(domain, "email_domain", provenance);
   // Somebody corrected this company: the job has another one now.
   if (listContactEmployments(contactId).some((job) => wasAtCompany(job, org.id))) return;

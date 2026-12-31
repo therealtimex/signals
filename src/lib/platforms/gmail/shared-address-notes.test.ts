@@ -33,3 +33,9 @@ it("the import message is the same as before when there is nothing to say", () =
     "Imported contacts.vcf: 1 added, 2 updated, 0 skipped. Added although another contact has the same email address: 1.",
   );
 });
+
+it("says how many companies weren't stored, because they were rejected", () => {
+  expect(importResultMessage({ fileName: "contacts.vcf", added: 0, updated: 1, skipped: 0, failed: 0, rejectedCompanies: 2 })).toBe(
+    "Imported contacts.vcf: 0 added, 1 updated, 0 skipped. Companies not stored, because they were rejected for the contact: 2.",
+  );
+});

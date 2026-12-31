@@ -78,7 +78,7 @@ export async function POST(
     title: body.title,
     startedAt: body.startedAt,
     isCurrent: body.isCurrent ?? true,
-    source: "manual:link_contact_to_org",
+    source: isByHand ? "manual:link_contact_to_org" : "api:link_contact_to_org",
   });
   recalcOrgEnrichment(id);
   logOrgActivity({

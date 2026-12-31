@@ -56,6 +56,8 @@ export interface ImportSuccess {
   unclear?: string[];
   /** Google Contacts: added contacts with an email address that another contact already had. */
   addedWithKnownAddress?: number;
+  /** Companies that weren't stored, because they were rejected for the contact. */
+  rejectedCompanies?: number;
   source: "csv" | "zip" | null;
   fileName: string;
   workflowRunId: string | null;
@@ -191,6 +193,7 @@ export function ImportDialog({ config, open, onClose, onSuccess, onFailure }: Im
         failed: data.result?.errors?.length ?? 0,
         unclear: data.result?.unclear,
         addedWithKnownAddress: data.result?.addedWithKnownAddress,
+        rejectedCompanies: data.result?.rejectedCompanies,
         source: data.source ?? null,
         fileName: file.name,
         workflowRunId: data.workflowRunId ?? null,

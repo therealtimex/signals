@@ -1,6 +1,7 @@
 import { applyCardAddresses } from "@/lib/db/queries/contact-channel-writes";
 import { applyCardJobs, applyCardTitles, type CardJob } from "@/lib/db/queries/contact-employment-writes";
 import type { CreationTag } from "@/lib/db/creation-sources";
+import { prepareCardCheck } from "@/lib/orgs/rejected-links";
 import type { SyncResult } from "@/lib/platforms/adapter";
 
 type Card = { company?: string | null; title?: string | null; email?: string | null; phone?: string | null };
@@ -56,6 +57,7 @@ export function createCardJobs(tag: CreationTag, workflowRunId?: string) {
      * An account with more cards than a sync reads never has them all, so there the main address and number still follow.
      */
     write(result: SyncResult, rest?: "unread" | "failed"): void {
+      const leaveOut = prepareCardCheck();
       for (const [contactId, { label, jobs, titles, emails, phones }] of byContact) {
         const isPartial = rest !== undefined || isAllPartial;
         try {
@@ -63,8 +65,11 @@ export function createCardJobs(tag: CreationTag, workflowRunId?: string) {
             applyCardAddresses(contactId, "email", emails, tag);
             applyCardAddresses(contactId, "phone", phones, tag);
           }
-          if (jobs.length > 0) applyCardJobs(contactId, jobs, tag, { tag, workflowRunId }, isPartial || missingJobs.has(contactId));
-          if (titles.length > 0 && !jobs.some((job) => job.title)) applyCardTitles(contactId, titles, tag);
+          const { cards, left } = leaveOut(contactId, jobs);
+          if (left > 0) result.rejectedCompanies = (result.rejectedCompanies ?? 0) + left;
+          if (cards.length > 0) applyCardJobs(contactId, cards, tag, { tag, workflowRunId }, isPartial || missingJobs.has(contactId));
+          // Beside a company that was left out, the title can be the one of the job there.
+          if (titles.length > 0 && cards.length === jobs.length && !jobs.some((job) => job.title)) applyCardTitles(contactId, titles, tag);
         } catch (err) {
           result.errors.push(`Failed to process ${label}: ${err instanceof Error ? err.message : String(err)}`);
         }

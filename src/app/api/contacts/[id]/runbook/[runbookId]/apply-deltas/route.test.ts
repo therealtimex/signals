@@ -136,7 +136,7 @@ async function expectRefusal(
 
 const freshness = (contactId: string) => getContactRunbookState(contactId, "connect").freshness;
 
-/** An ordinary edit of each field, as the rest of the app makes it. */
+/** An ordinary edit of each field, as a person makes it in the app. */
 const ORDINARY_EDIT: Record<string, (person: ReturnType<typeof ann>) => Promise<unknown>> = {
   company: (person) => patch(person.contactId, { company: COMPANY.liveValue }),
   title: (person) => patch(person.contactId, { title: TITLE.liveValue }),
@@ -147,9 +147,9 @@ const ORDINARY_EDIT: Record<string, (person: ReturnType<typeof ann>) => Promise<
   },
 };
 
-async function patch(contactId: string, body: unknown) {
+async function patch(contactId: string, body: object) {
   const res = await PATCH(
-    new NextRequest(`http://localhost/api/contacts/${contactId}`, { method: "PATCH", body: JSON.stringify(body) }),
+    new NextRequest(`http://localhost/api/contacts/${contactId}`, { method: "PATCH", body: JSON.stringify({ ...body, updatedVia: "manual" }) }),
     { params: Promise.resolve({ id: contactId }) },
   );
   expect(res.status).toBe(200);
@@ -251,6 +251,22 @@ describe("applying a runbook's suggested changes", () => {
     expect((await apply(contactId, runbookId, [COMPANY])).status).toBe(200);
     expect(getContactById(contactId)?.company).toBe(COMPANY.liveValue);
     expect(listRejectedCompanies(contactId, { showPrivate: true })).toEqual([]);
+  });
+
+  it("a confirmed company makes an agent's current job there a person's, which a merge keeps (#747)", async () => {
+    let jobId = "";
+    const { contactId, runbookId } = researched([COMPANY], "shared", (person) => {
+      const orgId = ensureOrgByName(COMPANY.liveValue).id;
+      jobId = createContactEmployment({ contactId: person.contactId, orgId, title: "Editor", startedAt: 1, isCurrent: true, source: "agent" }).id;
+      const newer = getContactById(person.contactId)!.employments.find((job) => job.id !== jobId)!;
+      db.update(contactEmployments).set({ startedAt: 2 }).where(eq(contactEmployments.id, newer.id)).run();
+      expect(getContactById(person.contactId)?.company).toBe(COMPANY.crmValue);
+    });
+    expect((await apply(contactId, runbookId, [COMPANY])).status).toBe(200);
+    const other = createContact({ name: "Ann" }).id;
+    logUnlinked({ contactId: other, orgId: ensureOrgByName(COMPANY.liveValue).id, mode: "remove", by: "agent", jobs: [], reason: "Another Ann" });
+    expect(mergeContacts({ primaryContactId: contactId, secondaryContactIds: [other] }).leftOutJobs).toBeUndefined();
+    expect(db.select().from(contactEmployments).where(eq(contactEmployments.id, jobId)).get()).toMatchObject({ isCurrent: true, source: "manual:update_contact" });
   });
 
   it("another spelling of the contact's own organization counts as applied", async () => {

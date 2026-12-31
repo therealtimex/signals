@@ -57,6 +57,8 @@ export interface SyncResult {
   uncountedMessages?: number;
   /** Contacts whose mail was not counted because another contact has the same email address. */
   uncountedContacts?: number;
+  /** Companies on cards that weren't stored, because they were rejected for the contact (#747). */
+  rejectedCompanies?: number;
 }
 
 /** Per-endpoint rate limit tracking. */

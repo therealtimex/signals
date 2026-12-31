@@ -123,6 +123,9 @@ function formatThreadMessage(
     }
     const names = group.result.merged.map((m) => `${m.name} (${m.status})`).join(", ");
     lines.push(`- **${group.result.primaryContactName}** ← ${names} · score ${withSharedScore(group.result).enrichmentScore}`);
+    for (const { title, rejectedCompany } of group.result.leftOutJobs ?? []) {
+      lines.push(`  - Not kept, because the company was rejected for this person: ${title ? `${title} at ` : ""}${rejectedCompany.orgName}`);
+    }
   }
 
   lines.push(

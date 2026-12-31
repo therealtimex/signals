@@ -23,7 +23,7 @@ export function importFailedEntirely(result: ImportCounts): boolean {
 }
 
 /** "Imported contacts.csv: 3 added, 0 updated, 0 skipped", with the failed rows when there are any. */
-export function importResultMessage(result: ImportCounts & Pick<SyncResult, "unclear" | "addedWithKnownAddress"> & { fileName: string }): string {
+export function importResultMessage(result: ImportCounts & Pick<SyncResult, "unclear" | "addedWithKnownAddress" | "rejectedCompanies"> & { fileName: string }): string {
   const counts = [
     `${result.added} added`,
     `${result.updated} updated`,

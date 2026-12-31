@@ -1,3 +1,4 @@
+import { listJobPages, withFoldedPages } from "@/lib/contacts/field-evidence";
 import { noteOfFold } from "@/lib/db/import-notes";
 
 /**
@@ -14,6 +15,7 @@ export type FoldableEmployment = {
   startedAt: number | null;
   endedAt: number | null;
   isCurrent: boolean;
+  source?: string;
   scope?: string;
   metadata?: string | null;
 };
@@ -74,14 +76,18 @@ export function employmentFoldUpdates(
   if (target.endedAt === null && incoming.endedAt !== null) updates.endedAt = incoming.endedAt;
   if (!target.isCurrent && incoming.isCurrent) updates.isCurrent = true;
   if (target.scope === "shared" && incoming.scope === "local_only") updates.scope = "local_only";
+  // What a person entered stays a person's.
+  if (incoming.source?.startsWith("manual:") && !target.source?.startsWith("manual:")) updates.source = incoming.source;
   const kept = target.metadata ?? null;
-  const metadata = noteOfFold(kept, incoming.metadata ?? null, {
+  const noted = noteOfFold(kept, incoming.metadata ?? null, {
     takes: { title: "title" in updates, isPicked: "isCurrent" in updates },
     same: {
       title: normalizeEmploymentTitle(target.title) === normalizeEmploymentTitle(incoming.title),
       isPicked: target.isCurrent && incoming.isCurrent,
     },
   });
+  // Those of a private job, too: the kept one is private then (`scope` above).
+  const metadata = withFoldedPages(noted, listJobPages(incoming.metadata ?? null));
   if (metadata !== kept) updates.metadata = metadata;
   return updates;
 }
