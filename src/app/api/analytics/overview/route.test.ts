@@ -61,6 +61,19 @@ describe("GET /api/analytics/overview: contact growth", () => {
     expect(filled(await growth("7d", "UTC"))).toEqual([{ date: "2026-12-25", count: 2 }]);
   });
 
+  it("counts the first day whole where it begins before the same date in UTC", async () => {
+    // Midnight in Vietnam is 17:00 UTC.
+    addContacts("2026-12-24T16:59:59Z", "2026-12-24T17:00:00Z", "2026-12-24T23:00:00Z");
+
+    expect(filled(await growth("7d", "Asia/Ho_Chi_Minh"))).toEqual([{ date: "2026-12-25", count: 2 }]);
+  });
+
+  it("doesn't count a contact dated later today", async () => {
+    addContacts("2026-12-31T14:00:00Z", "2026-12-31T16:00:00Z");
+
+    expect(filled(await growth("7d", "UTC"))).toEqual([{ date: "2026-12-31", count: 1 }]);
+  });
+
   it("uses the days of the reader's time zone, today included", async () => {
     vi.setSystemTime(Date.parse("2026-12-31T01:00:00Z"));
     addContacts("2026-12-30T18:30:00Z");

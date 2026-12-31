@@ -9,6 +9,7 @@ import { AnalyticsDashboard } from "@/app/dashboard/analytics/analytics-dashboar
 import { barNames } from "@/components/charts/axis-label";
 import { BarChartCard } from "@/components/charts/bar-chart-card";
 import { DonutChartCard } from "@/components/charts/donut-chart-card";
+import { ChartContainer, ChartTooltipContent } from "@/components/ui/chart";
 import { db } from "@/lib/db/client";
 import { PLATFORMS } from "@/lib/db/platforms";
 import { contactIdentities, contacts } from "@/lib/db/schema";
@@ -156,6 +157,18 @@ describe("chart cards", () => {
     await show(createElement(DonutChartCard, { title: "Example", data: [{ name: "x", value: 1 }, { name: "gmail", value: 2 }] }));
     const colours = [...container.querySelectorAll<HTMLElement>("li > span[aria-hidden]")].map((mark) => mark.style.backgroundColor);
     expect(colours).toEqual(["var(--chart-1)", "var(--chart-2)"]);
+  });
+});
+
+describe("the tooltip of a chart", () => {
+  it("shows 0 like any other number, and nothing where there is no value", async () => {
+    const payload = [0, 1_200, undefined].map((value, index) => ({ name: `row-${index}`, dataKey: `row-${index}`, value, payload: {} }));
+    await act(async () => root.render(createElement(ChartContainer, {
+      config: {},
+      children: createElement(ChartTooltipContent, { active: true, payload: [...payload, { ...payload[1], type: "none" }] }),
+    })));
+    expect([...container.querySelectorAll("span.font-mono")].map((number) => number.textContent)).toEqual(["0", (1_200).toLocaleString()]);
+    expect(container.textContent).toContain("row-2");
   });
 });
 
