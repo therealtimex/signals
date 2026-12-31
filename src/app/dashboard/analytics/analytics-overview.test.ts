@@ -148,7 +148,7 @@ describe("chart cards", () => {
 
   it("gives each name of the legend the colour of its part", async () => {
     await show(createElement(DonutChartCard, { title: "Example", data: [{ name: "x", value: 1 }, { name: "gmail", value: 2 }] }));
-    const colours = [...container.querySelectorAll<HTMLElement>("li > span")].map((mark) => mark.style.backgroundColor);
+    const colours = [...container.querySelectorAll<HTMLElement>("li > span[aria-hidden]")].map((mark) => mark.style.backgroundColor);
     expect(colours).toEqual(["var(--chart-1)", "var(--chart-2)"]);
   });
 });

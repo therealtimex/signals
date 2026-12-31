@@ -25,13 +25,15 @@ const QUARTER_HOUR = 900;
 /** All time is shown by day up to this many days, then by month. */
 const MAX_DAYS_BY_DAY = 366;
 
+const DAY_ON_THIS_COMPUTER = new Intl.DateTimeFormat("sv-SE");
+
 /** Turns a Unix time into its day ("2026-12-31") in a zone; an unknown zone counts as this computer's. */
 function dayIn(timeZone: string | null): (unix: number) => string {
-  let format: Intl.DateTimeFormat;
+  let format = DAY_ON_THIS_COMPUTER;
   try {
-    format = new Intl.DateTimeFormat("sv-SE", { timeZone: timeZone ?? undefined });
+    if (timeZone) format = new Intl.DateTimeFormat("sv-SE", { timeZone });
   } catch {
-    format = new Intl.DateTimeFormat("sv-SE");
+    // Not a zone that Intl knows.
   }
   return (unix) => format.format(unix * 1000);
 }
