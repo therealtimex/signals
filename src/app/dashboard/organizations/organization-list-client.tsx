@@ -24,8 +24,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { AddOrganizationDialog } from "@/components/add-organization-dialog";
-import { ContactListFilterChips } from "@/components/contact-list-filter-chips";
 import { ListSearchField, useListSearch } from "@/components/list-search-field";
+import { ListToolbar } from "@/components/list-toolbar";
+import { countListFilters } from "@/lib/list-chips";
 import { nichePageHref } from "@/lib/niches/niche-page";
 import { TagFilterMenu } from "@/components/tag-filter-menu";
 import { PaginationControls } from "@/components/pagination-controls";
@@ -36,6 +37,9 @@ import {
   describeOrgListFilterChips,
   findTagClash,
   ORG_LIST_TAGS_MAX,
+  ORG_LIST_PEOPLE_LABELS,
+  ORG_LIST_SORT_LABELS,
+  ORG_LIST_SOURCE_LABELS,
   ORG_NICHE_LINK_LABELS,
   ORG_NICHE_LINKS,
   orgListHasFilters,
@@ -186,20 +190,23 @@ function OrganizationListInner({
     );
   }
 
+  const chips = describeOrgListFilterChips(filters, nicheName, nicheOptions.some(({ id }) => id === filters.nicheId));
+
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <ListSearchField search={search} label="Search companies" placeholder="Search companies..." className="flex-1 min-w-[16rem]" />
-
+      <ListToolbar
+        search={<ListSearchField search={search} label="Search companies" placeholder="Search companies..." className="flex-1 min-w-[16rem]" />}
+        add={<AddOrganizationDialog />}
+        chips={chips}
+        onRemove={removeChip}
+      >
         <Select
           value={filters.people ?? "any"}
           onValueChange={(value) => updateParams("people", value === "any" ? "" : value)}
         >
           <SelectTrigger className="w-44" aria-label="People"><SelectValue placeholder="All companies" /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="any">All companies</SelectItem>
-            <SelectItem value="multiple">2+ people</SelectItem>
-            <SelectItem value="unlinked">No linked people</SelectItem>
+            {Object.entries(ORG_LIST_PEOPLE_LABELS).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
           </SelectContent>
         </Select>
 
@@ -209,9 +216,7 @@ function OrganizationListInner({
         >
           <SelectTrigger className="w-40" aria-label="Source"><SelectValue placeholder="Any source" /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="any">Any source</SelectItem>
-            <SelectItem value="import">Imported</SelectItem>
-            <SelectItem value="agent">Agent-created</SelectItem>
+            {Object.entries(ORG_LIST_SOURCE_LABELS).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
           </SelectContent>
         </Select>
 
@@ -240,9 +245,7 @@ function OrganizationListInner({
         >
           <SelectTrigger className="w-44" aria-label="Sort by"><SelectValue placeholder="Recently updated" /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="updated">Recently updated</SelectItem>
-            <SelectItem value="people">Most people</SelectItem>
-            <SelectItem value="name">Name (A–Z)</SelectItem>
+            {Object.entries(ORG_LIST_SORT_LABELS).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
           </SelectContent>
         </Select>
 
@@ -256,17 +259,13 @@ function OrganizationListInner({
           {filters.archived ? "Hide archived" : "Show archived"}
         </Button>
 
-        {orgListHasFilters(filters) ? (
+        {countListFilters(chips) > 0 ? (
           <Button variant="ghost" size="sm" onClick={clearFilters} className="gap-1.5">
             <X className="h-3.5 w-3.5" />
             Clear filters
           </Button>
         ) : null}
-
-        <AddOrganizationDialog />
-      </div>
-
-      <ContactListFilterChips chips={describeOrgListFilterChips(filters, nicheName)} onRemove={removeChip} />
+      </ListToolbar>
 
       {orgs.length === 0 ? (
         <Card>
@@ -274,7 +273,7 @@ function OrganizationListInner({
             <p className="text-sm text-muted-foreground text-center">
               {isAllArchived ? "All companies are archived." : `No companies match your filters. ${clash ? clash.name + clash.text : ""}`.trim()}
             </p>
-            {orgListHasFilters(filters) ? <Button variant="outline" size="sm" onClick={clearFilters}>Clear filters</Button> : null}
+            {orgListHasFilters(filters) ? <Button variant="outline" size="sm" onClick={() => { clearFilters(); search.focusBox(); }}>{countListFilters(chips) > 0 ? "Clear filters" : "Clear search"}</Button> : null}
           </CardContent>
         </Card>
       ) : (

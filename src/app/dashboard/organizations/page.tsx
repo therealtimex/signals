@@ -1,7 +1,7 @@
 import { listNicheChoices } from "@/lib/db/queries/niches";
 import { listOrgs, listOrgsWithContactCounts, listOrgTags } from "@/lib/db/queries/orgs";
 import { readNicheCompanies, readShownNiche } from "@/lib/niches/niche-report";
-import { orgListHasFilters, parseOrgListFilters, type OrgListParams } from "@/lib/orgs/org-list-filters";
+import { orgListHasFilters, parseOrgListAddress, type OrgListParams } from "@/lib/orgs/org-list-filters";
 import { formatListCount, pageOrLast, parsePaginationParams } from "@/lib/pagination";
 import { OrganizationListClient } from "./organization-list-client";
 
@@ -12,7 +12,7 @@ export default async function OrganizationsPage({
 }) {
   const params = await searchParams;
   const { page: asked, pageSize } = parsePaginationParams({ page: [params.page].flat()[0] });
-  const filters = parseOrgListFilters(params);
+  const filters = parseOrgListAddress(params);
   const { nicheId, link, tags, excludeTags, missing, archived: includeArchived, ...others } = filters;
   // The same companies as query_orgs lists for a niche. A private niche has none here, like an unknown one.
   const ids = nicheId ? [...(await readNicheCompanies({ nicheId }, includeArchived))].flatMap(([id, links]) => (link && !links.includes(link) ? [] : [id])) : undefined;

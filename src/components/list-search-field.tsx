@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useEffectEvent, useRef, useState, useTransition } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState, useTransition } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -25,6 +25,7 @@ const searchIn = (address: string) => new URLSearchParams(address).get("search")
  */
 export function useListSearch(path: string) {
   const router = useRouter();
+  const boxId = useId();
   const shown = useSearchParams().toString();
   const [isLoading, startLoading] = useTransition();
   const [asked, setAsked] = useState(shown);
@@ -66,7 +67,7 @@ export function useListSearch(path: string) {
     };
   }, [isTyped, text]);
 
-  return { text, type: (typed: string) => setBox({ text: typed, isTyped: true }), search, go, address };
+  return { text, type: (typed: string) => setBox({ text: typed, isTyped: true }), search, go, address, boxId, focusBox: () => document.getElementById(boxId)?.focus() };
 }
 
 export function ListSearchField({ search, label, placeholder, className }: {
@@ -89,6 +90,7 @@ export function ListSearchField({ search, label, placeholder, className }: {
       <div className="relative max-w-sm">
         <Input
           ref={input}
+          id={search.boxId}
           aria-label={label}
           placeholder={placeholder}
           value={search.text}
