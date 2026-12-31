@@ -6,6 +6,7 @@ import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET } from "@/app/api/analytics/overview/route";
 import { AnalyticsDashboard } from "@/app/dashboard/analytics/analytics-dashboard";
+import { barNames } from "@/components/charts/axis-label";
 import { BarChartCard } from "@/components/charts/bar-chart-card";
 import { DonutChartCard } from "@/components/charts/donut-chart-card";
 import { db } from "@/lib/db/client";
@@ -155,6 +156,42 @@ describe("chart cards", () => {
     await show(createElement(DonutChartCard, { title: "Example", data: [{ name: "x", value: 1 }, { name: "gmail", value: 2 }] }));
     const colours = [...container.querySelectorAll<HTMLElement>("li > span[aria-hidden]")].map((mark) => mark.style.backgroundColor);
     expect(colours).toEqual(["var(--chart-1)", "var(--chart-2)"]);
+  });
+});
+
+describe("the names of lying bars", () => {
+  it.each([
+    ["two models of one provider and day", ["anthropic:claude-opus-4-20250514", "anthropic:claude-sonnet-4-20250514"], ["claude-opus-4", "claude-sonnet-4"]],
+    ["three sizes of a model", ["openai:gpt-4.1-2025-04-14", "openai:gpt-4.1-mini-2025-04-14", "openai:gpt-4.1-nano-2025-04-14"], ["gpt-4.1", "gpt-4.1-mini", "gpt-4.1-nano"]],
+    ["two versions of a model", ["example-model-large-2026-10-22", "example-model-large-2026-06-20"], ["example-mo…026-10-22", "example-mo…026-06-20"]],
+    ["wide letters", ["GEMMA-3-27B-IT-GGUF-EXAMPLE"], ["GEMMA-…AMPLE"]],
+    ["an emoji at the cut", ["abcdefgh🚀ijklmnop🚀rstuvwx"], ["abcdefgh🚀…🚀rstuvwx"]],
+  ])("differ for %s", (_name, values, names) => {
+    expect(values.map(barNames(values))).toEqual(names);
+  });
+
+  it("are all there for 25 bars", async () => {
+    const names = Array.from({ length: 25 }, (_, i) => `kind-${i}`);
+    await act(async () => root.render(createElement(BarChartCard, {
+      title: "Example", xAxisKey: "name", layout: "vertical", data: names.map((name) => ({ name, value: 3 })),
+      dataKeys: [{ key: "value", label: "Value", color: "var(--chart-1)" }],
+    })));
+    expect(ticks(container, "yAxis")).toEqual(names);
+    expect(container.querySelector<HTMLElement>('[data-slot="chart"]')!.style.height).toBe("540px");
+  });
+});
+
+describe("the numbers beside standing bars", () => {
+  it.each([
+    [14_700, ["0", "4K", "8K", "12K", "16K"]],
+    [5_000, ["0", "1.25K", "2.5K", "3.75K", "5K"]],
+    [1, ["0", "1", "2", "3", "4"]],
+  ])("fit and are whole for up to %d contacts", (most, numbers) => {
+    act(() => root.render(createElement(BarChartCard, {
+      title: "Example", xAxisKey: "name", data: [{ name: "0-20", value: most }],
+      dataKeys: [{ key: "value", label: "Value", color: "var(--chart-1)" }],
+    })));
+    expect(ticks(container, "yAxis")).toEqual(numbers);
   });
 });
 

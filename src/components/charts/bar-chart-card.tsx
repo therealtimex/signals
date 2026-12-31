@@ -1,7 +1,7 @@
 "use client";
 
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
-import { barName, barNameWidth, standingBarAxis } from "@/components/charts/axis-label";
+import { axisCount, barNames, barNameWidth, standingBarAxis } from "@/components/charts/axis-label";
 import {
   Card,
   CardContent,
@@ -59,6 +59,8 @@ export function BarChartCard({
   }
 
   const isVertical = layout === "vertical";
+  const values = data.map((row) => row[xAxisKey]);
+  const name = barNames(values);
 
   return (
     <Card className={className}>
@@ -67,7 +69,12 @@ export function BarChartCard({
         {description && <CardDescription>{description}</CardDescription>}
       </CardHeader>
       <CardContent>
-        <ChartContainer config={config} className="h-[250px] w-full">
+        <ChartContainer
+          config={config}
+          className="h-[250px] w-full"
+          // Each lying bar has a line of its own for its name.
+          style={isVertical ? { height: Math.max(250, data.length * 20 + 40) } : undefined}
+        >
           <BarChart
             data={data}
             layout={isVertical ? "vertical" : "horizontal"}
@@ -80,7 +87,7 @@ export function BarChartCard({
                 type="number"
                 tickLine={false}
                 axisLine={false}
-                tickFormatter={yAxisFormatter}
+                tickFormatter={yAxisFormatter ?? axisCount}
               />
             ) : (
               <XAxis
@@ -88,7 +95,7 @@ export function BarChartCard({
                 tickLine={false}
                 axisLine={false}
                 tickMargin={8}
-                {...standingBarAxis(data.map((row) => row[xAxisKey]))}
+                {...standingBarAxis(values)}
               />
             )}
             {isVertical ? (
@@ -98,16 +105,18 @@ export function BarChartCard({
                 tickLine={false}
                 axisLine={false}
                 tickMargin={8}
-                width={barNameWidth(data.map((row) => row[xAxisKey]))}
-                tickFormatter={barName}
+                interval={0}
+                width={barNameWidth(values.map(name))}
+                tickFormatter={name}
               />
             ) : (
               <YAxis
                 tickLine={false}
                 axisLine={false}
                 tickMargin={8}
-                width={40}
-                tickFormatter={yAxisFormatter}
+                width={48}
+                allowDecimals={yAxisFormatter !== undefined}
+                tickFormatter={yAxisFormatter ?? axisCount}
               />
             )}
             <ChartTooltip content={<ChartTooltipContent />} />

@@ -1,7 +1,7 @@
 "use client";
 
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts";
-import { axisLabel } from "@/components/charts/axis-label";
+import { axisCount, axisLabel } from "@/components/charts/axis-label";
 import {
   Card,
   CardContent,
@@ -77,8 +77,9 @@ export function AreaChartCard({
               tickLine={false}
               axisLine={false}
               tickMargin={8}
-              width={40}
-              tickFormatter={yAxisFormatter}
+              width={48}
+              allowDecimals={yAxisFormatter !== undefined}
+              tickFormatter={yAxisFormatter ?? axisCount}
             />
             <ChartTooltip content={<ChartTooltipContent />} />
             {dataKeys.map((dk) => (
