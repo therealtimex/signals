@@ -32,6 +32,7 @@ import {
   type DedupeTierPreset,
 } from "@/lib/workflows/dedupe-template";
 import type { DedupeReview, DedupeReviewGroup, DedupeReviewMember } from "@/lib/contacts/dedupe/review";
+import { formatEmploymentPeriod } from "@/lib/employment-period";
 import type { MergeContactsResult } from "@/lib/contacts/dedupe/merge";
 import type { RunDedupeMergeResult } from "@/lib/contacts/dedupe/run-merge";
 
@@ -46,7 +47,11 @@ type MergeOutcome = {
   /** "changed": the server found that the contacts aren't there any more, or can be other people since the scan. */
   status: "merged" | "failed" | "changed";
   detail: string;
+  /** Of a merge that didn't keep every job (#747). */
+  leftOut?: Pick<MergeContactsResult, "primaryContactId" | "primaryContactName"> & { jobs: LeftOutJob[] };
 };
+
+type LeftOutJob = NonNullable<MergeContactsResult["leftOutJobs"]>[number];
 
 /** The server's error message when it sent one, without a non-JSON body masking it. */
 async function readError(res: Response, fallback: string): Promise<Error> {
@@ -58,6 +63,9 @@ async function readError(res: Response, fallback: string): Promise<Error> {
 function groupKey(group: DedupeReviewGroup): string {
   return `${group.primaryContactId}:${group.secondaryContactIds.join(",")}`;
 }
+
+const ERROR_ID = "dedupe-error";
+const resultId = (key: string) => `dedupe-result-${key}`;
 
 function describeMerge(result: MergeContactsResult): string {
   const merged = result.merged.filter((m) => m.status === "merged").length;
@@ -71,12 +79,38 @@ function describeMerge(result: MergeContactsResult): string {
   return parts.join(" · ");
 }
 
+function describeLeftOutJob(job: LeftOutJob): string {
+  const { orgName, ...rejected } = job.rejectedCompany;
+  const why = "redacted" in rejected ? "The reason is private." : `Reason: ${rejected.reason}`;
+  return `${job.title ? `${job.title} at ` : ""}${orgName} · ${formatEmploymentPeriod(job)}. ${why}`;
+}
+
+/** The jobs that a merge didn't keep, with the values that they had, and where they can be brought back. */
+function LeftOutJobs({ id, leftOut: { primaryContactId, primaryContactName, jobs } }: { id: string; leftOut: NonNullable<MergeOutcome["leftOut"]> }) {
+  return (
+    <div id={id} className="mt-3 space-y-1 border-t pt-2 text-xs wrap-anywhere">
+      <p className="font-medium">Not kept, because the company was rejected for this person:</p>
+      <ul className="space-y-1">
+        {[...new Set(jobs.map(describeLeftOutJob))].map((job) => <li key={job}>{job}</li>)}
+      </ul>
+      <p>
+        To bring a job back, choose Link again or Edit on the page of{" "}
+        <Link href={`/dashboard/contacts/${primaryContactId}`} className="font-medium text-primary underline">{primaryContactName}</Link>.
+      </p>
+    </div>
+  );
+}
+
 /** "13,811 contacts compared. 444 groups found, the first 50 are shown." */
 function describeSearch({ groups, found, searched }: DedupeReview): string {
   const compared = `${counted(searched, "contact")} compared.`;
   if (found === 0) return `${compared} No duplicate groups found.`;
   const shown = found > groups.length ? `, the first ${groups.length} are shown` : "";
   return `${compared} ${counted(found, "group")} found${shown}.`;
+}
+
+function readLeftOut({ primaryContactId, primaryContactName, leftOutJobs }: MergeContactsResult): MergeOutcome["leftOut"] {
+  return leftOutJobs?.length ? { primaryContactId, primaryContactName, jobs: leftOutJobs } : undefined;
 }
 
 function MemberRow({ member }: { member: DedupeReviewMember }) {
@@ -128,6 +162,19 @@ export function DedupeReviewDialog({
   const [outcomes, setOutcomes] = useState<Record<string, MergeOutcome>>({});
   const [threadPath, setThreadPath] = useState<string | null>(null);
   const [runId, setRunId] = useState<string | null>(null);
+  /**
+   * The pressed button and the id of the result that it waits for. The button is off meanwhile and then goes, so the
+   * result gets the focus, unless the person went on to something else.
+   */
+  const awaited = useRef<{ id: string; button: Element | null } | null>(null);
+  useEffect(() => {
+    if (pendingKeys.length > 0 || !awaited.current) return;
+    const { id, button } = awaited.current;
+    awaited.current = null;
+    const at = document.activeElement;
+    const isWaiting = !at || at === document.body || at === button || at.matches("[role=dialog]");
+    if (isWaiting) (document.getElementById(ERROR_ID) ?? document.getElementById(id))?.focus();
+  }, [pendingKeys]);
 
   // The search ends when the dialog is closed, because nobody sees its result any more.
   const search = useRef<AbortController | null>(null);
@@ -165,6 +212,7 @@ export function DedupeReviewDialog({
       if (batch.length === 0) return;
       const keys = batch.map(groupKey);
       setPendingKeys(keys);
+      awaited.current = { id: resultId(keys[0]), button: document.activeElement };
       setError(null);
       try {
         const res = await fetch("/api/contacts/dedupe/merge", {
@@ -189,7 +237,7 @@ export function DedupeReviewDialog({
           const next = { ...prev };
           data.groups.forEach((result, index) => {
             next[keys[index]] = result.ok
-              ? { status: "merged", detail: describeMerge(result.result) }
+              ? { status: "merged", detail: describeMerge(result.result), leftOut: readLeftOut(result.result) }
               : { status: result.errorCode === GROUP_CHANGED ? "changed" : "failed", detail: result.error };
           });
           return next;
@@ -230,7 +278,7 @@ export function DedupeReviewDialog({
         </DialogHeader>
 
         <div className="min-w-0 space-y-4">
-          <div className="flex items-end gap-2">
+          <div className="flex flex-wrap items-end gap-2">
             <div className="flex-1 space-y-1.5">
               <Label htmlFor="review-tiers" className="text-xs">
                 Detection tiers
@@ -279,7 +327,7 @@ export function DedupeReviewDialog({
           )}
 
           {error && (
-            <p className="rounded-md bg-destructive/10 p-2 text-xs text-destructive">{error}</p>
+            <p id={ERROR_ID} role="alert" tabIndex={-1} className="rounded-md bg-destructive/10 p-2 text-xs text-destructive">{error}</p>
           )}
 
           {runId && (
@@ -326,62 +374,67 @@ export function DedupeReviewDialog({
                   const outdated = outdatedGroups.has(group);
 
                   return (
-                    <div
-                      key={key}
-                      className={`min-w-0 rounded-md border p-3 ${merged ? "opacity-60" : ""}`}
-                    >
-                      <div className="mb-2 flex min-w-0 items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5">
-                          <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
-                            Tier {group.tier}
-                          </Badge>
-                          <span className="text-xs text-muted-foreground">
-                            confidence {group.confidence.toFixed(2)}
-                          </span>
+                    <div key={key} className="min-w-0 rounded-md border p-3">
+                      <div className={merged ? "opacity-60" : ""}>
+                        <div className="mb-2 flex min-w-0 items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
+                              Tier {group.tier}
+                            </Badge>
+                            <span className="text-xs text-muted-foreground">
+                              confidence {group.confidence.toFixed(2)}
+                            </span>
+                          </div>
+                          {merged ? (
+                            <span
+                              id={resultId(key)}
+                              tabIndex={-1}
+                              aria-describedby={outcome.leftOut ? `${resultId(key)}-left-out` : undefined}
+                              className="flex items-center gap-1 text-xs text-success"
+                            >
+                              <Check className="h-3 w-3" />
+                              {outcome.detail}
+                            </span>
+                          ) : (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-7 text-xs"
+                              onClick={() => mergeGroups([group])}
+                              disabled={busy || outdated}
+                            >
+                              {pendingKeySet.has(key) ? (
+                                <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />
+                              ) : (
+                                <ArrowRight className="mr-1.5 h-3 w-3" />
+                              )}
+                              Merge
+                            </Button>
+                          )}
                         </div>
-                        {merged ? (
-                          <span className="flex items-center gap-1 text-xs text-success">
-                            <Check className="h-3 w-3" />
-                            {outcome.detail}
-                          </span>
-                        ) : (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="h-7 text-xs"
-                            onClick={() => mergeGroups([group])}
-                            disabled={busy || outdated}
-                          >
-                            {pendingKeySet.has(key) ? (
-                              <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />
-                            ) : (
-                              <ArrowRight className="mr-1.5 h-3 w-3" />
-                            )}
-                            Merge
-                          </Button>
+
+                        <div className="space-y-1.5">
+                          {group.members.map((member) => (
+                            <MemberRow key={member.contactId} member={member} />
+                          ))}
+                        </div>
+
+                        <p className="mt-2 text-[11px] text-muted-foreground">
+                          {group.reason}
+                        </p>
+
+                        {outdated && !isChanged(group) && (
+                          <p className="mt-1 text-[11px] text-muted-foreground">
+                            One of these contacts was just merged, or its group has changed. Scan again to
+                            decide about the rest.
+                          </p>
+                        )}
+
+                        {outcome && !merged && (
+                          <p id={resultId(key)} tabIndex={-1} className="mt-1 text-[11px] text-destructive">{outcome.detail}</p>
                         )}
                       </div>
-
-                      <div className="space-y-1.5">
-                        {group.members.map((member) => (
-                          <MemberRow key={member.contactId} member={member} />
-                        ))}
-                      </div>
-
-                      <p className="mt-2 text-[11px] text-muted-foreground">
-                        {group.reason}
-                      </p>
-
-                      {outdated && !isChanged(group) && (
-                        <p className="mt-1 text-[11px] text-muted-foreground">
-                          One of these contacts was just merged, or its group has changed. Scan again to
-                          decide about the rest.
-                        </p>
-                      )}
-
-                      {outcome && !merged && (
-                        <p className="mt-1 text-[11px] text-destructive">{outcome.detail}</p>
-                      )}
+                      {outcome?.leftOut ? <LeftOutJobs id={`${resultId(key)}-left-out`} leftOut={outcome.leftOut} /> : null}
                     </div>
                   );
                 })}

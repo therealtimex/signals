@@ -7,6 +7,9 @@ import type { NextRequest } from "next/server";
 import { POST as merge } from "@/app/api/contacts/dedupe/merge/route";
 import { POST as scan } from "@/app/api/contacts/dedupe/scan/route";
 import { mergeContacts } from "@/lib/contacts/dedupe/merge";
+import { invokeAgentTool } from "@/lib/agent-tools/invoke";
+import { createContactEmployment } from "@/lib/db/queries/contact-employments";
+import { createOrg } from "@/lib/db/queries/orgs";
 import { archiveContact, createContact, getContactById, updateContact } from "@/lib/db/queries/contacts";
 import { resetCoreTables } from "@/test/db";
 import { DedupeReviewDialog } from "./dedupe-review-dialog";
@@ -113,6 +116,84 @@ describe("DedupeReviewDialog", () => {
     await press(mergeButton(cards("Bob Hill")[0]));
     expect(ids.map(mergedInto)).toEqual([null, null]);
     expect(cards("Bob Hill")[0]!.textContent).toContain("Scan again to decide.");
+  });
+
+  /** Two of one name and address. The company is rejected for the first; the second has the jobs. */
+  async function addRejected(name: string, jobs: object[], more = {}) {
+    const [first, second] = [1, 2].map(() => add(name, `${name[0]}@example.com`)) as [string, string];
+    const orgId = createOrg({ name: `${name[0]} Works` }).id;
+    await invokeAgentTool("unlink_contact_from_org", { contactId: first, orgId, reason: "Another person", ...more });
+    for (const job of jobs) createContactEmployment({ contactId: second, orgId, title: "CEO", startedAt: 1_583_020_800, source: "agent", ...job });
+    return [first, second];
+  }
+  const LEFT = "Not kept, because the company was rejected for this person:";
+  const result = (card: Element | undefined) => card!.querySelector<HTMLElement>('[id^="dedupe-result-"]:not([id$="-left-out"])');
+
+  it("names the job that a merge left out, and links to the contact", async () => {
+    const ids = await addRejected("Alice Hill", [{}, { title: null, startedAt: null, isCurrent: false }]);
+    await press(scanButton());
+    await press(mergeButton(cards("Alice Hill")[0]));
+    const card = cards("Alice Hill")[0]!;
+    expect(card.textContent).toContain(LEFT);
+    expect([...card.querySelectorAll("li")].map((line) => line.textContent)).toEqual([
+      "CEO at A Works · Mar 2020 – Present. Reason: Another person", "A Works · Dates not recorded. Reason: Another person",
+    ]);
+    const kept = ids.find((id) => !mergedInto(id));
+    expect(card.querySelector("a")!.getAttribute("href")).toBe(`/dashboard/contacts/${kept}`);
+    expect(result(card)!.getAttribute("aria-describedby")).toBe(card.querySelector("li")!.closest("div")!.id);
+    expect(card.querySelector(".opacity-60")!.textContent).not.toContain(LEFT);
+  });
+
+  it("names those of each group after Merge all, with the reason, without what is only shown with includeLocalOnly", async () => {
+    await addRejected("Alice Hill", [{}]);
+    await addRejected("Bruno Berg", [{ title: "Cook" }], { scope: "local_only" });
+    await addRejected("Carla Novak", [{ title: "Hidden", scope: "local_only" }]);
+    for (let i = 0; i < 2; i++) add("Dora Lang", "D@example.com");
+    await press(scanButton());
+    await press(buttons(/^Merge all 4$/)[0]);
+    const lines = (name: string) => [...cards(name)[0]!.querySelectorAll("li")].map((line) => line.textContent);
+    expect(lines("Alice Hill")).toEqual(["CEO at A Works · Mar 2020 – Present. Reason: Another person"]);
+    expect(lines("Bruno Berg")).toEqual(["Cook at B Works · Mar 2020 – Present. The reason is private."]);
+    for (const name of ["Carla Novak", "Dora Lang"]) {
+      expect(cards(name)[0]!.textContent).toContain("merged");
+      expect(cards(name)[0]!.textContent).not.toContain(LEFT);
+    }
+    expect([...document.querySelectorAll("li")].filter((line) => line.textContent!.includes("Hidden"))).toEqual([]);
+  });
+
+  it("moves the focus from the pressed button to its result, and to nothing else", async () => {
+    const [alices] = ["Alice Hill", "Bruno Berg", "Carla Novak"].map((name) => [1, 2].map(() => add(name, `${name[0]}@example.com`))) as [string[]];
+    await press(scanButton());
+    mergeButton(cards("Bruno Berg")[0]).focus();
+    await press(mergeButton(cards("Bruno Berg")[0]));
+    expect(document.activeElement).toBe(result(cards("Bruno Berg")[0]));
+    expect(result(cards("Bruno Berg")[0])!.textContent).toContain("merged");
+
+    archiveContact(alices[1]!, "test");
+    mergeButton(cards("Alice Hill")[0]).focus();
+    await press(mergeButton(cards("Alice Hill")[0]));
+    expect(document.activeElement).toBe(result(cards("Alice Hill")[0]));
+    expect(document.activeElement!.textContent).toContain("Scan again to decide.");
+
+    let goOn = () => {};
+    const real = fetch;
+    vi.stubGlobal("fetch", async (...sent: Parameters<typeof fetch>) => { await new Promise<void>((resolve) => { goOn = resolve; }); return real(...sent); });
+    const close = buttons(/^Close$/)[0]!;
+    await act(async () => mergeButton(cards("Carla Novak")[0]).click());
+    close.focus();
+    await act(async () => goOn());
+    await vi.waitFor(async () => { await act(async () => {}); expect(result(cards("Carla Novak")[0])).not.toBeNull(); });
+    expect(document.activeElement).toBe(close);
+  });
+
+  it("moves the focus to the message when the merge fails", async () => {
+    for (let i = 0; i < 2; i++) add("Alice Hill", "A@example.com");
+    await press(scanButton());
+    vi.stubGlobal("fetch", async () => Response.json({ error: "Merge is down" }, { status: 500 }));
+    mergeButton(cards("Alice Hill")[0]).focus();
+    await press(mergeButton(cards("Alice Hill")[0]));
+    expect(document.activeElement!.textContent).toBe("Merge is down");
+    expect(document.activeElement!.getAttribute("role")).toBe("alert");
   });
 
   it("turns the other groups with one of its contacts off too", async () => {

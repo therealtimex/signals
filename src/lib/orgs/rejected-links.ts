@@ -12,9 +12,9 @@ import { orgDedupeKey } from "@/lib/db/backfills/org-names";
 import { db } from "@/lib/db/client";
 import { listNamesOnCards } from "@/lib/db/import-notes";
 import { findCompanyOfJobs, findUnstorableEmployments, type EmploymentInput } from "@/lib/db/queries/contact-employment-writes";
-import { getContactEmploymentById } from "@/lib/db/queries/contact-employments";
+import { getContactEmploymentById, listContactEmployments } from "@/lib/db/queries/contact-employments";
 import { readEmploymentsAsStored } from "@/lib/db/queries/current-employment";
-import { logOrgActivity } from "@/lib/db/queries/org-activities";
+import { logOrgActivity, NAMES_PERSON } from "@/lib/db/queries/org-activities";
 import { findOrgByName, getOrgById, prepareOrgLookup, recalcOrgEnrichment } from "@/lib/db/queries/orgs";
 import { parseContactMetadata } from "@/lib/db/queries/resolve-contact-profile";
 import { contactEmployments, graphEdges, orgActivities, orgs } from "@/lib/db/schema";
@@ -251,13 +251,15 @@ export function logUnlinked({ orgId, contactId, mode, by, jobs, reason, evidence
   const pages = [...new Set([...sent, ...pagesOf("shared")])];
   const newest = listEntries({ orgId: resolveSurvivingOrgId(orgId), contactId })[0];
   if (mode === "remove" && !isRejection && newest && !newest.rejection.ended) end(newest, { by: "removal" });
+  const removed = jobs.map(toRemovedJob);
   const rejection: StoredRejection = {
     pages,
     privatePages: [...new Set(pagesOf("local_only"))],
-    jobs: jobs.map(toRemovedJob),
+    jobs: removed,
     names: [...new Set([orgDedupeKey(getOrgById(orgId)?.name ?? ""), ...namesOnCards(orgId, [...jobs, ...readEmploymentsAsStored([contactId])])])].filter(Boolean),
   };
-  const isPrivate = scope === "local_only" || getOrgById(orgId)?.scope === "local_only";
+  const isReasonPrivate = reason !== undefined && (scope === "local_only" || getOrgById(orgId)?.scope === "local_only");
+  const isPrivate = isReasonPrivate || (!isRejection && removed.every((job) => job.scope === "local_only"));
   logOrgActivity({
     orgId,
     contactId,
@@ -265,8 +267,9 @@ export function logUnlinked({ orgId, contactId, mode, by, jobs, reason, evidence
     title: mode === "mark_former" ? "Person marked as former" : "Person unlinked from company",
     source: UNLINK_SOURCES[by],
     dedupeKey: `${isRejection ? REJECTED_KEY : `${UNLINKED}:`}${orgId}:${contactId}:${nanoid()}`,
-    ...(reason === undefined ? {} : { summary: reason, url: pages[0], scope: isPrivate ? "local_only" : "shared" }),
-    ...(isRejection ? { metadata: { rejection } } : {}),
+    ...(reason === undefined ? {} : { summary: reason, url: pages[0] }),
+    scope: isPrivate ? "local_only" : "shared",
+    metadata: { ...(isRejection ? { rejection } : {}), [NAMES_PERSON]: true },
   });
 }
 
@@ -355,8 +358,7 @@ export function leaveOutOfMerge(contactIds: [string, string], heldBy: Map<string
       const isBack = entries.find((entry) => entry.contactId === other)?.rejection.ended !== undefined;
       const naming = entries.map((entry) => (isBack && entry.contactId === other ? { ...entry, rejection: { ...entry.rejection, ended: undefined } } : entry));
       // Also a job that is still stored at a company that was merged into this one.
-      const there = db.select().from(contactEmployments).where(eq(contactEmployments.contactId, other)).all()
-        .filter((job) => resolveSurvivingOrgId(job.orgId) === orgId);
+      const there = listContactEmployments(other).filter((job) => resolveSurvivingOrgId(job.orgId) === orgId);
       const shared = there.filter(({ scope }) => scope === "shared");
       if (shared.some(isEntered)) {
         end(latest, { by: "person" });
