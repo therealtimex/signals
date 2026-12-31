@@ -11,7 +11,7 @@ import { GET as getRuns } from "@/app/api/workflows/route";
 import { GET as getTemplates } from "@/app/api/workflows/templates/route";
 import { db } from "@/lib/db/client";
 import {
-  contactEmployments, interactions, contacts, contentItems, goals, graphEdges, mediaAssets, niches, orgs,
+  contactEmployments, contactIdentities, interactions, contacts, contentItems, goals, graphEdges, mediaAssets, niches, orgs,
   workflowRuns, workflowTemplates,
 } from "@/lib/db/schema";
 import { DEFAULT_PAGE_SIZE, readPageParams } from "@/lib/pagination";
@@ -43,7 +43,7 @@ it("a page or size that is negative, zero or no number counts as left out", () =
   expect(readPageParams(new URLSearchParams(), 50)).toEqual({ page: 1, pageSize: 50 });
   expect(pageOf("3", "100000")).toEqual({ page: 3, pageSize: 100_000 });
   expect(pageOf("2.9", "7 rows")).toEqual({ page: 2, pageSize: 7 });
-  expect(pageOf("9".repeat(30), "9".repeat(400))).toEqual({ page: Number.MAX_SAFE_INTEGER, pageSize: DEFAULT_PAGE_SIZE });
+  expect(pageOf("9".repeat(30), "9".repeat(400))).toEqual({ page: Number.MAX_SAFE_INTEGER, pageSize: Number.MAX_SAFE_INTEGER });
 });
 
 describe("each list takes the usual page for one that doesn't exist, and any large size", () => {
@@ -109,6 +109,24 @@ describe("a value that Signals doesn't know is named, and the call runs as befor
     ]) expect((await read(getOrgs, query)).keys, query).toEqual(["data", "total"]);
   });
 
+  it.each([
+    [getContacts, "contacts", {
+      funnelStage: contacts.funnelStage.enumValues, relationshipGoal: contacts.relationshipGoal.enumValues,
+      relationshipGoalStatus: contacts.relationshipGoalStatus.enumValues, platform: contactIdentities.platform.enumValues,
+      createdSource: contacts.createdSource.enumValues, sort: ["createdAt", "enrichmentScore", "name"], order: ["asc", "desc"],
+      hasRelationshipGoal: ["true", "false"], includeArchived: ["true", "false"], minEnrichmentScore: ["0", "-1"], maxEnrichmentScore: ["100"],
+    }],
+    [getOrgs, "companies", {
+      stage: orgs.accountStage.enumValues, people: ["any", "multiple", "unlinked"], source: ["any", "import", "agent"], sort: ["updated", "people", "name"],
+      nicheLink: ["member", "employer"], link: ["member", "employer"], missing: ["domain"], followed: ["true", "false"], includeLocalOnly: ["true", "false"],
+    }],
+  ])("no value that exists is named", async (route, list, values: Record<string, readonly string[]>) => {
+    for (const [name, known] of Object.entries(values)) {
+      expect(known.length, name).toBeGreaterThan(0);
+      for (const value of known) expect((await read(route, `${name}=${value}`)).keys, `${list}: ${name}=${value}`).toEqual(["data", "total"]);
+    }
+  });
+
   it("an unknown tier is refused as before", async () => {
     expect((await getContacts(new NextRequest("http://localhost/api/contacts?enrichmentTier=bogus"))).status).toBe(400);
   });
@@ -151,6 +169,13 @@ describe("GET /api/orgs takes the filters of the Companies page", () => {
     expect((await read(getOrgs, "sort=name")).rows).toEqual(["b", "c", "a"]);
     expect((await read(getOrgs, "sort=people")).rows).toEqual(["a", "b", "c"]);
     for (const query of ["", "sort=updated", "sort=bogus"]) expect((await read(getOrgs, query)).rows, query).toEqual(["a", "c", "b"]);
+  });
+
+  it("a private niche answers like an unknown one without private entries", async () => {
+    db.insert(niches).values({ id: "secret", name: "Secret", slug: "secret", scope: "local_only" }).run();
+    db.insert(graphEdges).values({ id: "in-secret", srcType: "org", srcId: "a", dstType: "niche", dstId: "secret", edgeType: "belongs_to_niche", source: "test", scope: "shared" }).run();
+    expect(await read(getOrgs, "nicheId=secret")).toEqual(await read(getOrgs, "nicheId=nowhere"));
+    expect(await found("nicheId=secret&includeLocalOnly=true")).toEqual(["a"]);
   });
 
   it("a private job or membership counts only for a caller who asks for private entries", async () => {

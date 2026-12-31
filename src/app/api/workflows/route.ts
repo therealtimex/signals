@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { listWorkflowRuns } from "@/lib/db/queries/workflows";
 import { withoutStoredStop } from "@/lib/workflows/snowball-stop";
 import { withoutWaitingStart } from "@/lib/rtx/waiting-run-record";
+import { readPageParams } from "@/lib/pagination";
 
 /**
  * GET /api/workflows
@@ -17,8 +18,7 @@ export async function GET(req: NextRequest) {
     | "sync" | "import" | "enrich" | "search" | "prune" | "sequence" | "agent"
     | null;
   const templateId = url.searchParams.get("templateId") ?? undefined;
-  const page = parseInt(url.searchParams.get("page") ?? "1", 10);
-  const pageSize = parseInt(url.searchParams.get("pageSize") ?? "25", 10);
+  const { page, pageSize } = readPageParams(url.searchParams);
 
   const result = listWorkflowRuns({
     status: status ?? undefined,

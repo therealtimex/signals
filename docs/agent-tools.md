@@ -78,6 +78,28 @@ In Signals 0.2.48 and older, the `parameters` also rule out some values that the
 - **`GET /api/contacts`** sorts by `createdAt`, `enrichmentScore` or `name`. `sort=name` lists from A to Z, or with
   `order=desc` from Z to A, without regard to capital letters and normally to accents. Signals 0.2.49 and older ignore it.
 
+### Filters and pages of `GET /api/contacts` and `GET /api/orgs`
+
+| | `GET /api/contacts` | `GET /api/orgs` |
+|---|---|---|
+| Fixed values | `funnelStage`, `relationshipGoal`, `relationshipGoalStatus`, `platform`, `createdSource`: the values of `query_contacts`. `enrichmentTier`: `rich`, `good`, `basic`, `sparse`, `minimal`, `all`; another one is refused with 400 | `stage`: the values of `query_orgs`. `people`: `multiple`, `unlinked`, `any`. `source`: `import`, `agent`, `any`. `nicheLink`, only with `nicheId`: `member`, `employer`. `missing`: `domain` |
+| `true` or `false` | `hasRelationshipGoal`, `includeArchived`; `false` is the same as left out | `followed`; `includeLocalOnly`, where `false` is the same as left out |
+| Numbers | `minEnrichmentScore`, `maxEnrichmentScore` | |
+| Texts and IDs | `search`, `createdSourceDetail` (one that fits several kinds of origin is refused with 400), `createdWorkflowRunId`, `createdTemplateId` | `search`, `owner`, `tag`, `nicheId`; `tags` and `excludeTags`, each repeated for every tag, `tags=tea&tags=vip`; the first 20 count |
+| `sort` | `createdAt`, `enrichmentScore`, `name`; with `order` `asc` or `desc` | `updated`, `people`, `name` |
+
+- **A value that Signals doesn't know**, such as `stage=bogus`, isn't refused, except for `enrichmentTier`. The answer names the filter, not the value,
+  in `unknownValues`: `{ "unknownValues": ["stage"], "data": [], "total": 0 }`. Then `total: 0` doesn't mean that there
+  is nothing: correct the value and call again. For `sort`, `order`, `people`, `source`, `nicheLink`, `missing` and the
+  filters with `true` or `false`, the list comes as if the filter had been left out. The field is there only when there is
+  such a value, and never in Signals 0.2.48 and older. It doesn't name IDs, tags and texts that match nothing, or a filter that doesn't exist.
+- **`people`, `source`, `sort`, `tags`, `excludeTags`, `nicheId`, `nicheLink` and `missing`** work as on the Companies
+  page. It calls two of them `niche` and `link`. These names count, too, unless `nicheId` or `nicheLink` is also sent.
+  Signals 0.2.48 and older ignore all of them in `GET /api/orgs`.
+- **A `page` or `pageSize`** that is below 1 or no number counts as left out: page 1, or 25 rows. A large
+  `pageSize` is accepted. The same holds for `GET /api/content`, `/api/goals`, `/api/media`, `/api/workflows`,
+  `/api/workflows/templates` and `/api/contacts/:id/timeline`; media and the timeline have 50 rows.
+
 ### What `search` finds
 
 `search` of `query_contacts`, `query_orgs`, `query_launches`, `query_niches` and `query_events` looks for one piece of

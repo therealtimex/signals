@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { listGoals, createGoal } from "@/lib/db/queries/goals";
+import { readPageParams } from "@/lib/pagination";
 
 const createGoalSchema = z.object({
   name: z.string().min(1),
@@ -15,8 +16,7 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const status = searchParams.get("status") ?? undefined;
   const goalType = searchParams.get("goalType") ?? undefined;
-  const page = parseInt(searchParams.get("page") ?? "1", 10) || 1;
-  const pageSize = parseInt(searchParams.get("pageSize") ?? "25", 10) || 25;
+  const { page, pageSize } = readPageParams(searchParams);
 
   const result = listGoals({ status, goalType, page, pageSize });
   return NextResponse.json({ data: result.data, total: result.total });

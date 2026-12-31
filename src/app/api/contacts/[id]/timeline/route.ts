@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { notFoundResponse } from "@/lib/api/errors";
 import { getContactById } from "@/lib/db/queries/contacts";
 import { listContactTimeline } from "@/lib/db/queries/contact-timeline";
+import { readPageParams } from "@/lib/pagination";
 
 export async function GET(
   req: NextRequest,
@@ -13,8 +14,7 @@ export async function GET(
   }
 
   const { searchParams } = new URL(req.url);
-  const page = parseInt(searchParams.get("page") ?? "1", 10) || 1;
-  const pageSize = parseInt(searchParams.get("pageSize") ?? "50", 10) || 50;
+  const { page, pageSize } = readPageParams(searchParams, 50);
 
   const result = listContactTimeline(id, { page, pageSize });
   return NextResponse.json({
