@@ -87,6 +87,7 @@ export function BarChartCard({
                 type="number"
                 tickLine={false}
                 axisLine={false}
+                allowDecimals={yAxisFormatter !== undefined}
                 tickFormatter={yAxisFormatter ?? axisCount}
               />
             ) : (

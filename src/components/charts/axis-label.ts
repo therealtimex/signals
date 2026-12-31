@@ -6,7 +6,7 @@ export function axisLabel(value: unknown): string {
 
 const COMPACT = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 });
 
-/** A count on an axis. From 1,000 on it is short ("12.5K"), because the axis has no room for five digits. */
+/** A count on an axis. From 1,000 on it is short ("12.5K"), because the axis has no room for six digits. */
 export function axisCount(value: number): string {
   return Math.abs(value) < 1_000 ? String(value) : COMPACT.format(value);
 }

@@ -77,7 +77,7 @@ export function AreaChartCard({
               tickLine={false}
               axisLine={false}
               tickMargin={8}
-              width={48}
+              width={yAxisFormatter ? 60 : 48}
               allowDecimals={yAxisFormatter !== undefined}
               tickFormatter={yAxisFormatter ?? axisCount}
             />
