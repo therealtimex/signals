@@ -45,7 +45,8 @@ async function importFile(card: Card): Promise<SyncResult> {
     ...(card.given || card.family ? [`N:${card.family ?? ""};${card.given ?? ""};;;`] : []),
     ...(card.email ? [`EMAIL:${card.email}`] : []),
     ...(card.phone ? [`TEL:${card.phone}`] : []),
-    ...(card.company || card.title ? [`ORG:${card.company ?? ""};${card.title ?? ""}`] : []),
+    ...(card.company ? [`ORG:${card.company}`] : []),
+    ...(card.title ? [`TITLE:${card.title}`] : []),
     "END:VCARD",
   ].join("\r\n");
   return importTakeoutContacts(parseTakeoutContactsText(text, "contacts.vcf"));

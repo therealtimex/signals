@@ -2,7 +2,7 @@ import { eq, and, desc, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db, type DbRunner } from "@/lib/db/client";
 import { recalcContactEnrichment } from "@/lib/db/contact-enrichment-recalc";
-import { noteAfterWrite, noteOfNewRow } from "@/lib/db/import-notes";
+import { noteAfterWrite, noteOfNewRow, noteOfOwnTitle } from "@/lib/db/import-notes";
 import { projectWorksAtFromEmployments } from "@/lib/db/employment-works-at-projection";
 import { pickCurrentEmployment, readEmploymentsAsStored } from "@/lib/db/queries/current-employment";
 import { getOrgById } from "@/lib/db/queries/orgs";
@@ -179,7 +179,7 @@ export function updateContactEmployment(
   if (input.scope !== undefined) updates.scope = input.scope;
   const company = input.orgId === undefined || input.orgId === existing.orgId ? undefined : { before: existing.orgId, after: input.orgId };
   const isPicked = input.isCurrent === true || company !== undefined;
-  updates.metadata = noteAfterWrite(existing.metadata, input.metadata, { title: input.title, isPicked, wasPicked: existing.isCurrent, company }, input.source);
+  updates.metadata = noteAfterWrite(company ? existing.metadata : noteOfOwnTitle(existing), input.metadata, { title: input.title, isPicked, wasPicked: existing.isCurrent, company }, input.source);
 
   db.update(contactEmployments).set(updates).where(eq(contactEmployments.id, id)).run();
   afterEmploymentMutation(existing.contactId);

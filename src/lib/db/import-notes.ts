@@ -129,6 +129,31 @@ export function canImportTitle(job: Row & { title: string | null }, from: Import
   return (title.value ?? "") === (job.title ?? "") && (!job.title || title.from === from);
 }
 
+/** Whether nothing is known of who wrote the title: the job is from 0.2.47 or an earlier version. */
+export const hasUnknownTitle = (job: Row) => readNote(job.metadata).title === undefined;
+
+/**
+ * Whether a title that is the department on a card was read from there by a version up to 0.2.48. Release 0.2.48 noted that the title
+ * came from Google. A version up to 0.2.47 left no note, wrote the title of the current job at each import, and kept the source of the job. So
+ * without a note, a job that a person or an agent stored counts as theirs, and one of LinkedIn or a mail scan only if it was changed since.
+ */
+export function isTitleFromDepartment(job: Row & { title: string | null }, from: ImportedFrom | undefined): boolean {
+  const { title } = readNote(job.metadata);
+  if (title === null) return false;
+  if (title && (title.value ?? "") === (job.title ?? "")) return title.from === from;
+  return importedFrom(job.source) === from || (Boolean(writerOf(job.source)) && !isUntouched(job));
+}
+
+/**
+ * The metadata of a stored job before a write. Until its first change, the title of a job of LinkedIn is LinkedIn's: noted now, or the change
+ * would look like one of a version up to 0.2.47 (`isTitleFromDepartment`).
+ */
+export function noteOfOwnTitle(job: Row & { metadata: string | null; title: string | null }): string | null {
+  const note = readNote(job.metadata);
+  const isOwn = note.title === undefined && job.title && importedFrom(job.source) === "linkedin" && isUntouched(job);
+  return isOwn ? withNote(job.metadata, { ...note, title: { from: "linkedin", value: job.title } }) : job.metadata;
+}
+
 /**
  * The metadata when an import brings what a row from an earlier version has already: from now on the value follows this
  * source. What is known of the row stays.

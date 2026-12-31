@@ -17,6 +17,8 @@ export interface TakeoutContactRow {
   phone: string | null;
   company: string | null;
   title: string | null;
+  /** Only on a vCard: what versions up to 0.2.48 read from it. The department was the title, and escaped characters stayed as they are written. */
+  earlier?: { company: string; title: string };
   location: string | null;
   notes: string | null;
   /**
@@ -105,6 +107,34 @@ function parseVcardProperty(line: string): { key: string; value: string } | null
   const key = left.split(";")[0]?.toUpperCase() ?? "";
   if (!key) return null;
   return { key, value };
+}
+
+/** A value without the backslashes that a vCard writes before some characters. */
+const unescaped = (text: string) => text.replace(/\\([\\,;:n])/gi, (_, char: string) => (char.toLowerCase() === "n" ? "\n" : char)).trim();
+
+/**
+ * The first company of a card and the title there. `ORG` has the company in front, and departments behind it, which are no
+ * title. A line with a label of its own is written as "item1.ORG". The plain ones come first. A title with the label
+ * of another company belongs to that one.
+ */
+function readJob(props: Map<string, string[]>): Pick<TakeoutContactRow, "company" | "title" | "earlier"> {
+  const read = (field: string) =>
+    [...props]
+      .flatMap(([key, [value = ""]]) => {
+        const [, label = "", name] = /^(?:(ITEM\d+)\.)?(.+)$/.exec(key) ?? [];
+        return name === field ? [{ label, value }] : [];
+      })
+      .sort((a, b) => Number(a.label !== "") - Number(b.label !== ""));
+  const orgs = read("ORG");
+  const titles = read("TITLE");
+  const own = titles.find(({ label }) => label === orgs[0]?.label) ?? titles.find(({ label }) => orgs.every((org) => org.label !== label));
+  const company = unescaped(/^(?:\\.|[^;])*/.exec(orgs[0]?.value ?? "")![0]);
+  const [earlierCompany = "", department = ""] = (props.get("ORG")?.[0] ?? "").split(";").map((part) => part.trim());
+  return {
+    company: company || null,
+    title: unescaped(own?.value ?? "") || null,
+    earlier: { company: earlierCompany, title: department },
+  };
 }
 
 function parseStructuredName(value: string): NameParts {
@@ -196,8 +226,6 @@ export function parseTakeoutVcards(text: string): TakeoutContactRow[] {
       ...(props.get("TEL") ?? []),
       ...[...props].flatMap(([key, values]) => (/^ITEM\d+\.TEL$/.test(key) ? values : [])),
     ]);
-    const orgRaw = props.get("ORG")?.[0] ?? "";
-    const [company = "", title = ""] = orgRaw.split(";").map((part) => part.trim());
     const location = props.get("ADR")?.[0]?.split(";").filter(Boolean).join(", ") ?? null;
     const notes = props.get("NOTE")?.[0] ?? null;
     const uid = props.get("UID")?.[0] ?? props.get("X-ABUID")?.[0] ?? null;
@@ -225,8 +253,7 @@ export function parseTakeoutVcards(text: string): TakeoutContactRow[] {
       email,
       emails,
       phone: [...phones.values()][0] ?? null,
-      company: company || null,
-      title: title || null,
+      ...readJob(props),
       location,
       notes,
     });

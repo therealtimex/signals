@@ -18,7 +18,8 @@ VERSION:3.0
 FN:Jane Doe
 N:Doe;Jane;;;
 EMAIL:jane@rta.vn
-ORG:RealtimeX;Engineer
+ORG:RealtimeX;Research
+TITLE:Engineer
 END:VCARD`;
 
     const rows = parseTakeoutVcards(text);
