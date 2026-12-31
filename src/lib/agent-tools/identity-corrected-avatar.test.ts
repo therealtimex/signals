@@ -204,7 +204,7 @@ describe("a name that comes back (#814)", () => {
     expect(notes.map((one) => one.platformHandle)).toEqual(["name1", "name2", "name3", "name4", "name5"]);
 
     const { GET } = await import("@/app/api/contacts/[id]/route");
-    const shown = await (await GET({} as never, { params: Promise.resolve({ id: contactId }) })).text();
+    const shown = await (await GET(new Request("http://localhost/") as never, { params: Promise.resolve({ id: contactId }) })).text();
     expect(shown).toContain("name6");
     expect(shown).not.toMatch(/name[0-5]|formerAccounts/);
     expect(JSON.stringify(await call("get_contact", { contactId }))).not.toMatch(/name[0-5]|formerAccounts/);

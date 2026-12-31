@@ -57,13 +57,15 @@ import {
 import { isContactArchived } from "@/lib/db/contact-archive";
 import type { ContactWithIdentities, Task } from "@/lib/db/types";
 import type { ContactExploreCard } from "@/lib/db/queries/contact-explore";
-import { draftsWithCompany, type DraftContactEmployment } from "@/lib/contact-employment-draft";
+import { draftsToSend, initialDrafts, type DraftContactEmployment } from "@/lib/contact-employment-draft";
+import { useLinkAgain } from "@/hooks/use-link-again";
 import { ContactExploreCardView } from "@/components/contact-explore-card";
 import { ContactTimelineTab } from "@/components/contact-timeline-tab";
 import { ContactAvatarUpload } from "@/components/contact-avatar-upload";
 import { ContactRelationshipSection } from "@/components/contact-relationship-section";
 import { ContactSourceLine } from "@/components/contact-source-line";
 import { ContactProfileSection } from "@/components/contact-profile-section";
+import { ContactRejectedCompanies } from "@/components/contact-rejected-companies";
 import { ContactEventsSection } from "@/components/contact-events-section";
 import type { ContactEvent } from "@/lib/db/queries/events";
 import { AgentProfileView } from "@/components/agent-profile-view";
@@ -73,6 +75,7 @@ import type { ArppPersonDocument } from "@/lib/arpp/types";
 import { shouldRunWebResearch } from "@/lib/contacts/web-research-router";
 import { EnrichContactButton } from "./enrich-contact-button";
 import { EnrichIdentitiesPrompt } from "./enrich-identities-prompt";
+import type { RejectedOnPage } from "@/lib/orgs/rejected-links";
 import { isGatewayError } from "@/lib/is-signals-there";
 import { addLateNotice, settleLateNotices, startSave } from "@/lib/late-notices";
 import { NAME_MISSING, SIGNALS_UNREACHABLE, saveErrorMessage, withoutOldRows } from "@/lib/save-error-message";
@@ -94,7 +97,10 @@ interface ContactDetailClientProps {
   agentProfile?: ArppPersonDocument;
   contactEvents?: { events: ContactEvent[]; total: number };
   privateJobIds?: string[];
+  rejectedCompanies?: RejectedOnPage[];
 }
+
+const NO_COMPANIES: RejectedOnPage[] = [];
 
 function MetaLink({ href, children }: { href: string; children: ReactNode }) {
   return (
@@ -119,6 +125,7 @@ export function ContactDetailClient({
   agentProfile,
   contactEvents,
   privateJobIds,
+  rejectedCompanies = NO_COMPANIES,
 }: ContactDetailClientProps) {
   const router = useRouter();
   const [tab, setTab] = useState("details");
@@ -134,8 +141,13 @@ export function ContactDetailClient({
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [notStoredFields, setNotStoredFields] = useState<string[]>([]);
   const [selfSaving, setSelfSaving] = useState(false);
+  const linkAgain = useLinkAgain(contact.id);
   const formChanges = useRef<Record<string, string>>({});
   const employmentsData = useRef<DraftContactEmployment[] | null>(null);
+  /** The stored roles as the open form knows them: those it opened with, or those of its last save. None when nobody knows what is stored. */
+  const knownRoles = useRef<DraftContactEmployment[]>([]);
+  /** The contact of the page at the last save that stored roles, or may have. Until the page has a newer one, a form that opens on it knows no role. */
+  const outdated = useRef<ContactWithIdentities | null>(null);
   /** Changes whenever the form opens or closes, so a save can tell its own form from a later one. */
   const formNumber = useRef(0);
   /** What the roles in the form still need. */
@@ -168,9 +180,22 @@ export function ContactDetailClient({
     setEditOpen(open);
     formChanges.current = {};
     employmentsData.current = null;
+    knownRoles.current = contact === outdated.current ? [] : initialDrafts(contact);
     missingInRoles.current = "";
     setNotStoredFields([]);
     setSaveError(null);
+    linkAgain.clear();
+  }
+
+  /** Opens the form with the jobs as they are stored now: saving it replaces them all. */
+  async function handleLinkAgain(rejected: RejectedOnPage) {
+    const openedForm = formNumber.current;
+    const found = await linkAgain.read(rejected, () => formNumber.current === openedForm);
+    if (!found) return;
+    handleEditOpenChange(true);
+    linkAgain.show(found);
+    knownRoles.current = initialDrafts(found.contact);
+    employmentsData.current = initialDrafts(found.contact, found.company);
   }
 
   async function handleSave() {
@@ -193,6 +218,7 @@ export function ContactDetailClient({
       if (isStillOpen()) setSaveError(text);
       else addLateNotice({ about: `Changes to ${contact.name}`, text, save: { ...save, fields: missing } });
     };
+    let outcome: "stored" | "refused" | "unclear" = "unclear";
     setSaving(true);
     setSaveError(null);
     try {
@@ -201,12 +227,13 @@ export function ContactDetailClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...data,
-          ...(hasEmploymentChanges ? { employments: draftsWithCompany(employments), updatedVia: "manual" } : {}),
+          ...(hasEmploymentChanges ? { employments: draftsToSend(employments, knownRoles.current), updatedVia: "manual" } : {}),
         }),
       });
       if (isGatewayError(res.status)) throw new Error("No answer from Signals");
       if (res.ok) {
         const saved = (await res.json()) as { notStored?: { field: string }[] };
+        outcome = "stored";
         const notStored = new Set(saved.notStored?.map(({ field }) => field));
         settleLateNotices({ ...save, fields: save.fields.filter((field) => !notStored.has(field)) });
         if (!isStillOpen()) {
@@ -220,17 +247,24 @@ export function ContactDetailClient({
             ),
           );
           if (employmentsData.current === employments) employmentsData.current = null;
+          // The company is linked again.
+          if (hasEmploymentChanges) linkAgain.clear();
           setNotStoredFields([...notStored]);
         } else {
           handleEditOpenChange(false);
         }
         router.refresh();
       } else {
+        if (res.status < 500) outcome = "refused";
         say(saveErrorMessage(await res.json().catch(() => null)));
       }
     } catch {
       say(SIGNALS_UNREACHABLE);
     } finally {
+      if (hasEmploymentChanges && outcome !== "refused") {
+        outdated.current = contact;
+        if (isStillOpen()) knownRoles.current = outcome === "stored" ? employments : [];
+      }
       setSaving(false);
     }
   }
@@ -550,6 +584,13 @@ export function ContactDetailClient({
             privateJobIds={privateJobIds}
             onEdit={() => handleEditOpenChange(true)}
           />
+          <ContactRejectedCompanies
+            contactName={contact.name}
+            companies={rejectedCompanies}
+            error={linkAgain.error}
+            isBusy={saving || linkAgain.isReading}
+            onLinkAgain={contactArchived ? undefined : (company) => void handleLinkAgain(company)}
+          />
           {contactEvents ? <ContactEventsSection events={contactEvents.events} total={contactEvents.total} /> : null}
           {agentProfile ? <AgentProfileView profile={agentProfile} /> : null}
         </TabsContent>
@@ -660,7 +701,8 @@ export function ContactDetailClient({
           </SheetHeader>
           <div className="px-4">
             <ContactForm
-              defaultValues={contact}
+              defaultValues={linkAgain.linking?.contact ?? contact}
+              linkAgain={linkAgain.linking?.company}
               onChange={(partial) => {
                 formChanges.current = { ...formChanges.current, ...partial };
               }}

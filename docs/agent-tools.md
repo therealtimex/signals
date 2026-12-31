@@ -1378,7 +1378,7 @@ changed, 409 for the conflict. The person's `emailStatus` comes from shared addr
     with `includeLocalOnly`, private ones count, too.
     http or https, `www.`, a slash at the end, a place on the page and tracking parameters such as `utm_source` or
     LinkedIn's `trk` make no other page; another path or any other query does.
-  - A person who links it in Signals: in the contact form, on the company's page, or by confirming a suggested profile
+  - A person who links it in Signals: in the contact form, which **Link again** on the contact's page opens, on the company's page, or by confirming a suggested profile
     change. `PUT /api/contacts/:id` counts as a person only with `updatedVia: "manual"`, and `POST /api/orgs/:id/contacts` only
     with `createdVia: "manual"`, as the forms send them. Otherwise the first names the company in `notStored`, and the second
     answers 200 with `changed: false` and `rejectedCompany`.

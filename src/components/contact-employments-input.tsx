@@ -8,11 +8,12 @@ import { Switch } from "@/components/ui/switch";
 import { Plus, Trash2 } from "lucide-react";
 import { OrgPicker } from "@/components/org-picker";
 import {
-  draftFromContactEmployment,
-  draftFromLegacyCompany,
   emptyDraftEmployment,
+  initialDrafts,
   type DraftContactEmployment,
+  type LinkAgain,
 } from "@/lib/contact-employment-draft";
+import { formatEmploymentPeriod } from "@/lib/employment-period";
 import type { ContactEmploymentDTO } from "@/lib/db/queries/contact-dto";
 
 type Row = DraftContactEmployment & { rowId: string };
@@ -22,28 +23,22 @@ interface ContactEmploymentsInputProps {
   defaultCompany?: string | null;
   defaultTitle?: string | null;
   defaultOrgId?: string;
+  /** Its jobs are further rows from the start. */
+  linkAgain?: LinkAgain;
   /** `missing` asks for the company of each role that has none, except one in which nothing was typed. It is empty when there is none. */
   onChange: (employments: DraftContactEmployment[], missing: string) => void;
 }
 
 export function ContactEmploymentsInput({
-  defaultEmployments = [],
+  defaultEmployments,
   defaultCompany,
   defaultTitle,
   defaultOrgId,
+  linkAgain,
   onChange,
 }: ContactEmploymentsInputProps) {
-  const initialRows =
-    defaultEmployments.length > 0
-      ? defaultEmployments.map((employment, index) => ({
-          ...draftFromContactEmployment(employment),
-          rowId: `employment-row-${index}`,
-        }))
-      : draftFromLegacyCompany(defaultCompany, defaultTitle).map((employment, index) => ({
-          ...employment,
-          orgId: defaultOrgId,
-          rowId: `employment-row-${index}`,
-        }));
+  const initialRows = initialDrafts({ employments: defaultEmployments, company: defaultCompany, title: defaultTitle, orgId: defaultOrgId }, linkAgain)
+    .map((employment, index) => ({ ...employment, rowId: `employment-row-${index}` }));
 
   const nextRowId = useRef(initialRows.length);
   const [rows, setRows] = useState<Row[]>(initialRows);
@@ -97,6 +92,12 @@ export function ContactEmploymentsInput({
         </Button>
       </div>
 
+      {linkAgain && rows.some((row) => !row.id && row.orgId === linkAgain.orgId) ? (
+        <p className="rounded-md border p-3 text-sm">
+          {linkAgain.orgName} was rejected for this contact. Saving links it again.
+        </p>
+      ) : null}
+
       {rows.length === 0 ? (
         <p className="text-sm text-muted-foreground">Optional — add current or past roles.</p>
       ) : (
@@ -115,6 +116,14 @@ export function ContactEmploymentsInput({
                   <Trash2 className="h-4 w-4" />
                 </Button>
               </div>
+
+              {/* Of a removed job, what the fields don't show. */}
+              {!row.id && row.scope ? (
+                <p className="text-xs text-muted-foreground">
+                  {formatEmploymentPeriod({ startedAt: row.startedAt ?? null, endedAt: row.endedAt ?? null, isCurrent: Boolean(row.isCurrent) })}
+                  {row.scope === "local_only" ? " · Private" : ""}
+                </p>
+              ) : null}
 
               {/* What is typed comes up from the field. It is only text until a company is chosen or created, also over one that was. */}
               <div onInput={(e) => noteCompanyText(row.rowId, (e.target as HTMLInputElement).value)}>

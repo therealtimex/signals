@@ -49,6 +49,8 @@ The score isn't vanity. It drives agent behavior. The **Enrich Low-Score Contact
 
 Click any contact to see their full profile.
 
+When your agent rejected a company for this person, the Details tab normally has a card **Rejected companies** with the reason. **Link again** opens the contact form with the jobs that were removed. Check them and save, and the company is linked again.
+
 ![Contact detail — complete profile with identities and tasks](assets/contact-detail.png)
 *Contact detail for Jason Calacanis: profile information, platform tags, and editable fields.*
 

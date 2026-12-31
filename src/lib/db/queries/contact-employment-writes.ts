@@ -41,6 +41,8 @@ export type EmploymentInput = {
   endedAt?: number | null;
   isCurrent?: boolean;
   scope?: "shared" | "local_only";
+  /** Of a new row of the contact form: a stored job that is current or ended in another way is another one. */
+  isExact?: boolean;
 };
 
 const hasCompany = (employment: EmploymentInput) => Boolean(employment.orgId?.trim() || employment.orgName?.trim());
@@ -81,6 +83,9 @@ function resolveOrgId(
   return ensureOrgByName(orgName, source, provenance).id;
 }
 
+/** An entry has the ID of a job that this contact doesn't have, or no longer. */
+export class EmploymentGoneError extends EmploymentWriteError {}
+
 /** Validate a full employment sync before any mutation. */
 export function validateEmploymentSync(contactId: string, employments: EmploymentInput[]): void {
   const active = employments.filter((employment) => isStorable(contactId, employment));
@@ -91,10 +96,10 @@ export function validateEmploymentSync(contactId: string, employments: Employmen
   for (const id of incomingIds) {
     const row = getContactEmploymentById(id);
     if (!row) {
-      throw new EmploymentWriteError(`Employment not found: ${id}`);
+      throw new EmploymentGoneError(`Employment not found: ${id}`);
     }
     if (row.contactId !== contactId) {
-      throw new EmploymentWriteError(`Employment ${id} does not belong to contact ${contactId}`);
+      throw new EmploymentGoneError(`Employment ${id} does not belong to contact ${contactId}`);
     }
   }
 
@@ -164,6 +169,9 @@ function updateEmploymentInPlace(
     );
   }
 
+  // Nothing but its ID: the job stays as it is, also the time of its last change.
+  if (Object.entries(employment).every(([field, value]) => field === "id" || value === undefined)) return;
+
   const orgId =
     hasCompany(employment)
       ? resolveOrgId(employment, source, provenance)
@@ -186,6 +194,13 @@ function updateEmploymentInPlace(
 /** An empty title counts as none. */
 const isSameJob = (job: EmploymentInput, { orgId, title, startedAt }: EmploymentInput) =>
   job.orgId === orgId && (job.title || null) === (title || null) && (job.startedAt ?? null) === (startedAt ?? null);
+
+/** An entry that says whether it is private means only such a job. */
+const isMeantBy = (row: ContactEmployment, entry: EmploymentInput) =>
+  isSameJob(row, entry) && (entry.scope === undefined || entry.scope === row.scope);
+
+const isAsExact = (row: ContactEmployment, { isExact, isCurrent, endedAt }: EmploymentInput) =>
+  !isExact || (row.isCurrent === isCurrent && (endedAt === undefined || row.endedAt === endedAt));
 
 /** Current entries first, then by the end that they send, those without one last. */
 function compareEntries(a: EmploymentInput, b: EmploymentInput): number {
@@ -228,8 +243,8 @@ function nameStoredJobs(entries: EmploymentInput[], existing: ContactEmployment[
     })
     .sort(compareEntries);
   const unnamed = sorted.flatMap((entry) => {
-    const equal = sorted.filter((other) => isSameJob(other, entry));
-    return equal[0] === entry ? leaveOutRepeated(equal, free.filter((row) => isSameJob(row, entry)).length) : [];
+    const equal = sorted.filter((other) => isSameJob(other, entry) && other.scope === entry.scope);
+    return equal[0] === entry ? leaveOutRepeated(equal, free.filter((row) => isMeantBy(row, entry)).length) : [];
   });
   const steps: ((row: ContactEmployment, entry: EmploymentInput) => boolean)[] = [
     (row, { isCurrent, endedAt }) => row.isCurrent === isCurrent && row.endedAt === endedAt,
@@ -240,7 +255,7 @@ function nameStoredJobs(entries: EmploymentInput[], existing: ContactEmployment[
   for (const fits of steps) {
     for (const entry of unnamed) {
       if (ids.has(entry)) continue;
-      const same = free.filter((row) => isSameJob(row, entry));
+      const same = free.filter((row) => isMeantBy(row, entry));
       const job = same.find((row) => row.scope === same[0]!.scope && fits(row, entry));
       if (!job) continue;
       free.splice(free.indexOf(job), 1);
@@ -307,7 +322,7 @@ function applyEmploymentInputs(
     // An entry without an id is left here when no job is free for it. One that equals a job of the list changes nothing. With
     // `keepPrivate`, a private job counts only at a private company, where every job is private.
     const isAnyScope = !keepPrivate || listPrivateIds("org", [orgId]).size > 0;
-    const stored = listContactEmployments(contactId).find((row) => isSameJob(row, job) && (isAnyScope || row.scope === "shared"));
+    const stored = listContactEmployments(contactId).find((row) => isMeantBy(row, job) && isAsExact(row, employment) && (isAnyScope || row.scope === "shared"));
     if (stored) markEntered(stored, source);
     else createContactEmployment(job);
   }
