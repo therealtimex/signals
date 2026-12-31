@@ -3,14 +3,14 @@
 import * as navigation from "next/navigation";
 import { act, createElement, startTransition, Suspense, use, useLayoutEffect, useState, type Context, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { ContactListClient } from "@/app/dashboard/contacts/contact-list-client";
 import { OrganizationListClient } from "@/app/dashboard/organizations/organization-list-client";
-import { parseContactListFilterState } from "@/lib/contacts/list-filter-state";
+import { CONTACT_LIST_QUERY_KEYS, parseContactListFilterState } from "@/lib/contacts/list-filter-state";
 import { ENRICHMENT_TIER_LABELS } from "@/lib/contacts/list-filters";
 import type { ContactDTO } from "@/lib/db/queries/contact-dto";
 import type { OrgListRow } from "@/lib/db/queries/orgs";
-import { parseOrgListFilters } from "@/lib/orgs/org-list-filters";
+import { ORG_LIST_FILTER_KEYS, parseOrgListFilters } from "@/lib/orgs/org-list-filters";
 
 const nav = vi.hoisted(() => ({ push: vi.fn((_address: string) => {}) }));
 vi.mock("next/navigation", async () => {
@@ -27,12 +27,64 @@ const contact = { id: "c1", name: "Ann Example", metadata: "{}", identities: [],
 const nicheOptions = [{ id: "n1", name: "Tea fair" }];
 
 type Page = { name: string; label: string; other: string; show: (params: URLSearchParams, isEmpty: boolean) => ReactElement };
+/** Each filter of an address: its chip, whether a menu shows the same, and how many filters that makes. */
+type Row = [address: string, chips: [label: string, isInMenu: boolean][], count: number];
+const everyKey: Record<string, Row[]> = {
+  Companies: [
+    ["search=tea", [], 0],
+    ["people=multiple", [["2+ people", true]], 1],
+    ["people=unlinked", [["No linked people", true]], 1],
+    ["source=agent", [["Source: Agent-created", true]], 1],
+    ["tags=a&tags=b", [["Tag: a", false], ["Tag: b", false]], 2],
+    ["excludeTags=c", [["Without tag: c", false]], 1],
+    ["niche=n1", [["Niche: Tea fair", true]], 1],
+    ["niche=n1&link=member", [["Niche: Tea fair", true], ["Only members", true]], 2],
+    ["people=any&source=any&link=any&missing=any", [], 0],
+    ["niche=n9&link=member", [["Niche: not found", false], ["Only members", false]], 2],
+    ["missing=domain", [["Missing: Domain", true]], 1],
+    ["sort=name", [["Sort: Name (A–Z)", true]], 0],
+    ["archived=true", [["With archived", true]], 0],
+  ],
+  Contacts: [
+    ["search=tea", [], 0],
+    ["funnelStage=engaged", [["Stage: Engaged", true]], 1],
+    ["funnelStage=other", [["Stage: Other", false]], 1],
+    ["funnelStage=all&platform=all&relationshipGoal=all&relationshipGoalStatus=all&enrichmentTier=all&createdSource=all&createdSourceDetail=all&createdTemplateId=all&createdWorkflowRunId=all&niche=all&missing=all&fitTier=all", [], 0],
+    ["platform=constructor&enrichmentTier=constructor&createdSourceDetail=constructor&createdTemplateId=constructor&createdWorkflowRunId=__proto__", [["Platform: constructor", false], ["Enrichment: constructor", false], ["Provenance: constructor", false], ["Template: construc", false], ["Run: __proto_", false]], 5],
+    ["platform=x", [["Platform: X / Twitter", true]], 1],
+    ["platform=zalo", [["Platform: zalo", false]], 1],
+    ["relationshipGoal=follow_back", [["Goal: Follow Back", true]], 1],
+    ["relationshipGoal=other", [["Goal: other", false]], 1],
+    ["relationshipGoalStatus=paused", [["Goal status: Paused", true]], 1],
+    ["relationshipGoalStatus=other", [["Goal status: other", false]], 1],
+    ["hasRelationshipGoal=true", [["Has relationship goal", true]], 1],
+    ["enrichmentTier=rich", [[`Enrichment: ${ENRICHMENT_TIER_LABELS.rich}`, true]], 1],
+    ["enrichmentTier=other&minEnrichmentScore=5&maxEnrichmentScore=9", [["Enrichment: other", false], ["Min enrichment: 5", false], ["Max enrichment: 9", false]], 3],
+    ["enrichmentTier=rich&minEnrichmentScore=5", [[`Enrichment: ${ENRICHMENT_TIER_LABELS.rich}`, true]], 1],
+    ["minEnrichmentScore=5&maxEnrichmentScore=9", [["Min enrichment: 5", false], ["Max enrichment: 9", false]], 2],
+    ["niche=n1", [["Niche: Tea fair", true]], 1],
+    ["niche=n9", [["Niche: not found", false]], 1],
+    ["missing=email", [["Missing: Email address", true]], 1],
+    ["fitTier=A", [["Fit: A", true]], 1],
+    ["createdSource=agent", [["Source: Agent / workflow", true]], 1],
+    ["createdSource=other", [["Source: other", false]], 1],
+    ["createdSourceDetail=agent%3Acreate_contact", [["Provenance: ", true]], 1],
+    ["createdSourceDetail=agent%3Aother", [["Provenance: agent:other", false]], 1],
+    ["createdTemplateId=t1", [["Template: Find people", true]], 1],
+    ["createdTemplateId=t9", [["Template: t9", false]], 1],
+    ["createdWorkflowRunId=run-1", [["Find people · run-1 (2)", true]], 1],
+    ["createdWorkflowRunId=run-9", [["Run: run-9", false]], 1],
+    ["sort=enrichmentScore&order=asc", [["Sort: Enrichment (low first)", true]], 0],
+    ["order=asc", [["Sort: Custom sort", false]], 0],
+    ["archived=true", [["With archived", true]], 0],
+  ],
+};
 const pages: Page[] = [
   {
     name: "Companies", label: "Search companies", other: "source=import",
     show: (params, isEmpty) => createElement(OrganizationListClient, {
       orgs: isEmpty ? [] : [company], total: isEmpty ? 0 : 1, page: 1, pageSize: 25, filters: parseOrgListFilters(Object.fromEntries([...new Set(params.keys())].map((key) => [key, params.getAll(key)]))),
-      nicheName: params.get("niche") ? "Tea fair" : undefined, tagOptions: ["a", "b", "c"], nicheOptions,
+      nicheName: params.get("niche") === "n1" ? "Tea fair" : undefined, tagOptions: ["a", "b", "c"], nicheOptions,
     }),
   },
   {
@@ -40,7 +92,7 @@ const pages: Page[] = [
     // Of a filter that is there twice, the first one counts.
     show: (params, isEmpty) => createElement(ContactListClient, {
       contacts: isEmpty ? [] : [contact], total: isEmpty ? 0 : 1, page: 1, pageSize: 25, filters: parseContactListFilterState(Object.fromEntries([...params].reverse())),
-      nicheName: params.get("niche") ? "Tea fair" : undefined, nicheOptions,
+      nicheName: params.get("niche") === "n1" ? "Tea fair" : undefined, nicheOptions,
       provenanceTemplates: [{ id: "t1", name: "Find people", contactCount: 2 }] as never,
       provenanceWorkflowRuns: [{ id: "run-1", templateName: "Find people", contactCount: 2 }] as never,
     }),
@@ -60,7 +112,7 @@ function Router({ show, first }: { show: Page["show"]; first: Promise<Shown> }) 
   return createElement(Address.Provider, { value: params }, show(params, isEmpty));
 }
 
-describe.each(pages)("the filters of the $name page (#935)", ({ label, other, show }) => {
+describe.each(pages)("the filters of the $name page (#935)", ({ name, label, other, show }) => {
   let container: HTMLDivElement;
   let root: Root;
   let isOpen: boolean;
@@ -354,18 +406,10 @@ describe.each(pages)("the filters of the $name page (#935)", ({ label, other, sh
 
   it("takes off two chips one after the other, before the page has answered", async () => {
     await arrive("niche=n1&missing=" + (label.endsWith("companies") ? "domain" : "email") + "&search=tea");
-    const chips = () => [...container.querySelectorAll<HTMLElement>('[aria-label^="Remove "]')].filter((one) => !one.getAttribute("aria-label")!.includes("Search"));
     expect(chips()).toHaveLength(2);
     await click(chips()[0]!);
     await click(chips()[1]!);
     expect(asked().at(-1)).toBe("search=tea");
-  });
-
-  it.runIf(label === "Search contacts")("empties the box when the chip of the search is taken off, also when the answer takes long", async () => {
-    await arrive("platform=x&platform=y&search=tea");
-    await click(container.querySelector<HTMLElement>('[aria-label="Remove Search: tea"]')!);
-    await wait(1000);
-    expect([box().value, asked()]).toEqual(["", ["platform=x"]]);
   });
 
   it.runIf(label === "Search contacts")("drops the range of a tier's points with another tier, and sorts with a direction", async () => {
@@ -582,6 +626,177 @@ describe.each(pages)("the filters of the $name page (#935)", ({ label, other, sh
     expect(inCard!.closest('[data-slot="card"]')!.textContent).toMatch(/^No (companies|contacts) match your filters\./);
     await click(inCard!);
     expect(asked()).toEqual([""]);
+  });
+
+  const chips = () => [...container.querySelectorAll<HTMLElement>("[data-chip]")];
+  /** The page says it by a class: which of them can be seen is checked in a browser. */
+  const isInMenu = (chip: HTMLElement) => chip.closest('[data-slot="badge"]')!.classList.contains("lg:hidden");
+  const opener = () => [...container.querySelectorAll<HTMLElement>("button[aria-controls]")].find((one) => one.textContent!.startsWith("Filters"))!;
+
+  it.each(everyKey[name]!)("shows %s in a menu or a chip, counts it, and takes it off", async (address, expected, count) => {
+    await arrive(address);
+    expect(chips().map((chip) => [chip.getAttribute("aria-label")!, isInMenu(chip)])).toEqual(expected.map(([text, inMenu]) => [expect.stringContaining(`Remove ${text}`), inMenu]));
+    expect(chips()[0]?.closest('[data-slot="badge"]')?.parentElement?.classList.contains("lg:hidden")).toBe(expected.length > 0 ? expected.every(([, inMenu]) => inMenu) : undefined);
+    expect(opener().textContent).toBe(count > 0 ? `Filters (${count})` : "Filters");
+    expect(buttons("Clear filters")).toHaveLength(count > 0 ? 1 : 0);
+    for (let left = expected.length; left > 0; left = chips().length) {
+      await click(chips().at(-1)!);
+      await answer();
+      expect(chips().length).toBe(left - 1);
+    }
+    if (expected.length > 0) expect(asked().at(-1)).toBe("");
+  });
+
+  it("knows every key of the address in the table above", () => {
+    const known = label === "Search companies" ? [...ORG_LIST_FILTER_KEYS, "sort", "archived"] : CONTACT_LIST_QUERY_KEYS.filter((key) => key !== "page");
+    const tried = everyKey[name]!.flatMap(([address]) => [...new URLSearchParams(address).keys()]);
+    expect([...new Set(tried)].sort()).toEqual([...known].sort());
+  });
+
+  it("opens the menus behind the button, and shows only the chips that no menu shows meanwhile", async () => {
+    const niche = label === "Search companies" ? "tags=a" : "minEnrichmentScore=5";
+    await arrive(`${other}&${niche}`);
+    const menus = document.getElementById(opener().getAttribute("aria-controls")!)!;
+    expect(menus.querySelectorAll('[role="combobox"]').length).toBeGreaterThan(4);
+    const state = () => [opener().getAttribute("aria-expanded"), menus.classList.contains("hidden"), menus.classList.contains("lg:contents"), chips().map(isInMenu)];
+    expect(state()).toEqual(["false", true, true, expect.arrayContaining([true, false])]);
+    opener().focus();
+    await click(opener());
+    expect(state()).toEqual(["true", false, true, [false]]);
+    await click(opener());
+    expect(state()).toEqual(["false", true, true, expect.arrayContaining([true, false])]);
+    expect(document.activeElement).toBe(opener());
+  });
+
+  it("keeps the focus when the window gets narrow or wide and hides its place", async () => {
+    let isNarrow = false;
+    const rects = vi.spyOn(HTMLElement.prototype, "getClientRects").mockImplementation(function (this: HTMLElement) {
+      return (this.closest(isNarrow ? '[class~="hidden"]' : '[class~="lg:hidden"]') ? [] : [{}]) as unknown as DOMRectList;
+    });
+    onTestFinished(() => rects.mockRestore());
+    const turn = (toNarrow: boolean) => act(async () => {
+      isNarrow = toNarrow;
+      // A browser takes the focus from what gets hidden before it tells of the new size.
+      const active = document.activeElement as HTMLElement;
+      if (active.getClientRects().length === 0) active.blur();
+      window.dispatchEvent(new Event("resize"));
+    });
+    const now = () => [document.activeElement, opener().getAttribute("aria-expanded")];
+    await arrive(other);
+    const menus = document.getElementById(opener().getAttribute("aria-controls")!)!;
+    const [first, second] = menus.querySelectorAll<HTMLElement>("button");
+    await turn(true);
+    expect(now()).toEqual([document.body, "false"]);
+    await turn(false);
+    act(() => box().focus());
+    await turn(true);
+    expect(now()).toEqual([box(), "false"]);
+    await turn(false);
+    act(() => second!.focus());
+    await turn(true);
+    expect(now()).toEqual([second, "true"]);
+    await click(opener());
+    expect(now()).toEqual([opener(), "false"]);
+    await turn(false);
+    expect(now()).toEqual([first, "false"]);
+  });
+  it("gives the focus to the button when Clear filters goes away with the filters, and to nobody who has gone on", async () => {
+    for (const isGone of [false, true]) {
+      await arrive(other);
+      const [clear] = buttons("Clear filters");
+      clear!.focus();
+      await click(clear!);
+      if (isGone) box().focus();
+      await answer();
+      expect([buttons("Clear filters"), document.activeElement]).toEqual([[], isGone ? box() : opener()]);
+    }
+    // A wide window: the button is hidden and can't take the focus.
+    await arrive(other);
+    vi.spyOn(opener(), "focus").mockReturnValue();
+    buttons("Clear filters")[0]!.focus();
+    await click(buttons("Clear filters")[0]!);
+    await answer();
+    expect(document.activeElement).toBe(document.getElementById(opener().getAttribute("aria-controls")!)!.querySelector("button"));
+    // Elsewhere on the page, and what had the focus before was hidden by then.
+    const elsewhere = document.body.appendChild(document.createElement("button"));
+    onTestFinished(() => elsewhere.remove());
+    await arrive(other);
+    const [clear] = buttons("Clear filters");
+    vi.spyOn(clear!, "getClientRects").mockReturnValue([] as unknown as DOMRectList);
+    clear!.focus();
+    await click(clear!);
+    act(() => elsewhere.focus());
+    await answer();
+    expect([buttons("Clear filters"), document.activeElement]).toEqual([[], elsewhere]);
+  });
+  it("leaves the focus alone when the chips change later", async () => {
+    await arrive(label === "Search companies" ? "tags=a&tags=b" : "minEnrichmentScore=5&niche=n9");
+    await click(chips()[0]!);
+    await answer();
+    expect(document.activeElement).toBe(chips()[0]);
+    act(() => chips()[0]!.blur());
+    await arrive(other);
+    expect(document.activeElement).toBe(document.body);
+  });
+  it("gives the focus to the next chip when one is taken off, to the button after the last one, and to nobody who has gone on", async () => {
+    await arrive(label === "Search companies" ? "tags=a&tags=b&tags=c&niche=n9" : "minEnrichmentScore=5&maxEnrichmentScore=9&niche=n9&createdWorkflowRunId=run-9");
+    const takeOff = async (at: number) => {
+      chips()[at]!.focus();
+      await click(chips()[at]!);
+      expect(document.activeElement).toBe(chips()[at]);
+      await answer();
+    };
+    const [first, , third] = chips().map((one) => one.dataset.chip);
+    await takeOff(1);
+    expect([document.activeElement?.getAttribute("data-chip"), chips().length]).toEqual([third, 3]);
+    await takeOff(2);
+    expect([document.activeElement?.getAttribute("data-chip"), chips().length]).toEqual([third, 2]);
+    await takeOff(1);
+    expect([document.activeElement?.getAttribute("data-chip"), chips().length]).toEqual([first, 1]);
+    await takeOff(0);
+    expect(document.activeElement).toBe(opener());
+    await arrive(other);
+    await click(chips()[0]!);
+    box().focus();
+    await answer();
+    expect(document.activeElement).toBe(box());
+  });
+
+  it("says in the empty card what its button clears, and leaves the sorting then", async () => {
+    await arrive("search=tea&sort=name&page=2", true);
+    buttons("Clear search")[1]!.focus();
+    await click(buttons("Clear search")[1]!);
+    expect([asked(), document.activeElement]).toEqual([["sort=name"], box()]);
+    nav.push.mockClear();
+    await arrive("search=tea", true);
+    expect([buttons("Clear search").length, buttons("Clear filters").length]).toEqual([2, 0]);
+    await click(buttons("Clear search")[1]!);
+    expect(asked()).toEqual([""]);
+    nav.push.mockClear();
+    await arrive(`${other}&search=tea`, true);
+    expect([buttons("Clear search").length, buttons("Clear filters").length]).toEqual([1, 2]);
+    buttons("Clear filters")[1]!.focus();
+    await click(buttons("Clear filters")[1]!);
+    expect([asked(), document.activeElement]).toEqual([[""], box()]);
+  });
+
+  it.runIf(label === "Search contacts")("shows the advanced filters as chips while they are closed", async () => {
+    await arrive("createdSource=agent&platform=x");
+    expect(chips().map(isInMenu)).toEqual([true, true]);
+    await click([...container.querySelectorAll("button")].find((one) => one.textContent!.startsWith("Advanced filters"))!);
+    expect(chips().map((chip) => [chip.dataset.chip, isInMenu(chip)])).toEqual([["platform", true], ["createdSource", false]]);
+    // They stay closed when a chip is taken off, so that the next one can keep the focus.
+    await arrive("createdSource=agent&createdTemplateId=t1");
+    chips()[1]!.focus();
+    await click(chips()[1]!);
+    await answer();
+    expect([chips().map(isInMenu), document.activeElement?.getAttribute("data-chip")]).toEqual([[false], "createdSource"]);
+  });
+
+  it.runIf(label === "Search contacts")("takes off a level that doesn't exist without the points that count instead", async () => {
+    await arrive("enrichmentTier=other&minEnrichmentScore=5");
+    await click(chips()[0]!);
+    expect(asked()).toEqual(["minEnrichmentScore=5"]);
   });
 
   it("names every field, and each still says what is chosen", async () => {

@@ -175,7 +175,7 @@ describe("GET /api/orgs takes the filters of the Companies page", () => {
     ["nicheId=fair", ["b", "c"]], ["niche=fair", ["b", "c"]], ["nicheId=fair&nicheLink=member", ["c"]], ["niche=fair&link=employer", ["b"]],
     ["nicheId=fair&link=member", ["c"]], ["nicheId=fair&niche=nowhere", ["b", "c"]], ["nicheId=fair&nicheLink=member&link=employer", ["c"]],
     ["people=multiple&people=unlinked", ["a"]], ["people=&people=unlinked", ["a", "b", "c"]], ["tag=vip&tag=coffee", ["a"]],
-    ["nicheLink=member", ["a", "b", "c"]], ["nicheId=nowhere", []], ["nicheId=fair&tags=tea&people=unlinked", []],
+    ["nicheLink=member", ["a", "b", "c"]], ["nicheId=nowhere", []], ["nicheId=any", []], ["niche=any&link=member", []], ["nicheId=fair&tags=tea&people=unlinked", []],
     ["tags=tea&includeLocalOnly=true", ["a", "b", "hidden"]], ["nicheId=fair&includeLocalOnly=true", ["b", "c", "hidden"]],
   ])("%s", async (query, ids) => {
     expect(await found(query)).toEqual(ids);
