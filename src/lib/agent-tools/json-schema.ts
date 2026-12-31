@@ -76,8 +76,9 @@ function allowNull(converted: JsonSchema): JsonSchema {
 
 /**
  * A client may check a call against the published schema before it sends it (#917), so that has to accept every
- * value the tool uses. It leaves out only what a tool ignores: a key it doesn't have, and a value that `.catch()`
- * replaces.
+ * value the tool uses. It leaves out what a tool ignores: a key it doesn't have, and a value that `.catch()` replaces.
+ * It also leaves out limits of numbers and a list's limits above one entry: Claude's API refuses a tool with
+ * `strict: true` whose schema has them.
  */
 function convert(schema: z.ZodTypeAny): JsonSchema {
   const converted = convertType(schema);
@@ -114,11 +115,15 @@ function convertType(schema: z.ZodTypeAny): JsonSchema {
       return { type: "object", additionalProperties: Object.keys(values).length > 0 ? values : true };
     }
     case "ZodArray":
-      return { type: "array", items: convert(def.type) };
+      return {
+        type: "array",
+        items: convert(def.type),
+        ...(def.minLength && def.minLength.value > 0 ? { minItems: 1 } : {}),
+      };
     case "ZodString":
-      return { type: "string" };
+      return { type: "string", ...stringLimits(def.checks) };
     case "ZodNumber":
-      return { type: "number" };
+      return { type: def.checks.some(({ kind }: z.ZodNumberCheck) => kind === "int") ? "integer" : "number" };
     case "ZodBoolean":
       return { type: "boolean" };
     case "ZodEnum":
@@ -138,4 +143,19 @@ function convertType(schema: z.ZodTypeAny): JsonSchema {
       // z.unknown() and z.any(). For any other kind, too: no rule is better than a wrong one.
       return {};
   }
+}
+
+/**
+ * JSON Schema counts characters, zod counts UTF-16 units and, after `.trim()`, only what is left. So a published
+ * minimum is never more than 1, and there is no maximum where zod changes the text first. Formats and patterns are
+ * left out: validators read them in different ways.
+ */
+function stringLimits(checks: z.ZodStringCheck[]): JsonSchema {
+  const limits: JsonSchema = {};
+  const isChanged = checks.some(({ kind }) => kind === "trim" || kind === "toLowerCase" || kind === "toUpperCase");
+  for (const check of checks) {
+    if (check.kind === "min" && check.value > 0) limits.minLength = 1;
+    if (check.kind === "max" && !isChanged) limits.maxLength = check.value;
+  }
+  return limits;
 }

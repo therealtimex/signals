@@ -1,3 +1,5 @@
+// ajv comes with other development packages (ajv-formats, conf) and isn't in package.json. If this import can't be
+// resolved, they no longer bring it: these tests then need another JSON Schema validator, not to be left out.
 import Ajv from "ajv/dist/2020";
 import { describe, expect, it } from "vitest";
 import type { z } from "zod";
@@ -10,19 +12,42 @@ import { scoreContactFitDocumentedSchema } from "@/lib/agent-tools/schemas";
  * a value that `.catch()` replaces.
  */
 
-/** Rows are checked one by one in the handler, so the schema that names their fields is another one. */
+/** Each row gets its own result, so the tool takes any row; what a good one looks like is in another schema. */
 const schemaOf = (name: string): z.ZodTypeAny =>
   name === "score_contact_fit" ? scoreContactFitDocumentedSchema : AGENT_TOOLS[name].schema;
 
+/**
+ * The handler of complete_simulation_run asks for more than its schema, and the published parameters say so. Without
+ * these fields only a repeated call goes through, which changes nothing.
+ */
+const takesInHandler = (name: string, sample: Record<string, unknown>) =>
+  name !== "complete_simulation_run" ||
+  sample.status === "cancelled" ||
+  (sample.status === "failed" ? "error" in sample : "predictedScore" in sample && "predictionConfidence" in sample);
+
+/**
+ * With `strict: true`, Claude's API answers 400 to a tool whose schema has one of these, or `minItems` above 1
+ * (its documentation: "Structured outputs schema rules").
+ */
+const REFUSED_LIMITS = [
+  "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf",
+  "maxItems", "uniqueItems", "minContains", "maxContains",
+];
+
 const ANY_VALUES = ["text", 1.5, true, null, ["a", 1], { a: "b", c: [2] }];
 const LONGEST_SAMPLE = 100_000;
+
+const aroundLimit = (limit: number) => [limit - 1, limit, limit + 1].filter((value) => value >= 0);
 
 function textSamples(checks: z.ZodStringCheck[]): string[] {
   const samples = ["a", "", "  a  ", "😀", "a@example.com", "https://example.com/ä b", "https://www.linkedin.com/in/a", "contact:a"];
   for (const check of checks) {
     if (check.kind === "regex") samples.push(`${/^\^(\w+)_/.exec(check.regex.source)?.[1]}_abc123`);
-    if (check.kind === "max" && check.value <= LONGEST_SAMPLE) {
-      samples.push("a".repeat(check.value), `  ${"a".repeat(check.value)}  `, "😀".repeat(check.value / 2));
+    if ((check.kind !== "min" && check.kind !== "max") || check.value > LONGEST_SAMPLE) continue;
+    // At the limit and beside it, also with spaces that zod may trim, and with characters that it counts as two.
+    for (const length of aroundLimit(check.value)) {
+      const emoji = "😀".repeat(length / 2) + "a".repeat(length % 2);
+      samples.push("a".repeat(length), `  ${"a".repeat(length)}  `, emoji, ` ${emoji} `);
     }
   }
   return samples;
@@ -33,10 +58,13 @@ function numberSamples(checks: z.ZodNumberCheck[]): number[] {
   return [1, 0, -1, 0.5, 1_800_000_000, ...limits];
 }
 
-function objectSamples(shape: Record<string, z.ZodTypeAny>, takesMore: boolean): object[] {
+/** `isRefined`: a rule about several keys can refuse both the shortest and the full object, so each pair of keys, too. */
+function objectSamples(shape: Record<string, z.ZodTypeAny>, takesMore: boolean, isRefined: boolean): object[] {
   const fields = Object.entries(shape).map(([key, field]) => [key, samplesOf(field)] as const);
   const first = (entries: typeof fields) => Object.fromEntries(entries.map(([key, values]) => [key, values[0]]));
-  const bases = [first(fields.filter(([key]) => !shape[key].isOptional())), first(fields)];
+  const shortest = first(fields.filter(([key]) => !shape[key].isOptional()));
+  const pairs = isRefined ? fields.map(([key, values]) => ({ ...shortest, [key]: values[0] })) : [];
+  const bases = [shortest, first(fields), ...pairs];
   const more = takesMore ? [["keyOfItsOwn", ANY_VALUES] as const] : [];
   return bases.flatMap((base) => [
     base,
@@ -48,10 +76,18 @@ function objectSamples(shape: Record<string, z.ZodTypeAny>, takesMore: boolean):
 function samplesOf(schema: z.ZodTypeAny): unknown[] {
   const accepted = candidatesFor(schema).filter((value) => schema.safeParse(value).success);
   if (accepted.length === 0) throw new Error(`No sample for ${schema._def.typeName} ${schema.description ?? ""}`);
+  const missing = keysOf(schema).filter((key) => !accepted.some((value) => Object.hasOwn(value as object, key)));
+  if (missing.length > 0) throw new Error(`No accepted sample has ${missing.join(", ")}`);
   return accepted;
 }
 
-function candidatesFor(schema: z.ZodTypeAny): unknown[] {
+function keysOf(schema: z.ZodTypeAny): string[] {
+  const { _def: def } = schema as z.ZodFirstPartySchemaTypes;
+  if (def.typeName === "ZodEffects") return keysOf(def.schema);
+  return def.typeName === "ZodObject" ? Object.keys(def.shape()) : [];
+}
+
+function candidatesFor(schema: z.ZodTypeAny, isRefined = false): unknown[] {
   const { _def: def } = schema as z.ZodFirstPartySchemaTypes;
   switch (def.typeName) {
     case "ZodOptional":
@@ -61,7 +97,7 @@ function candidatesFor(schema: z.ZodTypeAny): unknown[] {
     case "ZodNullable":
       return [...samplesOf(def.innerType), null];
     case "ZodEffects":
-      return candidatesFor(def.schema);
+      return candidatesFor(def.schema, true);
     case "ZodString":
       return textSamples(def.checks);
     case "ZodNumber":
@@ -81,11 +117,11 @@ function candidatesFor(schema: z.ZodTypeAny): unknown[] {
       return [{}, ...samplesOf(def.valueType).map((value) => ({ likes: value }))];
     case "ZodArray": {
       const items = samplesOf(def.type);
-      const longest = def.maxLength ? [Array(def.maxLength.value).fill(items[0])] : [];
-      return [...items.map((item) => [item]), [], items.slice(0, 3), ...longest];
+      const lengths = [def.minLength, def.maxLength].flatMap((limit) => (limit ? aroundLimit(limit.value) : []));
+      return [...items.map((item) => [item]), [], ...lengths.map((length) => Array(length).fill(items[0]))];
     }
     case "ZodObject":
-      return objectSamples(def.shape(), def.unknownKeys === "passthrough");
+      return objectSamples(def.shape(), def.unknownKeys === "passthrough", isRefined);
     default:
       throw new Error(`Say here what ${def.typeName} accepts`);
   }
@@ -122,11 +158,7 @@ describe.each(Object.keys(AGENT_TOOLS))("the published parameters of %s", (name)
   const { parameters } = AGENT_TOOLS[name];
 
   it("accept what the tool accepts", () => {
-    const samples = samplesOf(schemaOf(name)).map((sample) => JSON.parse(JSON.stringify(sample)) as object);
-    const sampled = new Set(samples.flatMap((sample) => Object.keys(sample)));
-    const { properties } = parameters as { properties: object };
-    expect(Object.keys(properties).filter((key) => !sampled.has(key))).toEqual([]);
-
+    const samples = (samplesOf(schemaOf(name)) as Record<string, unknown>[]).filter((sample) => takesInHandler(name, sample));
     const accepts = new Ajv({ allowUnionTypes: true }).compile(parameters);
     const refused = samples.flatMap((sample) =>
       accepts(sample) ? [] : accepts.errors!.map((error) => `${error.instancePath || "/"} ${error.message}`),
@@ -134,9 +166,23 @@ describe.each(Object.keys(AGENT_TOOLS))("the published parameters of %s", (name)
     expect([...new Set(refused)]).toEqual([]);
   });
 
+  it("have no limit of a number or a list that strict tool use refuses", () => {
+    const refused: string[] = [];
+    JSON.stringify(parameters, (key, value) => {
+      // An object under such a key is a field with that name, not a limit.
+      const isLimit = typeof value !== "object" && (REFUSED_LIMITS.includes(key) || (key === "minItems" && value > 1));
+      if (isLimit) refused.push(`${key}: ${value}`);
+      return value;
+    });
+    expect(refused).toEqual([]);
+  });
+
   it("carry every description", () => {
-    const published = JSON.stringify(parameters);
-    const missing = descriptionsOf(schemaOf(name)).filter((text) => !published.includes(JSON.stringify(text)));
-    expect(missing).toEqual([]);
+    const published: string[] = [];
+    JSON.stringify(parameters, (key, value) => {
+      if (key === "description" && typeof value === "string") published.push(value);
+      return value;
+    });
+    expect(published.sort()).toEqual(descriptionsOf(schemaOf(name)).sort());
   });
 });

@@ -396,7 +396,6 @@ export const updateContactSchema = z.object({
 
 /** A page that shows the value of one field (#847). */
 const fieldSourceSchema = z.object({
-  // The description first: the parameters that agents see leave out the one of a refined string.
   evidenceUrl: z.string().trim().max(EVIDENCE_ADDRESS_MAX_LENGTH).describe(
     "The page that shows the value: an http(s) address of at most 2,048 characters, without login data, and not a login or captcha page. Signals stores the address and never opens it.",
   ).refine(isEvidenceAddress, {

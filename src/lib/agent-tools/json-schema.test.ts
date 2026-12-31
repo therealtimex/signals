@@ -101,7 +101,7 @@ describe("zodToParameters", () => {
       type: ["number", "string", "null"],
       enum: [1, "all", null],
     }],
-    ["one value, or null", z.literal("live").nullable().describe("mode"), {
+    ["one value, or null", z.nullable(z.literal("live").describe("mode")), {
       anyOf: [{ const: "live" }, { type: "null" }],
       description: "mode",
     }],
@@ -128,6 +128,13 @@ describe("zodToParameters", () => {
         description: "row",
       },
     }],
+    ["a whole number without its limits", z.number().int().positive().max(100), { type: "integer" }],
+    ["a number without its limits", z.number().min(0).lt(1).multipleOf(0.5), { type: "number" }],
+    ["a text with limits", z.string().min(1).max(80), { type: "string", minLength: 1, maxLength: 80 }],
+    ["no longest length for a text that is trimmed first", z.string().trim().min(1).max(80), { type: "string", minLength: 1 }],
+    ["a shortest length that one emoji reaches", z.string().min(2), { type: "string", minLength: 1 }],
+    ["a list that can't be empty", z.array(z.string()).min(2).max(20), { type: "array", items: { type: "string" }, minItems: 1 }],
+    ["a list that can be empty", z.array(z.string()).min(0), { type: "array", items: { type: "string" } }],
   ])("publishes %s", (_, schema, expected) => {
     expect(field(schema)).toEqual(expected);
   });

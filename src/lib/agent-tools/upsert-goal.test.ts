@@ -442,7 +442,7 @@ describe("upsert_goal (#565)", () => {
     it("advertises null for the fields null clears: platform, deadline, nicheId", () => {
       const { properties } = parameters();
       expect(properties.platform).toMatchObject({ type: ["string", "null"], enum: ["x", "linkedin", null] });
-      expect(properties.deadline).toMatchObject({ type: ["number", "null"] });
+      expect(properties.deadline).toMatchObject({ type: ["integer", "null"] });
       expect(properties.nicheId).toMatchObject({ type: ["string", "null"] });
       // launchId adds a link and has no clear, so it stays a plain string.
       expect(properties.launchId).toMatchObject({ type: "string" });
