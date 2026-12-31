@@ -1,10 +1,13 @@
+import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it } from "vitest";
+import { DELETE } from "@/app/api/content/[id]/route";
 import { db } from "@/lib/db/client";
 import { contentItems } from "@/lib/db/schema";
 import { createWorkflowRun, getWorkflowRun } from "@/lib/db/queries/workflows";
 import { formatWorkflowError } from "@/lib/workflows/format-error";
 import { readEventTraversalPolicy } from "@/lib/workflows/event-sources/policy";
 import type { PublicSourceTransport } from "@/lib/workflows/snowball-sources/public-fetch";
+import { upsertPublicSnowballSource } from "@/lib/workflows/snowball-sources/repository";
 import { prepareNetworkSnowballSource, previewSnowballSource } from "@/lib/workflows/snowball-sources/service";
 import { resetCoreTables } from "@/test/db";
 import { htmlResponse } from "@/test/x-post-pages";
@@ -121,6 +124,27 @@ describe("#921 a source that ends at a sign-in page", () => {
     await prepare(seedUrl, redirectTransport("https://www.linkedin.com/authwall", 200, page("Sign Up | LinkedIn")));
     await prepare(seedUrl, answer(page("Sign Up | LinkedIn")));
     expect(stored()).toEqual(before);
+  });
+
+  it("leaves a sign-in page stored earlier alone, until a person deletes it", async () => {
+    const seedUrl = "https://www.linkedin.com/company/example";
+    // What a run stored before: the page's address after the redirect, and its title.
+    const id = upsertPublicSnowballSource({
+      version: 1, provider: "linkedin", kind: "page", canonicalUrl: "https://linkedin.com/login", title: "LinkedIn Login",
+      observedAt: 1_800_000_000, extractor: "public-html", scope: "public", facts: [], links: [],
+    });
+    const before = stored();
+    const readAgain = () => prepare(seedUrl, redirectTransport("https://www.linkedin.com/login", 200, page("LinkedIn Login")));
+    await readAgain();
+    expect(stored()).toEqual(before);
+
+    const response = await DELETE(new NextRequest(`http://localhost/api/content/${id}`, { method: "DELETE" }), {
+      params: Promise.resolve({ id }),
+    });
+    expect(response.status).toBe(200);
+    expect(stored()).toEqual([]);
+    await readAgain();
+    expect(stored()).toEqual([]);
   });
 
   it("is named in the preview too", async () => {
