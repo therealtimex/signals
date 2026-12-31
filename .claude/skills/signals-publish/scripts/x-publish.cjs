@@ -21,7 +21,11 @@ const {
   normalizeComposeText,
   readComposeSnapshotEvalJs,
   selectComposeContentsEvalJs,
+  comparableText,
+  withoutLastAddress,
 } = require("./x-compose-text.cjs");
+const { BUTTON, newDesign } = require("./x-new-design.cjs");
+const { clickOnce } = require("./x-click-once.cjs");
 
 const SESSION = process.env.SIGNALS_PUBLISH_AB_SESSION || "signals-publish";
 const AB_BIN = process.env.AGENT_BROWSER_BIN || "agent-browser";
@@ -34,7 +38,20 @@ const TYPE_SETTLE_MS = 2500;
 const THREAD_ADD_WAIT_MS = 3500;
 const COMPOSE_WAIT_TIMEOUT_MS = 15_000;
 
+/** The window for a new post on X's new design. */
+const NEW_POST = { label: "What's happening?", button: "Post" };
+const onNewDesign = newDesign({ requireAb, sleep });
+const sending = clickOnce({ runAb, sleep });
+
+/** How much of a text the new post has to show. */
+const SHOWN_CHARACTERS = 80;
+const RELOAD_PROFILE_MS = 10_000;
+
 let activeComposeScope = null;
+/** From the beginning of the work in the window for a new post, or from the click that reposts. */
+let isWriting = false;
+/** From the click that sends on, unless the button got none. */
+let postMayBeOut = false;
 let resultEmitted = false;
 
 function logPhase(message) {
@@ -246,6 +263,10 @@ function composeTextMatches(wrapperSelector, expected) {
 }
 
 function assertAllComposeSlotsReadyToSubmit(payload) {
+  if (activeComposeScope.mode === "new") {
+    onNewDesign.assertReady(NEW_POST, payload.text, allMediaPaths(payload).length);
+    return;
+  }
   const threadTexts = normalizeThreadTexts(payload);
   const slots = [payload.text, ...threadTexts];
   for (let i = 0; i < slots.length; i++) {
@@ -499,7 +520,14 @@ function isComposePageUrl(url = abUrl()) {
   return /\/compose\//i.test(url);
 }
 
+/** For a list of selectors the browser takes the first match on the page, which can be behind the window. */
+function preferFirst(list) {
+  const [first] = list.split(", ");
+  return abCount(first) > 0 ? first : list;
+}
+
 function buildComposeScope(mode) {
+  if (mode === "new") return { mode, tweetButton: BUTTON };
   if (mode === "page") {
     const addButtonCandidates = PAGE_ADD_BUTTON_CANDIDATES;
     return {
@@ -535,14 +563,16 @@ function detectComposeUiMode() {
   if (abCount(X_SELECTORS.tweetTextarea(0)) > 0) {
     return "page";
   }
-  return null;
+  return onNewDesign.hasComposer(NEW_POST) ? "new" : null;
 }
 
 function resolveComposeScope() {
   if (isComposePageUrl()) {
     sleep(500);
     const mode = detectComposeUiMode();
-    if (mode) return buildComposeScope(mode);
+    if (mode && mode !== "new") return buildComposeScope(mode);
+    // An earlier dry run can have left its text and files in the new design's window.
+    if (mode) requireAb(["open", X_COMPOSE_POST_URL], "open compose/post again");
   }
 
   openUrlResilient(X_COMPOSE_POST_URL, "open compose/post");
@@ -556,6 +586,7 @@ function resolveComposeScope() {
     sleep(300);
   }
 
+  if (isNewDesign()) onNewDesign.stopWithoutWindow();
   openUrlResilient(X_HOME_URL, "open X home for modal compose fallback");
   sleep(1000);
   waitForSelector(X_SELECTORS.composeButton, "wait for compose button");
@@ -662,6 +693,7 @@ function collectComposeSlots(scope) {
 }
 
 function validateComposeState(scope, payload) {
+  if (scope.mode === "new") return { slotCount: 1 };
   const slots = collectComposeSlots(scope);
   const byIndex = new Map();
   const duplicateTestIds = new Set();
@@ -896,32 +928,44 @@ function statusIdToTimestampMs(statusId) {
 }
 
 function selectNewOwnedStatus(candidates, handle, expectedText, baseline) {
-  const needle = normalizeTweetText(expectedText).slice(0, 80);
-  if (!needle) return null;
+  const whole = comparableText(expectedText);
+  if (!whole) return null;
+  const isNew = ({ statusId, href }) => {
+    const createdAt = statusIdToTimestampMs(statusId);
+    return createdAt !== null && createdAt >= baseline.capturedAtMs && !baseline.statusIds.has(statusId)
+      && BigInt(statusId) > baseline.maxStatusId && isStatusOwnedByHandle(href, handle);
+  };
+  // The text of the whole article has that of a quoted post, too.
+  const textsOf = ({ text, bodies = [] }) => (bodies.length ? bodies : [text]);
+  const shows = (post, isRight) => textsOf(post).some(isRight);
+  const isEqual = (post) => shows(post, (shown) => comparableText(shown) === whole);
+  // "Launch day" isn't the beginning of "Launch days", nor an address that of a longer one.
+  const isWhole = (post) => shows(post, (shown) => comparableText(shown).split(whole).slice(1).some((rest) => !/^[^\s\p{L}\p{N}]*[\p{L}\p{N}]/u.test(rest)));
+  const startsWith = (shown, text) => text.length > SHOWN_CHARACTERS && shown.includes(text.slice(0, SHOWN_CHARACTERS));
+  const isStart = (post) => shows(post, (shown) => startsWith(normalizeTweetText(shown), normalizeTweetText(expectedText)) || startsWith(comparableText(shown), whole));
 
-  for (const candidate of candidates) {
-    if (baseline.statusIds.has(candidate.statusId)) continue;
-    let candidateId;
-    try {
-      candidateId = BigInt(candidate.statusId);
-    } catch {
-      continue;
-    }
-    if (candidateId <= baseline.maxStatusId) continue;
-    if (!isStatusOwnedByHandle(candidate.href, handle)) continue;
-    if (!normalizeTweetText(candidate.text).includes(needle)) continue;
-    const createdAt = statusIdToTimestampMs(candidate.statusId);
-    if (createdAt === null || createdAt < baseline.capturedAtMs) continue;
-    return {
-      success: true,
-      handle,
-      platformPostId: candidate.statusId,
-      platformUrl: candidate.href.startsWith("http")
-        ? candidate.href
-        : `https://x.com${candidate.href}`,
-    };
-  }
-  return null;
+  const fresh = candidates.filter(isNew);
+  const isOnePost = (posts) => new Set(posts.map(({ statusId }) => statusId)).size === 1;
+  // The last address can stand only in the card or the quoted post. A post without any text has to be the only new one.
+  const shortened = withoutLastAddress(expectedText);
+  const [, quoted] = /(?:x|twitter)\.com\/\w+\/status\/(\d+)\S*$/i.exec(whole) ?? [];
+  const isShort = ({ bodies = [], hasCard, quotes = [] }) => shortened !== null && (hasCard || quotes.includes(quoted))
+    && (shortened === "" ? !bodies.length && isOnePost(fresh) : bodies.some((shown) => comparableText(shown) === shortened));
+
+  // X's old design can end an address with "…". Then the part before it has to be the beginning of the one that was sent alone.
+  const isBeginning = (shown) => shown.endsWith("…") && shown.startsWith(whole.split("/")[0]) && whole.startsWith(shown.slice(0, -1));
+  const isCut = (post) => shortened === "" && isOnePost(fresh) && textsOf(post).every((shown) => isBeginning(comparableText(shown)));
+
+  const similar = fresh.filter((post) => isStart(post) || isShort(post) || isCut(post));
+  // A longer text of another post can hold this one, or an address that was sent alone.
+  const longer = shortened === "" || fresh.some(isShort) ? undefined : fresh.find(isWhole);
+  const found = fresh.find(isEqual) ?? longer ?? (isOnePost(similar) ? similar[0] : null);
+  return found && {
+    success: true,
+    handle,
+    platformPostId: found.statusId,
+    platformUrl: found.href.startsWith("http") ? found.href : `https://x.com${found.href}`,
+  };
 }
 
 function isXLoginUrl(url) {
@@ -1007,23 +1051,61 @@ function assertXLoggedIn() {
     if (isXLoggedInPage()) return;
     sleep(500);
   }
-  throw {
-    message: "X is not logged in on RealTimeX Browser.",
-    errorCode: "session_expired",
-  };
+  onNewDesign.stopWithoutAccount();
 }
 
 function detectXDisplayHandle() {
-  for (const selector of [X_SELECTORS.profileLink, X_SELECTORS.desktopProfileLink]) {
-    const href = abText(["get", "attr", selector, "href"]);
-    if (href?.startsWith("/") && !href.includes("/status/")) {
-      const segment = href.replace(/^\//, "").split("/")[0];
-      if (segment && !["home", "explore", "i"].includes(segment.toLowerCase())) {
-        return segment.startsWith("@") ? segment : `@${segment}`;
-      }
+  // agent-browser fails on a missing element, and the new design doesn't have this one.
+  const link = runAb(["get", "attr", X_SELECTORS.profileLink, "href"]);
+  const href = link.ok ? link.stdout : "";
+  if (href.startsWith("/") && !href.includes("/status/")) {
+    const segment = href.replace(/^\//, "").split("/")[0];
+    if (segment && !["home", "explore", "i"].includes(segment.toLowerCase())) {
+      return segment.startsWith("@") ? segment : `@${segment}`;
     }
   }
-  return null;
+  return onNewDesign.account();
+}
+
+/** Asked on a page of a signed-in account: it has a link to the profile, but none of the old marks. */
+function isNewDesign() {
+  return X_LOGGED_IN_MARKERS.every((mark) => mark === X_SELECTORS.desktopProfileLink || abCount(mark) === 0);
+}
+
+function isSameHandle(left, right) {
+  const [a, b] = [left, right].map((handle) => String(handle).replace(/^@/, "").toLowerCase());
+  return a === b;
+}
+
+/** Another account can have been activated since the first look. The old composer can hide the link. */
+function assertStillSameAccount(handle) {
+  const now = detectXDisplayHandle();
+  if (now ? isSameHandle(now, handle) : activeComposeScope.mode !== "new") return;
+  if (!now) throw { message: "Signals can no longer tell which X account is signed in. Nothing was sent.", errorCode: "unknown" };
+  throw {
+    message: `Wrong X account active: expected ${handle}, detected ${now}. Nothing was sent.`,
+    errorCode: "wrong_account",
+  };
+}
+
+/** The click that sends. Throws when the button got none; everything else is seen on the profile. */
+function send(selector, context) {
+  isWriting = true;
+  postMayBeOut = true;
+  const { isClicked, message } = sending.click(selector);
+  postMayBeOut = isClicked !== false;
+  if (isClicked === false) throw { message: `${context}: ${message}`, errorCode: "unknown" };
+  return { isClicked, message };
+}
+
+/** The last checks, and then the only click that sends the post. */
+function submitCompose(payload, handle, context) {
+  // These can wait long for an upload, so the account comes last.
+  assertAllComposeSlotsReadyToSubmit(payload);
+  waitForSelector(activeComposeScope.tweetButton, `wait for ${context}`);
+  assertStillSameAccount(handle);
+  send(preferFirst(activeComposeScope.tweetButton), `click ${context}`);
+  if (activeComposeScope.mode === "new") onNewDesign.waitUntilClosed(NEW_POST);
 }
 
 function readProfileStatusCandidates(handle) {
@@ -1058,11 +1140,28 @@ function readProfileStatusCandidates(handle) {
       const text = normalize(article.innerText);
       const links = article.querySelectorAll("a[href*='/status/']");
       for (const link of links) {
-        const href = link.getAttribute("href");
+        // A quoted post has its own link. Others begin with the post's address, such as the one to its photo.
+        if (link.closest('div[role="link"]')) continue;
+        const href = (link.getAttribute("href") || "").replace(/(\\/status\\/\\d+).*$/, "$1");
         const statusId = extractStatusId(href);
         if (!href || !statusId) continue;
         if (owned(href, handle)) {
-          ownedCandidates.push({ statusId, href, text });
+          // The name stands in a link. A text of nothing but addresses, mentions and hashtags has no lang.
+          const texts = Array.from(article.querySelectorAll('[data-testid="tweetText"], div[dir="auto"]')).filter((node) => !node.closest('div[role="link"], a'));
+          const bodies = (texts.some((node) => node.hasAttribute("lang")) ? texts.filter((node) => node.hasAttribute("lang")) : texts)
+            .flatMap((node) => {
+              // X can show emoji as pictures, which innerText leaves out.
+              const copy = node.cloneNode(true);
+              // X shows an address short; the link's title has all of it.
+              copy.querySelectorAll("a[target='_blank'][title^='http']").forEach((link) => link.replaceWith(link.getAttribute("title")));
+              copy.querySelectorAll("img, br").forEach((part) => part.replaceWith(part.getAttribute("alt") || "\\n"));
+              return [normalize(node.innerText), normalize(copy.textContent)];
+            });
+          const hasCard = Array.from(article.querySelectorAll("a[href^='http']")).some((other) =>
+            !other.closest('div[role="link"], div[dir="auto"]') && !/^https?:\\/\\/([a-z]+\\.)?(x|twitter)\\.com(\\/|$)/i.test(other.getAttribute("href")));
+          // A link to a post of X at the end of a text becomes a quoted post.
+          const quotes = Array.from(article.querySelectorAll('div[role="link"] a[href*="/status/"]')).map((other) => extractStatusId(other.getAttribute("href")));
+          ownedCandidates.push({ statusId, href, text, bodies, hasCard, quotes });
           break;
         }
       }
@@ -1084,9 +1183,25 @@ function captureProfileStatusBaseline(handle) {
   };
 }
 
+function allMediaPaths(payload) {
+  return Array.isArray(payload.mediaPaths) ? payload.mediaPaths.flat(Infinity) : [];
+}
+
+function fillNewDesign(payload) {
+  if (normalizeThreadTexts(payload).length > 0) stopNotSupported("write threads");
+  const files = allMediaPaths(payload);
+  onNewDesign.waitForComposer(NEW_POST, files.length);
+  onNewDesign.write(NEW_POST, payload.text);
+  onNewDesign.attach(NEW_POST, files);
+}
+
+function stopNotSupported(what) {
+  throw { message: `Signals can't ${what} on X's new design yet. Nothing was sent.`, errorCode: "unknown" };
+}
+
 function uploadMedia(paths, scope) {
   if (!paths?.length) return;
-  requireAb(["upload", scope.fileInput, ...paths], "upload media", "upload_failed");
+  requireAb(["upload", preferFirst(scope.fileInput), ...paths], "upload media", "upload_failed");
   waitForSelector(scope.attachments, "wait for attachments");
   sleep(1000);
 }
@@ -1096,6 +1211,10 @@ function fillCompose(payload) {
   logPhase(`fillCompose threadSlots=${threadTexts.length}`);
   activeComposeScope = resolveComposeScope();
   const scope = activeComposeScope;
+  if (scope.mode === "new") {
+    fillNewDesign(payload);
+    return;
+  }
 
   const textarea0 = scope.tweetTextarea(0);
   waitForSelector(textarea0, "wait for main tweet textarea");
@@ -1142,10 +1261,22 @@ function waitForVerifiedPost(expectedText, handle, baseline, timeoutMs) {
   );
   const pollMs = Math.min(2000, Math.max(50, budgetMs));
   const started = Date.now();
+  let loadedAt = Infinity;
   while (Date.now() - started < budgetMs) {
-    const candidates = readProfileStatusCandidates(handle);
-    const match = selectNewOwnedStatus(candidates, handle, expectedText, baseline);
-    if (match) return match;
+    // The page doesn't show a newer post by itself. One that shows no posts yet is still loading.
+    if (Date.now() - loadedAt >= RELOAD_PROFILE_MS) {
+      runAb(["open", `https://x.com/${handle.replace(/^@/, "")}`]);
+      loadedAt = Date.now();
+    }
+    try {
+      const candidates = readProfileStatusCandidates(handle);
+      const match = selectNewOwnedStatus(candidates, handle, expectedText, baseline);
+      if (match) return match;
+      if (!candidates.length) loadedAt = Infinity;
+      else if (loadedAt === Infinity) loadedAt = Date.now();
+    } catch (error) {
+      logPhase(`read profile: ${error?.message ?? error}`);
+    }
     sleep(pollMs);
   }
   return {
@@ -1157,6 +1288,7 @@ function waitForVerifiedPost(expectedText, handle, baseline, timeoutMs) {
 }
 
 function runRepostOrQuote({ payload, kind, handle, dryRun }) {
+  if (isNewDesign()) stopNotSupported(kind === "quote" ? "quote a post" : "repost");
   const sourceUrl = resolvePayloadSourceUrl(payload);
   requireAb(["open", sourceUrl], "open source post");
   sleep(2000);
@@ -1176,8 +1308,8 @@ function runRepostOrQuote({ payload, kind, handle, dryRun }) {
       });
       return;
     }
-    requireAb(["click", '[data-testid="retweetConfirm"]'], "confirm repost");
-    sleep(1500);
+    const { isClicked, message } = send('[data-testid="retweetConfirm"]', "confirm repost");
+    if (!isClicked) throw { message: `confirm repost: ${message}` };
     const postId = extractStatusIdFromHref(sourceUrl);
     emit({
       success: true,
@@ -1192,6 +1324,7 @@ function runRepostOrQuote({ payload, kind, handle, dryRun }) {
   waitForSelector('[data-testid="quoteTweet"]', "wait for quote option");
   requireAb(["click", '[data-testid="quoteTweet"]'], "open quote compose");
   sleep(1000);
+  isWriting = true;
   activeComposeScope = resolveComposeScope();
   fillCompose({ ...payload, threadTexts: [] });
 
@@ -1207,13 +1340,7 @@ function runRepostOrQuote({ payload, kind, handle, dryRun }) {
   }
 
   const baseline = captureProfileStatusBaseline(handle);
-    assertAllComposeSlotsReadyToSubmit({
-      ...payload,
-      threadTexts: normalizeThreadTexts(payload),
-    });
-    waitForSelector(activeComposeScope.tweetButton, "wait for quote tweet button");
-    requireAb(["click", activeComposeScope.tweetButton], "click quote tweet button");
-  sleep(2000);
+  submitCompose(payload, handle, "quote tweet button");
 
   const result = waitForVerifiedPost(payload.text, handle, baseline);
   emit(result.success ? { ...result, handle, kind: "quote" } : result);
@@ -1240,20 +1367,9 @@ async function main() {
     assertXLoggedIn();
 
     const detectedHandle = detectXDisplayHandle();
-    if (!detectedHandle) {
-      emit({
-        success: false,
-        error: "Could not detect the logged-in X handle.",
-        errorCode: "session_expired",
-      });
-      return;
-    }
+    if (!detectedHandle) onNewDesign.stopWithoutAccount();
     const expectedHandle = payload.expectedHandle;
-    if (
-      expectedHandle &&
-      String(expectedHandle).replace(/^@/, "").toLowerCase() !==
-        String(detectedHandle).replace(/^@/, "").toLowerCase()
-    ) {
+    if (expectedHandle && !isSameHandle(expectedHandle, detectedHandle)) {
       emit({
         success: false,
         error: `Wrong X account active: expected ${expectedHandle}, detected ${detectedHandle}`,
@@ -1272,6 +1388,7 @@ async function main() {
     }
 
     const baseline = dryRun ? null : captureProfileStatusBaseline(handle);
+    isWriting = true;
     fillCompose(payload);
 
     const normalizedPayload = {
@@ -1297,19 +1414,26 @@ async function main() {
       return;
     }
 
-    assertAllComposeSlotsReadyToSubmit(normalizedPayload);
-    waitForSelector(activeComposeScope.tweetButton, "wait for tweet button");
-    requireAb(["click", activeComposeScope.tweetButton], "click tweet button");
-    sleep(2000);
+    submitCompose(normalizedPayload, handle, "tweet button");
 
     const result = waitForVerifiedPost(payload.text, handle, baseline);
     emit(result.success ? { ...result, handle } : result);
   } catch (err) {
     const message = err?.message ?? String(err);
+    if (postMayBeOut) {
+      emit({
+        success: false,
+        postSubmitted: true,
+        error: `${message}. Inspect the profile timeline before calling complete_publish; do not click Tweet again.`,
+        errorCode: "verify_uncertain",
+      });
+      return;
+    }
     const errorCode =
       err?.errorCode ??
       (message.toLowerCase().includes("captcha") ? "captcha" : "unknown");
-    emit({ success: false, error: message, errorCode });
+    const isSaid = !isWriting || message.endsWith("Nothing was sent.");
+    emit({ success: false, error: isSaid ? message : `${message.replace(/[.\s]*$/, ".")} Nothing was sent.`, errorCode });
   }
 }
 
