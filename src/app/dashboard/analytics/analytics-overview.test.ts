@@ -1,12 +1,12 @@
 // @vitest-environment happy-dom
 
-import { act, cloneElement, createElement, type ReactElement } from "react";
+import { act, cloneElement, createElement, type ComponentProps, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET } from "@/app/api/analytics/overview/route";
 import { AnalyticsDashboard } from "@/app/dashboard/analytics/analytics-dashboard";
-import { barNames } from "@/components/charts/axis-label";
+import { axisCount, barNames } from "@/components/charts/axis-label";
 import { BarChartCard } from "@/components/charts/bar-chart-card";
 import { DonutChartCard } from "@/components/charts/donut-chart-card";
 import { ChartContainer, ChartTooltipContent } from "@/components/ui/chart";
@@ -163,10 +163,11 @@ describe("chart cards", () => {
 describe("the tooltip of a chart", () => {
   it("shows 0 like any other number, and nothing where there is no value", async () => {
     const payload = [0, 1_200, undefined].map((value, index) => ({ name: `row-${index}`, dataKey: `row-${index}`, value, payload: {} }));
-    await act(async () => root.render(createElement(ChartContainer, {
-      config: {},
-      children: createElement(ChartTooltipContent, { active: true, payload: [...payload, { ...payload[1], type: "none" }] }),
-    })));
+    await act(async () => root.render(createElement(
+      ChartContainer,
+      { config: {} } as ComponentProps<typeof ChartContainer>,
+      createElement(ChartTooltipContent, { active: true, payload: [...payload, { ...payload[1], type: "none" }] }),
+    )));
     expect([...container.querySelectorAll("span.font-mono")].map((number) => number.textContent)).toEqual(["0", (1_200).toLocaleString()]);
     expect(container.textContent).toContain("row-2");
   });
@@ -197,7 +198,6 @@ describe("the names of lying bars", () => {
 describe("the numbers beside standing bars", () => {
   it.each([
     [14_700, ["0", "4K", "8K", "12K", "16K"]],
-    [5_000, ["0", "1.25K", "2.5K", "3.75K", "5K"]],
     [1, ["0", "1", "2", "3", "4"]],
   ])("fit and are whole for up to %d contacts", (most, numbers) => {
     act(() => root.render(createElement(BarChartCard, {
@@ -205,6 +205,10 @@ describe("the numbers beside standing bars", () => {
       dataKeys: [{ key: "value", label: "Value", color: "var(--chart-1)" }],
     })));
     expect(ticks(container, "yAxis")).toEqual(numbers);
+  });
+
+  it("aren't rounded", () => {
+    expect([0.5, 999, 1_250, 12_500, 1_750_000].map(axisCount)).toEqual(["0.5", "999", "1.25K", "12.5K", "1.75M"]);
   });
 });
 
