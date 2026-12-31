@@ -1,0 +1,142 @@
+// @vitest-environment happy-dom
+
+import { act, cloneElement, createElement, type ReactElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { NextRequest } from "next/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GET } from "@/app/api/analytics/overview/route";
+import { AnalyticsDashboard } from "@/app/dashboard/analytics/analytics-dashboard";
+import { BarChartCard } from "@/components/charts/bar-chart-card";
+import { DonutChartCard } from "@/components/charts/donut-chart-card";
+import { db } from "@/lib/db/client";
+import { PLATFORMS } from "@/lib/db/platforms";
+import { contactIdentities, contacts } from "@/lib/db/schema";
+import { resetCoreTables } from "@/test/db";
+
+// happy-dom has no layout, so the charts get a size here. Everything else of Recharts is real.
+vi.mock("recharts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("recharts")>()),
+  ResponsiveContainer: ({ children }: { children: ReactElement<{ width: number; height: number }> }) =>
+    cloneElement(children, { width: 600, height: 250 }),
+}));
+
+const daysAgo = (days: number) => Math.floor(Date.now() / 1000) - days * 86_400;
+
+let container: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  resetCoreTables();
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  vi.unstubAllGlobals();
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
+});
+
+const card = (title: string) =>
+  [...container.querySelectorAll<HTMLElement>('[data-slot="card"]')].find(
+    (element) => element.querySelector('[data-slot="card-title"]')?.textContent === title
+  )!;
+const ticks = (element: HTMLElement, axis: "xAxis" | "yAxis") =>
+  [...element.querySelectorAll(`.recharts-${axis} .recharts-cartesian-axis-tick-value`)].map((tick) => tick.textContent);
+
+describe("AnalyticsDashboard Overview tab", () => {
+  const requests: URL[] = [];
+
+  async function open() {
+    requests.length = 0;
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+      const url = new URL(path, "http://localhost");
+      requests.push(url);
+      return GET(new NextRequest(url));
+    }));
+    await act(async () => root.render(createElement(AnalyticsDashboard)));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  }
+
+  function addContact(id: string, createdAt: number, enrichmentScore = 0) {
+    db.insert(contacts).values({ id, name: `Example ${id}`, createdAt, enrichmentScore }).run();
+  }
+
+  it("labels each score range and numbers the other axis", async () => {
+    [10, 30, 50, 70, 90, 95].forEach((score, index) => addContact(`c${index}`, daysAgo(1), score));
+
+    await open();
+
+    const distribution = card("Enrichment Score Distribution");
+    expect(ticks(distribution, "xAxis")).toEqual(["0-20", "21-40", "41-60", "61-80", "81-100"]);
+    expect(ticks(distribution, "yAxis")).toContain("2");
+  });
+
+  it("asks for the days of the reader and names what a point stands for", async () => {
+    addContact("recent", daysAgo(1));
+
+    await open();
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0].searchParams.get("timeZone")).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    expect(card("Contact Growth").textContent).toContain("New contacts per day");
+    expect(ticks(card("Contact Growth"), "xAxis").every((label) => /^\d\d-\d\d$/.test(label ?? ""))).toBe(true);
+  });
+
+  it("keeps the year when a point stands for a month", async () => {
+    addContact("old", daysAgo(900));
+    vi.stubGlobal("fetch", vi.fn(async () => GET(new NextRequest("http://localhost/api/analytics/overview?range=all"))));
+
+    await act(async () => root.render(createElement(AnalyticsDashboard)));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+
+    expect(card("Contact Growth").textContent).toContain("New contacts per month");
+    expect(ticks(card("Contact Growth"), "xAxis").every((label) => /^\d{4}-\d\d$/.test(label ?? ""))).toBe(true);
+  });
+
+  it("names every platform once, outside the part of the card that has a fixed height", async () => {
+    addContact("everywhere", daysAgo(1));
+    for (const platform of PLATFORMS) {
+      db.insert(contactIdentities)
+        .values({ id: `identity-${platform}`, contactId: "everywhere", platform, platformUserId: `example-${platform}` })
+        .run();
+    }
+
+    await open();
+
+    const names = [...card("Platform Mix").querySelectorAll("li")].map((item) => item.textContent);
+    expect([...names].sort()).toEqual([...PLATFORMS].sort());
+    expect(card("Platform Mix").querySelector('[data-slot="chart"] li')).toBeNull();
+  });
+});
+
+describe("chart cards", () => {
+  const show = (element: ReactElement) => act(async () => root.render(element));
+  const bars = (data: Record<string, unknown>[], layout?: "vertical") =>
+    createElement(BarChartCard, {
+      title: "Example", data, layout, xAxisKey: "name",
+      dataKeys: [{ key: "value", label: "Value", color: "var(--chart-1)" }],
+      yAxisFormatter: (value: number) => `${value} s`,
+    });
+
+  it("shortens only a whole date", async () => {
+    await show(bars(["2026-12-31", "2026-W52", "contact-research", "0-20"].map((name) => ({ name, value: 4 }))));
+    expect(ticks(container, "xAxis")).toEqual(["12-31", "2026-W52", "contact-research", "0-20"]);
+    expect(ticks(container, "yAxis")).toContain("4 s");
+  });
+
+  it("names lying bars on the left and numbers them below", async () => {
+    await show(bars([{ name: "agent", value: 4 }, { name: "sync", value: 2 }], "vertical"));
+    expect(ticks(container, "yAxis")).toEqual(["agent", "sync"]);
+    expect(ticks(container, "xAxis")).toContain("4 s");
+  });
+
+  it("gives each name of the legend the colour of its part", async () => {
+    await show(createElement(DonutChartCard, { title: "Example", data: [{ name: "x", value: 1 }, { name: "gmail", value: 2 }] }));
+    const colours = [...container.querySelectorAll<HTMLElement>("li > span")].map((mark) => mark.style.backgroundColor);
+    expect(colours).toEqual(["var(--chart-1)", "var(--chart-2)"]);
+  });
+});
