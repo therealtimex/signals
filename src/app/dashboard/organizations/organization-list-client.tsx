@@ -34,6 +34,7 @@ import { isOrgHidden } from "@/lib/orgs/archive-state";
 import { orgInitials, peopleSummary } from "@/lib/orgs/org-list-display";
 import {
   describeOrgListFilterChips,
+  findTagClash,
   ORG_LIST_TAGS_MAX,
   ORG_NICHE_LINK_LABELS,
   ORG_NICHE_LINKS,
@@ -133,20 +134,21 @@ function OrganizationListInner({
   const search = useListSearch("/dashboard/organizations");
   const updateParams = (key: string, ...values: string[]) => search.go((current) => withOrgListFilter(current, key, values));
   const clearFilters = () => search.go(withoutOrgListFilters);
+  // The menus show the tags that were asked for last, also before the page does. So Clear and the limit count them all.
+  const lastAsked = new URLSearchParams(search.address);
+  const { tags, excludeTags } = parseOrgListFilters({ tags: lastAsked.getAll("tags"), excludeTags: lastAsked.getAll("excludeTags") });
 
   /** Only what differs, because the page may still show the tags before the last change. */
-  function changeTags(key: "tags" | "excludeTags", from: string[], to: string[]) {
-    const before = new Set(from);
-    const after = new Set(to);
+  function changeTags(key: "tags" | "excludeTags", added: string[], removed: string[]) {
+    const gone = new Set(removed);
     search.go((current) => {
       const now = parseOrgListFilters({ [key]: new URLSearchParams(current).getAll(key) })[key];
-      const kept = now.filter((tag) => after.has(tag) || !before.has(tag));
-      return withOrgListFilter(current, key, [...new Set([...kept, ...to.filter((tag) => !before.has(tag))])]);
+      return withOrgListFilter(current, key, [...new Set([...now.filter((tag) => !gone.has(tag)), ...added])]);
     });
   }
 
   function removeChip({ key, value }: OrgListFilterChip) {
-    if (key === "tags" || key === "excludeTags") changeTags(key, [value], []);
+    if (key === "tags" || key === "excludeTags") changeTags(key, [], [value]);
     else updateParams(key);
   }
 
@@ -162,6 +164,8 @@ function OrganizationListInner({
     },
     [searchParams],
   );
+
+  const clash = findTagClash(filters.tags, filters.excludeTags);
 
   if (orgs.length === 0 && !orgListHasFilters(filters) && !isAllArchived) {
     return (
@@ -211,24 +215,22 @@ function OrganizationListInner({
           </SelectContent>
         </Select>
 
-        {tagOptions.length > 0 ? (
-          <>
-            <TagFilterMenu
-              label="Tags"
-              options={tagOptions}
-              selected={filters.tags}
-              max={ORG_LIST_TAGS_MAX}
-              onApply={(tags, opened) => changeTags("tags", opened, tags)}
-            />
-            <TagFilterMenu
-              label="Without tags"
-              options={tagOptions}
-              selected={filters.excludeTags}
-              max={ORG_LIST_TAGS_MAX}
-              onApply={(tags, opened) => changeTags("excludeTags", opened, tags)}
-            />
-          </>
-        ) : null}
+        <TagFilterMenu
+          label="Tags"
+          options={tagOptions}
+          selected={tags}
+          opposite={excludeTags}
+          max={ORG_LIST_TAGS_MAX}
+          onApply={(added, removed) => changeTags("tags", added, removed)}
+        />
+        <TagFilterMenu
+          label="Without tags"
+          options={tagOptions}
+          selected={excludeTags}
+          opposite={tags}
+          max={ORG_LIST_TAGS_MAX}
+          onApply={(added, removed) => changeTags("excludeTags", added, removed)}
+        />
 
         <NicheAndDomainFields filters={filters} nicheName={nicheName} nicheOptions={nicheOptions} onChange={updateParams} />
 
@@ -270,7 +272,7 @@ function OrganizationListInner({
         <Card>
           <CardContent className="flex flex-col items-center gap-3 pt-6">
             <p className="text-sm text-muted-foreground text-center">
-              {isAllArchived ? "All companies are archived." : "No companies match your filters."}
+              {isAllArchived ? "All companies are archived." : `No companies match your filters. ${clash ? clash.name + clash.text : ""}`.trim()}
             </p>
             {orgListHasFilters(filters) ? <Button variant="outline" size="sm" onClick={clearFilters}>Clear filters</Button> : null}
           </CardContent>

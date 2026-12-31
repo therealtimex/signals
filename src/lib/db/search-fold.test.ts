@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { foldForSearch, foldSearchNeedle } from "./search-fold";
+import { foldForSearch, foldSearchNeedle } from "@/lib/search-text";
 
 describe("foldForSearch", () => {
   it("folds İ to a plain i, not i + U+0307", () => {
