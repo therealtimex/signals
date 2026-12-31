@@ -215,7 +215,7 @@ tools included, with `403` and a `code`:
 Simulation run tool responses include additive fields (`populationSpec`, `error`, `workflowRunId`, `createdAt`, `updatedAt`, `transcriptsPrunedAt`) shared with the dashboard REST API (`specs/ui-4.1-rest-api.md`).
 
 **ICP fit scoring** (#570). `score_contact_fit` writes first-class fit fields on contacts;
-`enrichmentScore` keeps measuring profile completeness, not fit. Don't store fit in
+`enrichmentScore` keeps measuring profile completeness, not fit. In answers about contacts, and in the filters and the sorting of `query_contacts`, it counts private channels and jobs only with `includeLocalOnly: true`; the contact pages of Signals count all. Don't store fit in
 `enrich_contact.metadata`: `get_contact` doesn't return metadata and `query_contacts` can't filter on it.
 
 | Field | Type | Notes |

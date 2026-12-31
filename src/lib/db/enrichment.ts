@@ -11,7 +11,7 @@ export function calculateEnrichmentScore(
   contact: Contact,
   identities: ContactIdentity[],
   channels: ContactChannel[] = [],
-  currentEmployment?: ContactEmploymentWithOrg | null,
+  currentEmployment?: Pick<ContactEmploymentWithOrg, "orgName" | "title"> | null,
   profile?: ContactProfile | null,
   resolvedAvatarUrl?: string | null,
 ): number {

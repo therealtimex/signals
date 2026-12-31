@@ -26,6 +26,7 @@ import {
   MergeContactsError,
   mergeContacts,
   resolveSurvivingContactId,
+  withSharedScore,
   type MergeContactsResult,
 } from "./merge";
 import { pagesOf, readLive, readVersion } from "./scan-facts";
@@ -121,7 +122,7 @@ function formatThreadMessage(
       continue;
     }
     const names = group.result.merged.map((m) => `${m.name} (${m.status})`).join(", ");
-    lines.push(`- **${group.result.primaryContactName}** ← ${names} · score ${group.result.enrichmentScore}`);
+    lines.push(`- **${group.result.primaryContactName}** ← ${names} · score ${withSharedScore(group.result).enrichmentScore}`);
   }
 
   lines.push(
@@ -391,7 +392,7 @@ function recordSteps(workflowRunId: string, groups: DedupeMergeGroupResult[], se
           ? { primaryContactId: group.result.primaryContactId }
           : { primaryContactId: group.primaryContactId }
       ),
-      output: group.ok ? JSON.stringify(group.result) : "{}",
+      output: group.ok ? JSON.stringify(withSharedScore(group.result)) : "{}",
       error: group.ok ? null : group.error,
     });
   }

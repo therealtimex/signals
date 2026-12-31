@@ -300,10 +300,12 @@
                             "type": "string"
                           },
                           "minEnrichmentScore": {
-                            "type": "number"
+                            "type": "number",
+                            "description": "Inclusive. The score counts private channels and employments only with includeLocalOnly: true."
                           },
                           "maxEnrichmentScore": {
-                            "type": "number"
+                            "type": "number",
+                            "description": "Inclusive. Counted as for minEnrichmentScore."
                           },
                           "tags": {
                             "type": "array",
@@ -1810,7 +1812,7 @@
                           },
                           "includeLocalOnly": {
                             "type": "boolean",
-                            "description": "Count private interactions, addresses and jobs as evidence too. Default false."
+                            "description": "Count private interactions, addresses and jobs as evidence, and private channels and jobs in `enrichmentScore`, too. Default false."
                           }
                         },
                         "additionalProperties": false
@@ -1950,7 +1952,7 @@
                           },
                           "includeLocalOnly": {
                             "type": "boolean",
-                            "description": "Count private rows in `moved` and `dropped`, too. Default false: shared rows only."
+                            "description": "Count private rows in `moved` and `dropped`, and private channels and jobs in `enrichmentScore`, too. Default false."
                           }
                         },
                         "required": [

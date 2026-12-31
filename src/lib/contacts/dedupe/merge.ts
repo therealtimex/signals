@@ -41,7 +41,7 @@ import {
 import { listPrivateRows } from "@/lib/db/private-merge-rows";
 import { listPrivateIds } from "@/lib/db/queries/private-entries";
 import { assembleContactDto, loadContactAvatarUploadAssetId } from "@/lib/db/queries/contact-dto";
-import { getContactDtoById } from "@/lib/db/queries/contact-read-model";
+import { getContactDtoById, readSharedScores } from "@/lib/db/queries/contact-read-model";
 import { isSharedEmployment } from "@/lib/db/queries/contact-employments";
 import { foldGoalLink } from "@/lib/db/queries/goal-members";
 import type { ContactChannel } from "@/lib/db/types";
@@ -232,6 +232,12 @@ export interface MergeContactsResult {
   dropped: Record<string, number>;
   enrichmentScore: number;
   dryRun: boolean;
+}
+
+/** For agents, and for what a run records and says in its thread: the score from shared entries. */
+export function withSharedScore<T extends MergeContactsResult>(result: T): T {
+  const { primaryContactId: id, enrichmentScore } = result;
+  return { ...result, enrichmentScore: readSharedScores([id]).get(id) ?? enrichmentScore };
 }
 
 export class MergeContactsError extends Error {

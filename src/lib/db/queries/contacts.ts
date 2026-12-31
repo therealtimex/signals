@@ -32,6 +32,7 @@ import {
 import {
   attachContactDtos,
   getContactDtoById,
+  readSharedScores,
   type ContactDtoOptions,
 } from "@/lib/db/queries/contact-read-model";
 import { exactPersonNameKey, orgNameKey, personNameKey } from "@/lib/contacts/dedupe/normalize";
@@ -503,10 +504,14 @@ export function listContacts(opts?: {
   if (opts?.createdTemplateId) {
     conditions.push(eq(contacts.createdTemplateId, opts.createdTemplateId));
   }
-  if (opts?.minEnrichmentScore !== undefined) {
+  // The stored score counts private entries, too.
+  const isSortedByScore = opts?.sort === "enrichmentScore";
+  const needsSharedScores = Boolean(opts?.sharedOnly)
+    && (isSortedByScore || opts?.minEnrichmentScore !== undefined || opts?.maxEnrichmentScore !== undefined);
+  if (opts?.minEnrichmentScore !== undefined && !needsSharedScores) {
     conditions.push(gte(contacts.enrichmentScore, opts.minEnrichmentScore));
   }
-  if (opts?.maxEnrichmentScore !== undefined) {
+  if (opts?.maxEnrichmentScore !== undefined && !needsSharedScores) {
     conditions.push(lte(contacts.enrichmentScore, opts.maxEnrichmentScore));
   }
   if (opts?.hasRelationshipGoal) {
@@ -559,13 +564,6 @@ export function listContacts(opts?: {
 
   const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
-  const total =
-    db
-      .select({ value: count() })
-      .from(contacts)
-      .where(whereClause)
-      .get()?.value ?? 0;
-
   const page = opts?.page ?? 1;
   const pageSize = opts?.pageSize ?? 25;
 
@@ -582,13 +580,22 @@ export function listContacts(opts?: {
     ];
   } else {
     const sortField =
-      opts?.sort === "enrichmentScore" ? contacts.enrichmentScore : contacts.createdAt;
-    const orderDirection = opts?.order ?? (opts?.sort === "enrichmentScore" ? "asc" : "desc");
+      isSortedByScore ? contacts.enrichmentScore : contacts.createdAt;
+    const orderDirection = opts?.order ?? (isSortedByScore ? "asc" : "desc");
     const orderByClause = orderDirection === "asc" ? asc(sortField) : desc(sortField);
     orderBy = [desc(contacts.isSelf), orderByClause];
     // Rows of one import share their time. The ID makes these lists come in one order on every page.
     if (opts?.missing || opts?.missingPlatform || opts?.excludeTags) orderBy.push(asc(contacts.id));
   }
+
+  if (needsSharedScores) return listBySharedScore(whereClause, isSortedByScore ? null : orderBy, { ...opts, page, pageSize });
+
+  const total =
+    db
+      .select({ value: count() })
+      .from(contacts)
+      .where(whereClause)
+      .get()?.value ?? 0;
 
   const rows = db
     .select()
@@ -600,6 +607,35 @@ export function listContacts(opts?: {
     .all();
 
   return { data: attachChannels(rows, { sharedOnly: opts?.sharedOnly }), total };
+}
+
+/** A page of contacts, filtered by the score from shared entries, and sorted by it when `orderBy` is null. */
+function listBySharedScore(
+  where: SQL | undefined,
+  orderBy: SQL[] | null,
+  opts: { minEnrichmentScore?: number; maxEnrichmentScore?: number; order?: "asc" | "desc"; page: number; pageSize: number },
+): PaginatedResult<ContactDTO> {
+  // Equal scores come in the order in which the contacts were stored: the stored score has no part in it.
+  const found = db
+    .select({ id: contacts.id, isSelf: contacts.isSelf, stored: contacts.enrichmentScore })
+    .from(contacts)
+    .where(where)
+    .orderBy(...(orderBy ?? [sql`${contacts}.rowid`]))
+    .all();
+  const shared = readSharedScores(found.map(({ id }) => id));
+  const { minEnrichmentScore: min = -Infinity, maxEnrichmentScore: max = Infinity } = opts;
+  const matches = found.flatMap(({ id, isSelf, stored }) => {
+    const score = shared.get(id) ?? stored;
+    return score >= min && score <= max ? [{ id, isSelf, score }] : [];
+  });
+  if (!orderBy) {
+    const direction = opts.order === "desc" ? -1 : 1;
+    matches.sort((a, b) => Number(b.isSelf) - Number(a.isSelf) || (a.score - b.score) * direction);
+  }
+  const start = pageOffset(opts.page, opts.pageSize);
+  const ids = matches.slice(start, start + opts.pageSize).map(({ id }) => id);
+  const byId = new Map(getContactsByIds(ids, { sharedOnly: true }).map((contact) => [contact.id, contact]));
+  return { data: ids.flatMap((id) => byId.get(id) ?? []), total: matches.length };
 }
 
 export function getContactById(id: string, opts?: ContactDtoOptions): ContactDTO | undefined {
