@@ -92,12 +92,15 @@ In Signals 0.2.48 and older, the `parameters` also rule out some values that the
   in `unknownValues`: `{ "unknownValues": ["stage"], "data": [], "total": 0 }`. Then `total: 0` doesn't mean that there
   is nothing: correct the value and call again. For `sort`, `order`, `people`, `source`, `nicheLink`, `missing` and the
   filters with `true` or `false`, the list comes as if the filter had been left out. The field is there only when there is
-  such a value, and never in Signals 0.2.48 and older. It doesn't name IDs, tags and texts that match nothing, or a filter that doesn't exist.
+  such a value, and never in Signals 0.2.49 and older. It doesn't name IDs, tags and texts that match nothing, or a filter that doesn't exist.
+- **An empty value** counts as left out. Of a filter that is sent twice, only the first value counts, except for `tags` and `excludeTags`.
+- **`GET /api/contacts` has no** `tags`, `missing`, `nicheId` (or `niche`) and `fitTier`: it ignores them, and `unknownValues` doesn't
+  name them. `query_contacts` has all four.
 - **`people`, `source`, `sort`, `tags`, `excludeTags`, `nicheId`, `nicheLink` and `missing`** work as on the Companies
-  page. It calls two of them `niche` and `link`. These names count, too, unless `nicheId` or `nicheLink` is also sent.
-  Signals 0.2.48 and older ignore all of them in `GET /api/orgs`.
+  page. It calls two of them `niche` and `link`: `niche` counts when `nicheId` isn't sent, and `link` when `nicheLink` isn't.
+  Signals 0.2.49 and older ignore all of them in `GET /api/orgs`.
 - **A `page` or `pageSize`** that is below 1 or no number counts as left out: page 1, or 25 rows. A large
-  `pageSize` is accepted. The same holds for `GET /api/content`, `/api/goals`, `/api/media`, `/api/workflows`,
+  `pageSize` is accepted, and `1e3` is 1000. The same holds for `GET /api/content`, `/api/goals`, `/api/media`, `/api/workflows`,
   `/api/workflows/templates`, `/api/orgs/:id/contacts`, `/api/orgs/:id/timeline` and `/api/contacts/:id/timeline`; media
   and a contact's timeline have 50 rows.
 

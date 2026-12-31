@@ -50,7 +50,7 @@ it("a page or size that is negative, zero or no number counts as left out", () =
   expect(pageOf("9".repeat(30), "9".repeat(400))).toEqual({ page: Number.MAX_SAFE_INTEGER, pageSize: Number.MAX_SAFE_INTEGER });
 });
 
-describe("each list takes the usual page for one that doesn't exist, and any large size", () => {
+describe("each list takes the usual page for a wrong number, and any large size", () => {
   const ROWS = 60;
   const each = <T>(make: (id: string) => T) => Array.from({ length: ROWS }, (_, index) => make(`id-${String(index).padStart(2, "0")}`));
   it.each<[string, number, (req: NextRequest) => Promise<Response>, () => void]>([
@@ -88,7 +88,7 @@ describe("each list takes the usual page for one that doesn't exist, and any lar
   });
 });
 
-describe("a value that Signals doesn't know is named, and the call runs as before", () => {
+describe("a value that Signals doesn't know is named, and the call isn't refused", () => {
   beforeEach(() => {
     person("one", { funnelStage: "prospect" });
     company("one", { accountStage: "prospect" });
@@ -142,7 +142,7 @@ describe("a value that Signals doesn't know is named, and the call runs as befor
     }
   });
 
-  it("an unknown tier is refused as before", async () => {
+  it("an unknown tier is refused", async () => {
     expect((await getContacts(new NextRequest("http://localhost/api/contacts?enrichmentTier=bogus"))).status).toBe(400);
   });
 });
@@ -173,11 +173,27 @@ describe("GET /api/orgs takes the filters of the Companies page", () => {
     ["tags=tea", ["a", "b"]], ["tags=tea&tags=vip", ["a"]], ["tags=tea&tag=vip", ["a"]], ["tags=tea,vip", []], ["tags=%20", ["a", "b", "c"]],
     ["excludeTags=vip&excludeTags=coffee", ["b"]], ["missing=domain", ["b", "c"]],
     ["nicheId=fair", ["b", "c"]], ["niche=fair", ["b", "c"]], ["nicheId=fair&nicheLink=member", ["c"]], ["niche=fair&link=employer", ["b"]],
+    ["nicheId=fair&link=member", ["c"]], ["nicheId=fair&niche=nowhere", ["b", "c"]], ["nicheId=fair&nicheLink=member&link=employer", ["c"]],
+    ["people=multiple&people=unlinked", ["a"]], ["people=&people=unlinked", ["a", "b", "c"]], ["tag=vip&tag=coffee", ["a"]],
     ["nicheLink=member", ["a", "b", "c"]], ["nicheId=nowhere", []], ["nicheId=fair&tags=tea&people=unlinked", []],
     ["tags=tea&includeLocalOnly=true", ["a", "b", "hidden"]], ["nicheId=fair&includeLocalOnly=true", ["b", "c", "hidden"]],
   ])("%s", async (query, ids) => {
     expect(await found(query)).toEqual(ids);
     expect((await read(getOrgs, query)).total).toBe(ids.length);
+  });
+
+  it.each([
+    [getContacts, `search funnelStage relationshipGoal relationshipGoalStatus platform createdSource createdSourceDetail createdWorkflowRunId
+      createdTemplateId minEnrichmentScore maxEnrichmentScore enrichmentTier hasRelationshipGoal includeArchived sort order page pageSize`],
+    [getOrgs, `search stage owner tag followed includeLocalOnly people source sort tags excludeTags nicheId nicheLink niche link missing page pageSize`],
+  ])("an empty value counts as left out", async (route, names) => {
+    const all = await read(route, "");
+    expect(all.total).toBe(3);
+    for (const name of names.split(/\s+/)) expect(await read(route, `${name}=`), name).toEqual(all);
+  });
+
+  it("contacts ignores the filters that only query_contacts has, and doesn't name them", async () => {
+    expect(await read(getContacts, "tags=tea&missing=email&nicheId=fair&niche=fair&fitTier=A")).toEqual(await read(getContacts, ""));
   });
 
   it("sort", async () => {
