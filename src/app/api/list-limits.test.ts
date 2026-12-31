@@ -6,24 +6,26 @@ import { GET as getContacts } from "@/app/api/contacts/route";
 import { GET as getContent } from "@/app/api/content/route";
 import { GET as getGoals } from "@/app/api/goals/route";
 import { GET as getMedia } from "@/app/api/media/route";
+import { GET as getOrgPeople } from "@/app/api/orgs/[id]/contacts/route";
+import { GET as getOrgTimeline } from "@/app/api/orgs/[id]/timeline/route";
 import { GET as getOrgs } from "@/app/api/orgs/route";
 import { GET as getRuns } from "@/app/api/workflows/route";
 import { GET as getTemplates } from "@/app/api/workflows/templates/route";
 import { db } from "@/lib/db/client";
 import {
-  contactEmployments, contactIdentities, interactions, contacts, contentItems, goals, graphEdges, mediaAssets, niches, orgs,
+  contactEmployments, contactIdentities, interactions, contacts, contentItems, goals, graphEdges, mediaAssets, niches, orgActivities, orgs,
   workflowRuns, workflowTemplates,
 } from "@/lib/db/schema";
 import { DEFAULT_PAGE_SIZE, readPageParams } from "@/lib/pagination";
 import { resetCoreTables } from "@/test/db";
 
 type Answer = { rows: string[]; total: number; unknownValues?: string[]; keys: string[] };
-type Row = { id: string };
+type Row = { id: string } | { id?: undefined; contact: { id: string } };
 const read = async (route: (req: NextRequest) => Promise<Response>, query: string): Promise<Answer> => {
   const response = await route(new NextRequest(`http://localhost/api/list?${query}`));
   expect(response.status, query).toBe(200);
   const body = (await response.json()) as { data?: Row[]; items?: Row[]; assets?: Row[]; total: number; unknownValues?: string[] };
-  const rows = (body.data ?? body.items ?? body.assets)!.map(({ id }) => id);
+  const rows = (body.data ?? body.items ?? body.assets)!.map((row) => row.id ?? row.contact.id);
   return { rows, total: body.total, unknownValues: body.unknownValues, keys: Object.keys(body) };
 };
 const company = (id: string, more: Partial<typeof orgs.$inferInsert> = {}) =>
@@ -37,11 +39,13 @@ beforeEach(() => {
 
 it("a page or size that is negative, zero or no number counts as left out", () => {
   const pageOf = (page: string, pageSize: string) => readPageParams(new URLSearchParams({ page, pageSize }));
-  for (const wrong of ["-1", "0", "-0", "abc", "", " ", "NaN", "Infinity", "-99999999999999999999", "0.9"]) {
+  for (const wrong of ["-1", "0", "-0", "abc", "", " ", "NaN", "-Infinity", "-1e3", "-99999999999999999999", "0.9"]) {
     expect(pageOf(wrong, wrong), wrong).toEqual({ page: 1, pageSize: DEFAULT_PAGE_SIZE });
   }
   expect(readPageParams(new URLSearchParams(), 50)).toEqual({ page: 1, pageSize: 50 });
   expect(pageOf("3", "100000")).toEqual({ page: 3, pageSize: 100_000 });
+  expect(pageOf("2e0", "1e3")).toEqual({ page: 2, pageSize: 1000 });
+  expect(pageOf("1", "Infinity").pageSize).toBe(Number.MAX_SAFE_INTEGER);
   expect(pageOf("2.9", "7 rows")).toEqual({ page: 2, pageSize: 7 });
   expect(pageOf("9".repeat(30), "9".repeat(400))).toEqual({ page: Number.MAX_SAFE_INTEGER, pageSize: Number.MAX_SAFE_INTEGER });
 });
@@ -57,6 +61,17 @@ describe("each list takes the usual page for one that doesn't exist, and any lar
     ["media", 50, getMedia, () => each((id) => db.insert(mediaAssets).values({ id, filename: id, storagePath: id, mimeType: "image/png", fileSize: 1 }).run())],
     ["runs", 25, getRuns, () => each((id) => db.insert(workflowRuns).values({ id, workflowType: "sync", status: "completed" }).run())],
     ["templates", 25, getTemplates, () => each((id) => db.insert(workflowTemplates).values({ id, name: id, templateType: "nurture" }).run())],
+    ["a company's people", 25, (req) => getOrgPeople(req, { params: Promise.resolve({ id: "acme" }) }), () => {
+      company("acme");
+      each((id) => {
+        person(id);
+        db.insert(contactEmployments).values({ id: `job-${id}`, contactId: id, orgId: "acme", isCurrent: true, source: "test", scope: "shared" }).run();
+      });
+    }],
+    ["a company's timeline", 25, (req) => getOrgTimeline(req, { params: Promise.resolve({ id: "acme" }) }), () => {
+      company("acme");
+      each((id) => db.insert(orgActivities).values({ id, orgId: "acme", activityType: "note", title: id, occurredAt: 1, actor: "user", source: "test", dedupeKey: id }).run());
+    }],
     ["a contact's timeline", 50, (req) => getTimeline(req, { params: Promise.resolve({ id: "someone" }) }), () => {
       person("someone");
       each((id) => db.insert(interactions).values({ id, contactId: "someone", interactionType: "note", occurredAt: 1, source: "test" }).run());
@@ -68,7 +83,7 @@ describe("each list takes the usual page for one that doesn't exist, and any lar
     for (const query of ["pageSize=-1", "pageSize=0", "pageSize=abc", "page=-3", "page=0", "page=abc", "page=-3&pageSize=-7"]) {
       expect(await read(route, query), query).toEqual(first);
     }
-    for (const size of ["1000", "9".repeat(25)]) expect((await read(route, `pageSize=${size}`)).rows, size).toHaveLength(first.total);
+    for (const size of ["1000", "1e3", "Infinity", "9".repeat(25)]) expect((await read(route, `pageSize=${size}`)).rows, size).toHaveLength(first.total);
     expect((await read(route, `page=${"9".repeat(25)}`)).rows).toEqual([]);
   });
 });

@@ -9,9 +9,10 @@ export function parsePaginationParams(params: {
   return { page, pageSize };
 }
 
-/** A whole number of at least 1. SQLite takes none that is larger than 64 bits. */
+/** A whole number of at least 1, also one written as "1e3" or "7 rows". SQLite takes none that is larger than 64 bits. */
 const countOr = (value: string | null, usual: number) => {
-  const count = parseInt(value ?? "", 10);
+  const number = Number(value);
+  const count = Number.isNaN(number) ? parseInt(value!, 10) : Math.trunc(number);
   return count >= 1 ? Math.min(count, Number.MAX_SAFE_INTEGER) : usual;
 };
 

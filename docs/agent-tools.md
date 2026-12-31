@@ -98,7 +98,8 @@ In Signals 0.2.48 and older, the `parameters` also rule out some values that the
   Signals 0.2.48 and older ignore all of them in `GET /api/orgs`.
 - **A `page` or `pageSize`** that is below 1 or no number counts as left out: page 1, or 25 rows. A large
   `pageSize` is accepted. The same holds for `GET /api/content`, `/api/goals`, `/api/media`, `/api/workflows`,
-  `/api/workflows/templates` and `/api/contacts/:id/timeline`; media and the timeline have 50 rows.
+  `/api/workflows/templates`, `/api/orgs/:id/contacts`, `/api/orgs/:id/timeline` and `/api/contacts/:id/timeline`; media
+  and a contact's timeline have 50 rows.
 
 ### What `search` finds
 

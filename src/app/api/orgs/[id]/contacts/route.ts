@@ -6,6 +6,7 @@ import { createContactEmployment, findRepeatedJob, listCurrentJobsAt } from "@/l
 import { listOrgPeople } from "@/lib/db/queries/org-people";
 import { logOrgActivity } from "@/lib/db/queries/org-activities";
 import { checkRejection, describeRejection } from "@/lib/orgs/rejected-links";
+import { readPageParams } from "@/lib/pagination";
 
 const linkSchema = z.object({
   contactId: z.string().min(1),
@@ -35,8 +36,7 @@ export async function GET(
     band: (search.get("band") as "unknown" | "weak" | "moderate" | "strong") ?? undefined,
     sort: (search.get("sort") as "name" | "strength" | "lastInteraction" | "title") ?? undefined,
     dir: (search.get("dir") as "asc" | "desc") ?? undefined,
-    page: Number(search.get("page") ?? 1),
-    pageSize: Number(search.get("pageSize") ?? 25),
+    ...readPageParams(search),
     includeLocalOnly,
     sharedEmailsOnly: true,
   });
