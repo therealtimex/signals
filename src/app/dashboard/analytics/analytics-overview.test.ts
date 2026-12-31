@@ -29,6 +29,11 @@ let root: Root;
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   resetCoreTables();
+  // Letters as wide as on a screen: Recharts leaves out labels that don't fit. It keeps the width of a
+  // text it has measured once, so this holds from the first test on.
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return new DOMRect(0, 0, (this.textContent ?? "").length * 7, 14);
+  });
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -155,11 +160,8 @@ describe("chart cards", () => {
 
 describe("the names below standing bars", () => {
   function draw(names: string[]) {
-    // A card in a window of 320 px, and letters as wide as on a screen: Recharts leaves out what doesn't fit.
+    // The room in a card in a window of 320 px.
     chartWidth = 222;
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      return new DOMRect(0, 0, (this.textContent ?? "").length * 7, 14);
-    });
     act(() => root.render(createElement(BarChartCard, {
       title: "Example", xAxisKey: "name", data: names.map((name) => ({ name, value: 3 })),
       dataKeys: [{ key: "value", label: "Value", color: "var(--chart-1)" }],
