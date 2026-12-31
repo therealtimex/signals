@@ -12,11 +12,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Window } from "happy-dom";
+import { CHILD_LIMIT_MS, closeWithLimit } from "./lib/child-with-limit.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const script = join(root, ".claude/skills/signals-publish/scripts/linkedin-publish.cjs");
 const fakeAb = join(root, "scripts/fixtures/fake-agent-browser-linkedin.cjs");
 const fakeFetch = join(root, "scripts/fixtures/fake-signals-publish-fetch.cjs");
+const clock = join(root, "scripts/fixtures/clock-moved-by-waits.cjs");
+/** With that clock, a script that looks again and again without a wait would never give up. */
+const RUN_LIMIT_MS = 2 * CHILD_LIMIT_MS;
 const TEXT = 'First line\n\nSecond "quoted" line';
 const NEW_POST = "https://www.linkedin.com/feed/update/urn:li:activity:7123456789/";
 const BLANK = "about:blank#signals-own-tab";
@@ -25,15 +29,12 @@ const FEED = "https://www.linkedin.com/feed/";
 /** The file a dry run leaves while its click on Repost may have posted. */
 const markName = (itemId) => `signals-linkedin-repost-${createHash("sha256").update(itemId).digest("hex").slice(0, 32)}`;
 
-async function publish({ site = {}, payload = {}, dryRun = false, speed = 10, mark, taken = false, trouble = {}, keep } = {}) {
+async function publish({ site = {}, payload = {}, dryRun = false, mark, taken = false, trouble = {}, keep } = {}) {
   // `keep` is the folder of an earlier run: the same browser, temporary folder and Signals.
   const dir = keep ?? mkdtempSync(join(tmpdir(), "linkedin-publish-"));
   try {
     const payloadPath = join(dir, "payload.json");
     const stateFile = join(dir, "state.json");
-    // The script waits up to 15 s for something that never comes: let its clock run faster.
-    const clock = join(dir, "clock.cjs");
-    writeFileSync(clock, `const now = Date.now, start = now(); Date.now = () => start + (now() - start) * ${speed};`);
     writeFileSync(payloadPath, JSON.stringify({
       jobId: "job-li", contentItemId: "item-li", targetId: "tgt-li", text: TEXT,
       expectedHandle: "/in/session-owner", ...payload,
@@ -65,13 +66,14 @@ async function publish({ site = {}, payload = {}, dryRun = false, speed = 10, ma
     let stderr = "";
     child.stdout.on("data", (chunk) => (stdout += chunk));
     child.stderr.on("data", (chunk) => (stderr += chunk));
-    await new Promise((resolve) => child.on("close", resolve));
+    await closeWithLimit(child, { timeout: RUN_LIMIT_MS, input: JSON.stringify({ site, payload }) });
     const state = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, "utf8")) : { clicks: [] };
     const marks = readdirSync(dir).filter((name) => name.startsWith("signals-linkedin-repost-"));
     const requests = existsSync(requestsFile) ? readFileSync(requestsFile, "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];
     return { marks, isTaken: existsSync(runFile), asked: requests.flatMap(({ action }) => action ?? []), urls: requests.map(({ url }) => url), out: JSON.parse(stdout.trim().split("\n").pop() || "null"), state, stderr };
   } finally {
-    if (!keep) rmSync(dir, { recursive: true, force: true });
+    // A command of a killed script can still write its last file here.
+    if (!keep) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
 
@@ -261,7 +263,7 @@ const cases = {
     assert.match(posted.commands[click - 1], /^eval .*\n.*const composer/);
   },
   "waits for LinkedIn's message when it comes late": async () => {
-    const { out, state } = await publish({ site: { toastAfter: 3 }, speed: 1 });
+    const { out, state } = await publish({ site: { toastAfter: 3 } });
     assert.deepEqual([out.success, out.platformUrl, state.reads], [true, NEW_POST, 4]);
   },
   "in another language it finds buttons by class, and stops without posting when there is none": async () => {

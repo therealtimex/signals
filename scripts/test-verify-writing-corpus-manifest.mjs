@@ -4,11 +4,11 @@
  * fail on curated or mechanical drift, including duplicate skill rows, reference source lists,
  * vendor symbols, license declarations, file lists, and formula ids.
  */
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { spawnSync } from "./lib/child-with-limit.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const script = path.join(root, "scripts/verify-writing-corpus-manifest.mjs");

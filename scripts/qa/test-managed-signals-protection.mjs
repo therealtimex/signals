@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // #706: synthetic databases only; prove restore cannot overwrite plugin-owned rows.
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { execFileSync, spawnSync } from "../lib/child-with-limit.mjs";
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const root = mkdtempSync(join(tmpdir(), "signals-managed-protection-"));
 try {

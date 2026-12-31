@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { spawnSync } from "node:child_process";
 import { assertReceiptHost, assertRtxtestHostUnchanged, resolveRtxtestHost } from "./rtxtest-host.mjs";
 import { devAppEnv } from "./signals-dev-local-app.mjs";
+import { spawnSync } from "../lib/child-with-limit.mjs";
 
 // Resolve the launcher and its checkout from this file, so the test passes from any working directory.
 const launcher = join(dirname(fileURLToPath(import.meta.url)), "qa-local-app.mjs");

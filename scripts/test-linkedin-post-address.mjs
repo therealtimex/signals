@@ -9,6 +9,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { CHILD_LIMIT_MS, closeWithLimit } from "./lib/child-with-limit.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const script = process.env.POST_ADDRESS_SCRIPT || join(root, ".claude/skills/realtimex-signals/scripts/linkedin-post-address.cjs");
@@ -47,7 +48,7 @@ async function run(site, [author, text] = ASK_ADA, { state, file = script, args,
     let stderr = "";
     child.stdout.on("data", (chunk) => (stdout += chunk));
     child.stderr.on("data", (chunk) => (stderr += chunk));
-    const code = await new Promise((resolve) => child.on("close", resolve));
+    const code = await closeWithLimit(child, { timeout: 2 * CHILD_LIMIT_MS, input: JSON.stringify(site) });
     assert.equal(stderr, "");
     const lines = stdout.trim().split("\n");
     assert.equal(lines.length, 1);
@@ -61,7 +62,8 @@ async function run(site, [author, text] = ASK_ADA, { state, file = script, args,
     }
     return { out, after };
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    // A command of a killed script can still write its last file here.
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
 

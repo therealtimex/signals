@@ -5,7 +5,7 @@
  * and a throwaway data dir. That server has no static files before packaging puts them next to it,
  * so those are read from the shared `next start` server.
  */
-import { spawnSync, type ChildProcess } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { request, type IncomingHttpHeaders } from "node:http";
 import { tmpdir } from "node:os";
@@ -15,6 +15,7 @@ import { pickFreePort, readHealth } from "../../../scripts/integration-global-se
 import { killGroupOnExit, spawnInGroup, stopGroup } from "../../../scripts/lib/server-process-group.mjs";
 import { clearHostEnv } from "../test-isolation";
 import { smokeBaseUrl } from "./http-client";
+import { spawnSync } from "../../../scripts/lib/child-with-limit.mjs";
 
 const ROOT = process.cwd();
 const PDF = Buffer.from("%PDF-1.4\n%%EOF\n");

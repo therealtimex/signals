@@ -6,7 +6,6 @@
  */
 import assert from "node:assert/strict";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   isCi,
@@ -14,6 +13,7 @@ import {
   signalsPpCliBinaryName,
   signalsPpCliBinaryPath,
 } from "./lib/signals-pp-cli-binary.mjs";
+import { spawnSync } from "./lib/child-with-limit.mjs";
 
 const root = path.join(path.sep, "repo");
 const bin = (...parts) => path.join(root, "tools", "signals-pp-cli", "bin", ...parts);

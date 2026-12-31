@@ -1,7 +1,7 @@
-import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, expect, it } from "vitest";
+import { spawnSync } from "../../scripts/lib/child-with-limit.mjs";
 
 const roots: string[] = [];
 function fixture() {
@@ -48,7 +48,7 @@ it.each(["done", "failed"])("isolates benchmark credentials and reports %s", sta
       .listen(Number(process.argv.at(-1)), "127.0.0.1");
   `);
   const result = spawnSync(process.execPath, [resolve("src/test/boot-health-benchmark.cjs")], {
-    cwd: run, timeout: 10_000, encoding: "utf8",
+    cwd: run, encoding: "utf8",
     env: { NODE_ENV: "test", TESTFARM: "1", TESTFARM_RUN_DIR: run, SIGNALS_DATA_DIR: data, ...hostSettings },
   });
   expect(result.error).toBeUndefined();

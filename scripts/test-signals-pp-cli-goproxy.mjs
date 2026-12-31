@@ -5,7 +5,6 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
 import {
@@ -15,6 +14,7 @@ import {
   GoProxyReadError,
   readConfiguredGoProxy,
 } from "./lib/goproxy-fallback.mjs";
+import { spawnSync } from "./lib/child-with-limit.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const posixDir = "/work/signals/tools/signals-pp-cli/goproxy-fallback";

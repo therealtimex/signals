@@ -1,6 +1,6 @@
-import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
+import { spawnSync } from "../../../scripts/lib/child-with-limit.mjs";
 
 /**
  * The copy-link harvest runs `scoutExtractPostUrl` inside the browser, not the

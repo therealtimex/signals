@@ -1,6 +1,6 @@
-import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { spawnSync } from "../../../scripts/lib/child-with-limit.mjs";
 
 /**
  * `resolve.py` carries the Snowball Seed Scout harvest logic — target

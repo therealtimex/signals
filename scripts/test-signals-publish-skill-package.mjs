@@ -2,11 +2,11 @@
 /**
  * Smoke test: packaged signals-publish skill resolves host agent-browser via env injection.
  */
-import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { spawnSync } from "./lib/child-with-limit.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const fakeAb = join(root, "scripts/fixtures/fake-agent-browser.cjs");

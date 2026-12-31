@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -13,6 +12,7 @@ import { findDoubtfulClose, isCronExpression, readHeartbeat } from "@/lib/rtx/he
 import { readSchedule } from "@/lib/rtx/heartbeat-scheduler";
 import { describeYaml, readYaml, YamlRejected, YamlUnknown } from "@/lib/rtx/heartbeat-yaml";
 import { ENTRY_FORMS, RARE_FORMS, generateCronTexts, generateRareFiles, generateYamlTexts, RARE_LINES } from "@/test/heartbeat-files";
+import { spawnSync } from "../../../scripts/lib/child-with-limit.mjs";
 
 /**
  * Assert the emitted HEARTBEAT.md against RealTimeX's *real* task parser.
@@ -293,7 +293,7 @@ function readWithRealtimeX(repo: string, dir: string, contents: string[]): Runti
   const input = join(dir, "in.json");
   const output = join(dir, "out.json");
   writeFileSync(input, JSON.stringify(contents));
-  const result = spawnSync("node", ["-e", script, input, output], { cwd: repo, encoding: "utf8" });
+  const result = spawnSync("node", ["-e", script, input, output], { cwd: repo, encoding: "utf8", timeout: 3 * 60_000 });
   if (result.status !== 0) {
     throw new Error(`RealTimeX reader failed: ${result.stderr || result.stdout}`);
   }
@@ -1056,7 +1056,7 @@ function readYamlWithRealtimeX(repo: string, dir: string, texts: string[]): Arra
   const input = join(dir, "yaml-in.json");
   const output = join(dir, "yaml-out.json");
   writeFileSync(input, JSON.stringify(texts));
-  const result = spawnSync("node", ["-e", script, input, output], { cwd: repo, encoding: "utf8" });
+  const result = spawnSync("node", ["-e", script, input, output], { cwd: repo, encoding: "utf8", timeout: 3 * 60_000 });
   if (result.status !== 0) throw new Error(`js-yaml failed: ${result.stderr || result.stdout}`);
   return JSON.parse(readFileSync(output, "utf8")) as Array<string | number>;
 }
@@ -1285,7 +1285,7 @@ describe.skipIf(!usable || misconfigured)("HEARTBEAT.md tasks contract", () => {
       `;
       const [input, output] = [join(dir, "in.json"), join(dir, "out.json")];
       writeFileSync(input, JSON.stringify(texts));
-      const result = spawnSync("node", ["-e", script, input, output], { cwd: appRepo as string, encoding: "utf8" });
+      const result = spawnSync("node", ["-e", script, input, output], { cwd: appRepo as string, encoding: "utf8", timeout: 3 * 60_000 });
       expect(result.status, result.stderr).toBe(0);
       const theirs = JSON.parse(readFileSync(output, "utf8")) as boolean[];
       const wrong = texts.filter((text, index) => isCronExpression(text) !== theirs[index]);

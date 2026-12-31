@@ -17,6 +17,7 @@ import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { closeWithLimit } from "./lib/child-with-limit.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const vitest = join(root, "node_modules", "vitest", "vitest.mjs");
@@ -27,23 +28,17 @@ let failures = 0;
 process.on("exit", () => rmSync(scratch, { recursive: true, force: true }));
 
 /** Runs vitest with exactly `env` on top of PATH and the Node it runs on; resolves its result. */
-function runVitest(args, env, { timeoutMs = 180_000 } = {}) {
-  return new Promise((resolveRun) => {
-    const child = spawn(process.execPath, [vitest, ...args], {
-      cwd: root,
-      env: { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR ?? tmpdir(), ...env },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let output = "";
-    child.stdout.on("data", (chunk) => (output += chunk));
-    child.stderr.on("data", (chunk) => (output += chunk));
-    const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
-    // "close", not "exit": it comes after stdout and stderr have ended, so `output` is complete.
-    child.once("close", (code, signal) => {
-      clearTimeout(timer);
-      resolveRun({ code, signal, output });
-    });
+async function runVitest(args, env) {
+  const child = spawn(process.execPath, [vitest, ...args], {
+    cwd: root,
+    env: { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR ?? tmpdir(), ...env },
+    stdio: ["ignore", "pipe", "pipe"],
   });
+  let output = "";
+  child.stdout.on("data", (chunk) => (output += chunk));
+  child.stderr.on("data", (chunk) => (output += chunk));
+  const code = await closeWithLimit(child, { timeout: 180_000, cwd: root });
+  return { code, output };
 }
 
 const SENTINEL = "live CRM stand-in\n";

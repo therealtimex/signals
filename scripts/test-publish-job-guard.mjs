@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { spawnSync } from "./lib/child-with-limit.mjs";
 
 const require = createRequire(import.meta.url);
 const { askForRepostJob, verifyPublishJob } = require("../.claude/skills/signals-publish/scripts/publish-job-guard.cjs");

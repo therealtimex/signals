@@ -18,8 +18,16 @@ export function spawnInGroup(command, args, options = {}) {
 }
 
 /**
+ * Whether this answer to a signal says that no process of the group is left. macOS answers EPERM,
+ * not ESRCH, as long as the group's dead processes wait for their parent to ask for their result.
+ */
+function isGone(error) {
+  return error?.code === "ESRCH" || (process.platform === "darwin" && error?.code === "EPERM");
+}
+
+/**
  * Sends `signal` to the child's whole process group. Returns false when nothing was left to
- * signal (ESRCH); other errors are thrown.
+ * signal; other errors are thrown.
  */
 export function signalGroup(child, signal) {
   if (useGroups && typeof child.pid === "number") {
@@ -27,7 +35,7 @@ export function signalGroup(child, signal) {
       process.kill(-child.pid, signal);
       return true;
     } catch (error) {
-      if (error?.code === "ESRCH") return false;
+      if (isGone(error)) return false;
       throw error;
     }
   }
@@ -45,7 +53,7 @@ function groupAlive(child) {
       process.kill(-child.pid, 0);
       return true;
     } catch (error) {
-      return error?.code === "EPERM";
+      return !isGone(error);
     }
   }
   return child.exitCode === null && child.signalCode === null;

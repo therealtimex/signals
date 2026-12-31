@@ -7,7 +7,7 @@
  * tests are untouched. The server runs standalone (no RTX_* env), so it cannot reach a RealTimeX
  * host either.
  */
-import { spawnSync, type ChildProcess } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -15,6 +15,7 @@ import { join } from "node:path";
 import Database from "better-sqlite3";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { killGroupOnExit, spawnInGroup, stopGroup } from "../../../scripts/lib/server-process-group.mjs";
+import { spawnSync } from "../../../scripts/lib/child-with-limit.mjs";
 
 const ROOT = process.cwd();
 const NEXT_BIN = join(ROOT, "node_modules", "next", "dist", "bin", "next");

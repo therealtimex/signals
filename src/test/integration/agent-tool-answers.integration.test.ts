@@ -6,7 +6,7 @@
  * it. STORAGE_DIR points into the throwaway data dir, because finishing a run writes a brief into
  * RealTimeX's storage, which without it is the one in the user's home.
  */
-import { spawnSync, type ChildProcess } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -32,6 +32,7 @@ import {
 } from "@/test/agent-tool-answers";
 import { clearHostEnv } from "@/test/test-isolation";
 import { rawRequest } from "./http-client";
+import { spawnSync } from "../../../scripts/lib/child-with-limit.mjs";
 
 const NEXT_BIN = join(process.cwd(), "node_modules", "next", "dist", "bin", "next");
 const TOKEN = randomUUID();

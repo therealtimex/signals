@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -23,6 +22,7 @@ import {
 } from "@/lib/personality/statements";
 import { resetCoreTables } from "@/test/db";
 import { sha256Canonical } from "@/lib/writing/hash";
+import { execFileSync } from "../../../scripts/lib/child-with-limit.mjs";
 
 const HASH = "b".repeat(64);
 
