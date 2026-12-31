@@ -70,8 +70,8 @@ In Signals 0.2.48 and older, the `parameters` also rule out some values that the
 text, with its words in that order. `GET /api/contacts`, `GET /api/orgs` and `GET /api/launches` take the same one.
 
 - **Upper and lower case and accents normally don't count**, neither in the call nor in the stored text: `nguyen`,
-  `Nguyễn` and `NGUYỄN` list the same rows. Letters such as `Đ`, `ø` and `ß` count as `d`, `o` and `ss`. Marks of other
-  scripts that change the letter count: Japanese `き` doesn't find `ぎ`. To find one spelling only, compare the rows.
+  `Nguyễn` and `NGUYỄN` list the same rows. Letters such as `Đ`, `ø` and `ß` count as `d`, `o` and `ss`. Some marks
+  of other scripts do count: Japanese `き` doesn't find `ぎ`. To find one spelling only, compare the rows.
 - **`%`, `_` and `\` are ordinary characters**, not wildcards.
 - Spaces outside are dropped. A search of only spaces is no filter; one of only accents finds nothing.
 - **Where it looks:** a contact's name, email addresses, accounts (handle, user ID, displayed name, headline), job titles

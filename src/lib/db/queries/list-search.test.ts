@@ -234,6 +234,15 @@ it("a name that is just what was searched for comes first, so a short list shows
   expect(listOrgs({ pageSize: 10 }).data.map(({ id }) => id)).not.toContain("exact");
 });
 
+it("found contacts with the same time or score come by ID, each on one page", () => {
+  const ids = ["d", "a", "c", "e", "b"];
+  db.insert(contacts).values(ids.map((id) => ({ id, name: `Tie ${id}`, createdAt: 1, enrichmentScore: 10 }))).run();
+  for (const sort of ["createdAt", "enrichmentScore"] as const) {
+    const pages = [1, 2, 3].flatMap((page) => listContacts({ search: "tie", sort, page, pageSize: 2 }).data.map(({ id }) => id));
+    expect(pages, sort).toEqual(["a", "b", "c", "d", "e"]);
+  }
+});
+
 it("the own contact stays in front of an exact name", () => {
   db.insert(contacts).values([{ id: "exact", name: "Lê", createdAt: 5 }, { id: "self", name: "Alexa Sample", isSelf: true, createdAt: 1 }]).run();
   expect(listContacts({ search: "le" }).data.map(({ id }) => id)).toEqual(["self", "exact"]);

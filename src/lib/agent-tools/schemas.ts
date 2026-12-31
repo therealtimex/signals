@@ -118,7 +118,7 @@ const PLANNED_PEOPLE =
 /** The `search` of a list: contacts, companies, launches, niches and events. */
 export const listSearch = (where: string) =>
   z.string().optional().describe(
-    `Part of ${where}. Upper and lower case and accents normally don't count ("nguyen" finds "Nguyễn", and the other way round), nor do spaces outside. %, _ and \\ are ordinary characters. Only spaces: no filter.`,
+    `Part of ${where}. Upper and lower case and accents normally don't count ("nguyen" finds "Nguyễn", and the other way round), nor do spaces outside. %, _ and \\ are ordinary characters. Only spaces: no filter. Compare the names before you use a row.`,
   );
 
 /** A filter by tags in query_contacts and query_orgs. */

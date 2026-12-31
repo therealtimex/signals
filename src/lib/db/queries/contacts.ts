@@ -589,7 +589,7 @@ export function listContacts(opts?: {
     const orderByClause = orderDirection === "asc" ? asc(sortField) : desc(sortField);
     orderBy = [desc(contacts.isSelf), ...(isSortedByScore ? [] : exactNameFirst(opts?.search, contacts.name)), orderByClause];
     // Rows of one import share their time. The ID makes these lists come in one order on every page.
-    if (opts?.missing || opts?.missingPlatform || opts?.excludeTags) orderBy.push(asc(contacts.id));
+    if (opts?.search || opts?.missing || opts?.missingPlatform || opts?.excludeTags) orderBy.push(asc(contacts.id));
   }
 
   if (needsSharedScores) return listBySharedScore(whereClause, isSortedByScore ? null : orderBy, { ...opts, page, pageSize });

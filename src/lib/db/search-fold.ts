@@ -12,8 +12,9 @@ const FINAL_SIGMA = /ς/g;
  * and the other way round. The letters are those of the name keys (`foldLatinLetters`: Đ → d,
  * ø → o, ß → ss, ı and İ → i, full-width forms as the ordinary ones).
  *
- * That fold leaves texts in parts (NFKD), so they are composed again: otherwise the Hangul syllable
- * 가 would be found in 각, and the Japanese き in ぎ.
+ * That fold leaves texts in parts (NFKD) and drops only the marks from U+0300 to U+036F, also those
+ * of й and ё. The rest is composed again: otherwise the Hangul syllable 가 would be found in 각, and
+ * the Japanese き in ぎ.
  */
 export function foldForSearch(value: string): string {
   return foldLatinLetters(value).replace(OKINA, "").replace(FINAL_SIGMA, "σ").normalize("NFC");
