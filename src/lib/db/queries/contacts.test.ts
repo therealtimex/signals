@@ -107,22 +107,16 @@ describe("contacts queries", () => {
     expect(result.data[1]?.id).toBe(high.id);
   });
 
-  it("lists the self contact first regardless of enrichment score", () => {
+  it("gives the self contact its place by enrichment score, and the first one by date (#933)", () => {
     const self = createContact({ name: "Self", platform: "x", platformUserId: "self" });
     const other = createContact({ name: "Other", platform: "x", platformUserId: "other" });
 
-    db.update(contacts).set({ enrichmentScore: 5 }).where(eq(contacts.id, self.id)).run();
-    db.update(contacts).set({ enrichmentScore: 95 }).where(eq(contacts.id, other.id)).run();
     updateContact(self.id, { isSelf: true });
+    db.update(contacts).set({ enrichmentScore: 95, createdAt: 1 }).where(eq(contacts.id, self.id)).run();
+    db.update(contacts).set({ enrichmentScore: 5, createdAt: 2 }).where(eq(contacts.id, other.id)).run();
 
-    const result = listContacts({
-      sort: "enrichmentScore",
-      order: "asc",
-      pageSize: 10,
-    });
-
-    expect(result.data[0]?.id).toBe(self.id);
-    expect(result.data[0]?.isSelf).toBe(true);
+    expect(listContacts({ sort: "enrichmentScore", order: "asc" }).data.map(({ id }) => id)).toEqual([other.id, self.id]);
+    expect(listContacts().data.map(({ id }) => id)).toEqual([self.id, other.id]);
   });
 
   it("updates contact and recomputes display name from name parts", () => {

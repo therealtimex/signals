@@ -156,7 +156,7 @@ export const queryContactsSchema = z.object({
     .enum(["createdAt", "enrichmentScore", "fitScore"])
     .optional()
     .describe(
-      "fitScore sorts best fit first (order defaults to desc) with unscored contacts last in either direction.",
+      "createdAt is the default: your own contact, then in a search those whose whole name is the search, then the newest (order defaults to desc; with asc the oldest, and no exact name in front). enrichmentScore sorts the lowest first (order defaults to asc). fitScore sorts best fit first (order defaults to desc) with unscored contacts last in either direction. Only createdAt puts your own contact on top.",
     ),
   order: z.enum(["asc", "desc"]).optional(),
   createdSource: z.enum(CREATED_SOURCES).optional(),

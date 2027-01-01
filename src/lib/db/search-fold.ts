@@ -36,7 +36,7 @@ export const SEARCH_FOLD_SQL_FUNCTION = "signals_casefold";
  * The stored text as `foldForSearch` gives it. A text of only ASCII, as most are, has as many bytes
  * as characters: SQLite's own `lower` folds it, which saves a call into JavaScript for each row.
  */
-const folded = (text: AnyColumn): SQL =>
+export const folded = (text: AnyColumn): SQL =>
   sql`CASE WHEN octet_length(${text}) = length(${text}) THEN lower(${text}) ELSE ${sql.raw(SEARCH_FOLD_SQL_FUNCTION)}(${text}) END`;
 
 /** One of these columns has the needle in it. `instr` knows no wildcards: `%`, `_` and `\` are ordinary characters. */

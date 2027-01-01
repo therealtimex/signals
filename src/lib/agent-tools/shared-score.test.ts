@@ -188,7 +188,12 @@ describe("query_contacts by enrichment score", () => {
   };
 
   beforeEach(() => {
-    ids = { hidden: person("Bea Moss"), plain: person("Cy North"), shared: person("Di Olsen") };
+    // Stored in another order than that of their IDs.
+    ids = { hidden: "id-2", plain: "id-1", shared: "id-3" };
+    for (const [id, firstName, lastName] of [[ids.hidden, "Bea", "Moss"], [ids.plain, "Cy", "North"], [ids.shared, "Di", "Olsen"]] as const) {
+      db.insert(contacts).values({ id, name: `${firstName} ${lastName}`, firstName, lastName }).run();
+      recalcContactEnrichment(id);
+    }
     channel(ids.hidden, "phone", "+15550100", "local_only");
     channel(ids.hidden, "email", "bea@example.com", "local_only", true);
     channel(ids.shared, "phone", "+15550101", "shared");
@@ -202,19 +207,19 @@ describe("query_contacts by enrichment score", () => {
     expect((await names({ maxEnrichmentScore: 20, includeLocalOnly: true })).sort()).toEqual(["plain", "shared"]);
   });
 
-  it("sorts by shared entries, equal ones in the order in which they were stored", async () => {
-    expect(await names({ sort: "enrichmentScore" })).toEqual(["hidden", "plain", "shared"]);
-    expect(await names({ sort: "enrichmentScore", order: "desc" })).toEqual(["shared", "hidden", "plain"]);
+  it("sorts by shared entries, equal ones by their ID", async () => {
+    expect(await names({ sort: "enrichmentScore" })).toEqual(["plain", "hidden", "shared"]);
+    expect(await names({ sort: "enrichmentScore", order: "desc" })).toEqual(["shared", "plain", "hidden"]);
     expect(await names({ sort: "enrichmentScore", includeLocalOnly: true })).toEqual(["plain", "shared", "hidden"]);
   });
 
-  it("puts the owner first, and gives each contact on one page", async () => {
+  it("gives the owner a place by score, and each contact on one page", async () => {
     setContact(ids.shared, { isSelf: true });
-    expect(await names({ sort: "enrichmentScore" })).toEqual(["shared", "hidden", "plain"]);
+    expect(await names({ sort: "enrichmentScore" })).toEqual(["plain", "hidden", "shared"]);
     const pages = [1, 2, 3, 4].map((page) => invoke("query_contacts", { sort: "enrichmentScore", page, pageSize: 1 }));
     const answers = await Promise.all(pages);
     expect(answers.map(({ total }) => total)).toEqual([3, 3, 3, 3]);
-    expect(answers.map(({ contacts: rows }) => rows[0]?.id)).toEqual([ids.shared, ids.hidden, ids.plain, undefined]);
+    expect(answers.map(({ contacts: rows }) => rows[0]?.id)).toEqual([ids.plain, ids.hidden, ids.shared, undefined]);
   });
 
   it("keeps the other filters and the order by time", async () => {

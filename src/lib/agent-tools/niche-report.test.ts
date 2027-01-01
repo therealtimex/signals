@@ -459,8 +459,8 @@ describe("the companies, gaps and counts of a niche (#748)", () => {
     prepare.mockRestore();
     expect(lists.filter((text) => /not exists|trim\(coalesce/i.test(text))).toEqual([]);
     expect(lists.map((text) => text.match(/order by .*/)![0])).toEqual([
-      'order by "contacts"."is_self" desc, "contacts"."created_at" desc limit ?',
-      'order by "orgs"."updated_at" desc limit ?',
+      'order by "contacts"."is_self" desc, "contacts"."created_at" desc, "contacts"."id" asc limit ?',
+      'order by "orgs"."updated_at" desc, "orgs"."id" asc limit ?',
     ]);
   });
 
