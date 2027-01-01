@@ -860,7 +860,7 @@ describe("the rows of both lists (#935)", () => {
         })
       : page.show(new URLSearchParams(), false);
     await act(async () => root.render(createElement(Address.Provider, { value: new URLSearchParams() }, element)));
-    const cells = [...container.querySelectorAll("tbody td")];
+    const cells = [...container.querySelectorAll<HTMLElement>("tbody td")];
     const read = (isNarrow: boolean) => cells.map((cell) => {
       const copy = cell.cloneNode(true) as HTMLElement;
       copy.querySelectorAll(`[aria-hidden="true"]${isNarrow ? "" : ', [class~="lg:hidden"]'}`).forEach((one) => one.remove());
@@ -872,7 +872,10 @@ describe("the rows of both lists (#935)", () => {
     container.addEventListener("click", (event) => event.preventDefault());
     account?.click();
     const opened = nav.push.mock.calls.length;
-    const result = { account: account && [account.getAttribute("href"), account.getAttribute("rel"), opened], narrow: read(true), wide: read(false), links: container.querySelectorAll("tbody a").length, title: container.querySelector("tbody [title*=',']")?.getAttribute("title"), more: container.querySelector("tbody [title*=','] [aria-hidden]")?.textContent };
+    cells.at(-1)!.click();
+    const rowOpens = nav.push.mock.calls.slice(opened).flat();
+    const addresses = [...container.querySelectorAll("tbody a[target]")].map((one) => one.getAttribute("href"));
+    const result = { rowOpens, addresses, account: account && [account.getAttribute("href"), account.getAttribute("rel"), opened], narrow: read(true), wide: read(false), links: container.querySelectorAll("tbody a").length, title: container.querySelector("tbody [title*=',']")?.getAttribute("title"), more: container.querySelector("tbody [title*=','] [aria-hidden]")?.textContent };
     act(() => root.unmount());
     vi.unstubAllGlobals();
     return result;
@@ -897,6 +900,12 @@ describe("the rows of both lists (#935)", () => {
     expect((await row("many", 3)).wide[1]).toBe("X / Twitter Gmail / Google Gmail / Google");
     expect((await row("many", 4)).wide[1]).toMatch(/ 1 more: Facebook$/);
     expect((await row("many")).account).toEqual([expect.stringMatching(/^https:.*ann0$/), "noopener noreferrer", 0]);
+  });
+
+  it("opens the contact with a click on the row, and links only the accounts that have an address", async () => {
+    const { rowOpens, addresses, wide } = await row("many", 3);
+    expect(rowOpens).toEqual([`/dashboard/contacts/${contact.id}`]);
+    expect([addresses, wide[1]]).toEqual([[expect.stringMatching(/ann0$/)], "X / Twitter Gmail / Google Gmail / Google"]);
   });
 
   it("doesn't name accounts where there are none", async () => {

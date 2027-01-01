@@ -126,6 +126,7 @@ describe("filters of the Companies page (#864)", () => {
       expect([total, filters.nicheId, filters.link]).toEqual([5, undefined, undefined]);
     }
     expect((await open({ niche: "ANY" })).total).toBe(0);
+    expect((await open({ niche: "any", tags: "checked", excludeTags: "contacted" })).names).toEqual(["Employer", "Open"]);
   });
 
   it("shows a private niche like an unknown one", async () => {
