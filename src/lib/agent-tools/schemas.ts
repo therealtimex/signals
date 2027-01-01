@@ -633,13 +633,16 @@ export const attestSnowballLinkedInIdentitySchema = z
 export const listSnowballCandidatesSchema = z.object({
   workflowRunId: z.string().min(1).optional(),
   status: z.enum(["identity_unverified", "promoted", "dismissed"]).optional(),
+  onePerProfile: z.boolean().optional().describe(
+    "true: one entry per LinkedIn profile, whichever runs found it, with the status of the person. Use it to review people. Without it, one row per run and profile.",
+  ),
   page: z.number().int().positive().optional(),
   pageSize: z.number().int().positive().max(100).optional(),
 });
 
 export const updateSnowballCandidatesSchema = z.object({
   action: z.enum(["dismiss", "reopen"]).describe(
-    "dismiss takes identity_unverified candidates out of the review queue; reopen puts dismissed ones back.",
+    "dismiss takes identity_unverified candidates out of the review queue; reopen puts dismissed ones back. Both count for the whole LinkedIn profile, also for the rows of other runs.",
   ),
   candidateIds: z.array(z.string().min(1)).min(1).max(100).describe(
     "Candidate ids from list_snowball_candidates, 1 to 100 per call.",

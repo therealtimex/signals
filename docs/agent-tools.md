@@ -122,8 +122,8 @@ tools included, with `403` and a `code`:
 | `query_contacts` | contacts | Search/filter the default Contacts population (non-archived, non-platform-actor contacts; self included); `email` is an exact normalized match (incl. non-primary channels), `platformUserId` an exact identity match (for "gmail" and an email address, only the contact whose account ID is exactly that). Also filters by `tags[]` (all must match), `excludeTags[]` (none may match; see **Lists by tags** below), `nicheId` (`belongs_to_niche` membership), `fitTier`, `minFitScore`, `missing[]` and `missingPlatform` (see **How complete a niche is** below), and sorts by `fitScore`. `name` matches the same name after normalization (case, accents, punctuation, honorifics and suffixes ignored, and letters such as `Đ`, `ø`, `ł`, `ß`, `Ə`, `Ħ`, `ŋ`, `ɛ` folded, so "Dinh Van An" matches "Đinh Văn An" and "Ali Hasanov" matches "Əli Həsənov"; a name holding a Latin letter that isn't folded (phonetic, click or tone letters) matches only as typed, case aside; a non-Latin name by case only; a mixed-script name such as "张伟 David" keys on its Latin part, `david`) and the response's `nameKey` is the key it compared. `contactId` returns that one contact, archived or not. Each row carries `tags` (the JSON string array `get_contact` returns), `archived`, `mergedIntoContactId` when the contact was merged into another, its identities and ICP fit fields. Not a claim lookup — use `resolve_platform_claim`. Without `includeLocalOnly: true`, a private niche matches nobody and private memberships don't count in `contacts` and `total`, and every answer to a `nicheId` carries the same `note` that says so. Private channels and employments of a contact, and predicted addresses of a person whose job at that company is private, are left out, too, and `email` and `search` don't match the private channels and employments |
 | `resolve_platform_claim` | contacts | Is this platform account already claimed, by a contact **or an org** identity? Same resolution `upsert_contact_identity` enforces. Returns `{claimed:false}` or `{claimed:true, claimant:{kind, …, archived}}`. With the optional `name`, an unclaimed account also returns `possibleDuplicates` (see below). For "gmail" and an email address or a handle, the claimant is only the contact whose account ID is exactly that, and `upsert_contact_identity` doesn't refuse another contact (a handle has to come as the ID and the handle; digits, c with digits and takeout:… stay the ID of one person's account there): other people can have it too, so compare the name, or send `person` to have it compared (see below) |
 | `attest_snowball_linkedin_identity` | platforms | Verify a proposed LinkedIn identity in the run-bound authenticated browser; failed gates automatically enter candidate quarantine |
-| `list_snowball_candidates` | contacts | List failed Snowball person/company proposals without exposing them as canonical graph records |
-| `update_snowball_candidates` | contacts | Dismiss or reopen quarantined candidates by id, 1 to 100 per call, with one result per id. Never promotes |
+| `list_snowball_candidates` | contacts | List failed Snowball person/company proposals without exposing them as canonical graph records; `onePerProfile: true` gives one entry per LinkedIn profile |
+| `update_snowball_candidates` | contacts | Dismiss or reopen quarantined candidates by id, 1 to 100 per call, with one result per id. Counts for the whole LinkedIn profile. Never promotes |
 | `get_contact` | contacts | Full contact by ID, including ICP fit fields, `aliases[]`, each identity's `provenance`, and `employments[]` (`id`, `orgId`, `orgName`, `title`, `isCurrent`, `startedAt`, `endedAt`; dates in unix seconds or null), and `events[]` (at most 50, newest first: `eventId`, `name`, `startsAt`, `endsAt`, `timezone`, `phase`, `status`, `roles`) with `eventsTotal`; private channels, private employments, local_only events and roles, and predicted addresses of a person whose job at that company is private, only with `includeLocalOnly: true`; see "Events" below. `includeEvidence: true` adds `evidence[]`; see **Evidence for a field** below. With the optional `runId` of a contact-nurture run the answer also has `nextStep`; see "Next step of a nurture run" below. Any other `runId` is ignored |
 | `audit_contact_evidence` | contacts | Read which statements about contacts have a web page as evidence: counts for a niche, a list of contacts or all, and the statements without a page, page by page (see **Auditing the evidence** below) |
 | `get_contact_arpp` | contacts | Project a contact as ARPP with internal or public visibility. Private channels and employments are in the internal document only with `includeLocalOnly: true` |
@@ -1343,7 +1343,7 @@ one of the contact's own phone numbers or email addresses, the run normally gets
 `wa.me`, `whatsapp.com`, `t.me` or `telegram.me` for one counts as such a search. The status stays as
 reported. An address in any other field, such as a messenger link in `serpCandidates`, counts as found,
 not as opened. Signals normally takes the value out of every address with `https://` or `http://` in the report:
-the part of the path or query that has it becomes `removed`. An entry of `emailPagesVisited`, or of a
+the part of the path or query that has it normally becomes `removed`. An entry of `emailPagesVisited`, or of a
 field whose name ends in `url` or `urls`, that is an address is read as one as a whole, also behind a
 label such as `Google: `. So is what follows `source_blocked:` or `auth_state_lost:` in an error. Behind
 other words or signs, as in any text, an address ends at the first space or quote; what a search has
@@ -1407,8 +1407,10 @@ changed, 409 for the conflict. The person's `emailStatus` comes from shared addr
              "evidenceUrls": ["https://acme.example/team"] } }
 ```
 
-- **What it does.** The jobs are removed as without a reason, and the company is rejected for this person. This works
-  without a stored job, too. A shared `works_at` link goes as well, and its title isn't kept; a private one without a
+- **What it does.** The jobs are removed as without a reason, and the company is rejected for this person. This normally
+  works without a stored job, too; for a contact that was merged away and has no job there, the answer is
+  `NOT_FOUND` with the ID of the contact that was kept. A shared `works_at` link goes as well,
+  and its title isn't kept; a private one without a
   job stays. A removal without a `reason`, and `mark_former`, reject nothing; removing a stored job without a `reason` also ends
   a rejection from before. A `reason` without text isn't stored, and `warnings[]` says so. A version of Signals whose
   tool has no `reason` parameter removes and ignores it.
@@ -1436,7 +1438,8 @@ changed, 409 for the conflict. The person's `emailStatus` comes from shared addr
     `fieldSources` wouldn't take, such as a login page, doesn't count. The pages stored with the removed jobs count as named;
     with `includeLocalOnly`, private ones count, too.
     http or https, `www.`, a slash at the end, a place on the page and tracking parameters such as `utm_source` or
-    LinkedIn's `trk` make no other page; another path or any other query does.
+    LinkedIn's `trk` make no other page; another path or another value of a
+    parameter normally does, another order of the parameters normally doesn't.
   - A person who links it in Signals: in the contact form, which **Link again** on the contact's page opens, on the company's page, or by confirming a suggested profile
     change. `PUT /api/contacts/:id` counts as a person only with `updatedVia: "manual"`, and `POST /api/orgs/:id/contacts` only
     with `createdVia: "manual"`, as the forms send them. Otherwise the first names the company in `notStored`, and the second
@@ -1444,7 +1447,7 @@ changed, 409 for the conflict. The person's `emailStatus` comes from shared addr
 - **Private entries.** With `scope: "local_only"`, the rejection holds for every call, but the tools give the reason and
   the pages only with `includeLocalOnly: true`. The rejection of a private company is always `local_only`; send
   `includeLocalOnly: true` so that it is followed. `link_contact_to_org` and `create_contact` have no such flag and don't
-  follow it, nor do the two routes above for a script.
+  follow it, nor do the two routes above for a script, nor a merge of contacts, also with the flag.
 - **Imports.** A LinkedIn file, a Google Contacts file or sync and a mail scan normally don't store a rejected company for this person
   either, and never end a rejection. What else a card says is stored as usual, but a title without a company only
   when no company was left out. The result of a file or sync has `rejectedCompanies`, the number of shared companies left
@@ -1506,7 +1509,7 @@ changed, 409 for the conflict. The person's `emailStatus` comes from shared addr
 - A merged company is archived by its merge, and `archived: false` doesn't restore it. `archived` in the answer says how the company is now.
 - An archived company keeps its web domains, so another company can't take them. If the right company needs one, merge the
   archived company into it with `merge_orgs` instead.
-- When a listed and an archived company have the same name, the name means the listed one.
+- When a listed and an archived company have the same name, the name normally means the listed one.
 
 Failed Network Snowball LinkedIn attestations live only in `snowball_candidates`; they are not
 contacts, organizations, identities, employments, or graph edges. The attestation tool writes this
@@ -1542,7 +1545,27 @@ already confirmed can still be checked again, with one look each, for example wh
 and finish the run with `partial: true`; a new run can check them.
 
 The result of a finished run counts both kinds in `snowballCandidates.awaitingVerification`, as
-before, and says in `checkUnfinished` how many of them could not be checked.
+before, and says in `checkUnfinished` how many of them could not be checked. `known` counts people who
+weren't dismissed and whose row in this run isn't promoted, although they are promoted in another run
+or on a contact in use.
+
+Each run that couldn't verify a LinkedIn profile has a row of its own for it, and
+`list_snowball_candidates` lists these rows. To review people, pass `onePerProfile: true`: then there is
+one entry per profile, and `total` counts profiles. With `workflowRunId` it lists the profiles that this
+run found; the entry can be the row of another run, with that run's `workflowRunId`. An entry normally has the
+newest find whose check finished, or the newest one when none did; that of a promoted person has a
+promoted row. Both forms add to each entry:
+
+| Field | Meaning |
+|---|---|
+| `profileStatus` | How the person stands over all runs: `promoted` when one row is, unless there is a row that isn't promoted and the contact is archived or deleted, or a person corrected the address when promoting it (a correction made in 0.2.48 or before isn't noticed in rare cases); otherwise `dismissed` when one row is; otherwise normally `known` when a contact in use has the profile; otherwise `open` |
+| `contactId` | The contact of a `known` or promoted entry, or null. A promoted row names its own contact, also when that one is archived |
+| `otherCandidateIds`, `otherCandidateCount` | The other rows of the profile, at most 20 of them, and how many there are |
+
+With `onePerProfile`, a dismissed entry says in `foundAgainAt` when a run last found the person after
+the last dismissal, or null, and `status: "identity_unverified"` leaves out the `known` ones. An archived contact
+and a LinkedIn account that is no longer in use don't make a person known; a merged contact counts as
+the one it was merged into. A country's address, such as `vn.linkedin.com`, is an entry of its own.
 
 A Snowball run that uses LinkedIn doesn't store a new person who has only an X account. The agent
 names them in `complete_workflow_run` as `result.peopleWithOnlyX`, a list of `{ name, xAccount }`,
@@ -1576,20 +1599,27 @@ outcome and `results[]`, one per distinct id in the order given, each with `cand
 
 | `outcome` | Meaning |
 |---|---|
-| `dismissed` / `reopened` | The row was changed |
-| `unchanged` | It was already dismissed, or already open; nothing was written |
+| `dismissed` / `reopened` | The profile was changed: this row, or a row of another run |
+| `unchanged` | No row of the profile had to change; nothing was written |
 | `already_promoted` | Promoted rows can't be dismissed or reopened; left alone |
 | `not_found` | No candidate has this id |
 
-A dismissed candidate returns to the queue by itself when a later attestation of the same profile in
-the same run fails again.
+An agent that decides about one row decides about the whole person: the rows of other runs with the
+same profile change with it, except promoted ones. `alsoChanged` names those that weren't in the call;
+it is missing when there are none. An entry with a country's address is decided on its own. A dismissed
+person stays dismissed when a later check of the same run fails again or another run can't verify them
+either, until somebody reopens or promotes them. A run that does verify them adds the
+contact. There is no undo for single rows: `reopen` opens the whole person, also when
+somebody else had dismissed them before, so look at `profileStatus` before you dismiss a row that a
+later run wrote.
 
 The dashboard exposes this queue at `/dashboard/quarantine`. **Awaiting** and the sidebar badge count
-only `identity_unverified` rows whose check finished; the others are under **Not checked**
-(`?status=unfinished`). Reviewers can filter the queue, inspect attempt history and source-run
-provenance, open the associated agent thread, dismiss an unverified candidate, reopen a dismissed
-one, or promote a confirmed identity into Contacts and Companies. They can also select many rows:
-dismissing and reopening work for every row that matches the filter, promoting only for up to 100 rows
+only open people with a finished check; the others are under **Not checked** (`?status=unfinished`).
+The page shows one card per LinkedIn profile, with the runs that found it. People whose profile is on
+a contact in use are normally under **Already in contacts** (`?status=known`), unless they were promoted or
+dismissed. Reviewers can filter the queue, inspect attempt history and source-run provenance, open the associated agent thread, dismiss an unverified candidate, reopen a dismissed
+one, or promote a confirmed identity into Contacts and Companies. They can also select many cards:
+dismissing and reopening work for every card that matches the filter, promoting only for up to 100
 ticked one by one. Promoted candidates are immutable
 from quarantine because their canonical contact and organization lifecycle is managed by the CRM
 surfaces.

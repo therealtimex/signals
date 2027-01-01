@@ -36,6 +36,7 @@ import {
   countSnowballCandidateFailureReasons,
   getSnowballCandidateStats,
   listSnowballCandidates,
+  listSnowballCards,
   markMatchingSnowballCandidatesPromoted,
   recordSnowballCandidateFailure,
   SnowballCandidateTransitionError,
@@ -164,6 +165,7 @@ describe("Snowball candidate quarantine", () => {
       checkUnfinished: 0,
       promoted: 0,
       dismissed: 0,
+      known: 0,
     });
   });
 
@@ -188,10 +190,10 @@ describe("Snowball candidate quarantine", () => {
       message: "Name did not match",
     });
 
-    expect(listSnowballCandidates({ search: "robotics" }).data).toMatchObject([
+    expect(listSnowballCards({ search: "robotics" }).data).toMatchObject([
       { proposedName: "Jane Doe" },
     ]);
-    expect(listSnowballCandidates({ failureReason: "profile_name_mismatch" }).data).toMatchObject([
+    expect(listSnowballCards({ failureReason: "profile_name_mismatch" }).data).toMatchObject([
       { proposedName: "John Smith" },
     ]);
     expect(countSnowballCandidateFailureReasons()).toEqual([
@@ -220,6 +222,7 @@ describe("Snowball candidate quarantine", () => {
       unfinished: 0,
       promoted: 0,
       dismissed: 1,
+      known: 0,
     });
     expect(updateSnowballCandidateReviewStatus(candidate.id, "identity_unverified", 300))
       .toMatchObject({ status: "identity_unverified", updatedAt: 300 });

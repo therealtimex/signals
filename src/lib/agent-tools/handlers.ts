@@ -269,15 +269,19 @@ import { X_ONLY_PEOPLE_RESULT_KEY, type XOnlyPerson } from "@/lib/workflows/snow
 import { PEOPLE_WITH_ONLY_X_RESULT_KEY, splitXOnlyPeople } from "@/lib/workflows/snowball-x-only-record";
 import {
   listSnowballCandidates,
+  listSnowballCards,
   markMatchingSnowballCandidatesPromoted,
   recordSnowballCandidateFailure,
   recordUnopenedSnowballCandidate,
   summarizeSnowballCandidates,
+  type SnowballCandidateView,
+  type SnowballCardView,
 } from "@/lib/workflows/snowball-candidates";
 import {
   reviewSnowballCandidates,
   type SnowballCandidateReviewOutcome,
 } from "@/lib/workflows/snowball-candidate-bulk";
+import { readSnowballCardsOf } from "@/lib/workflows/snowball-candidate-cards";
 import {
   isNetworkSnowballTemplateConfig,
 } from "@/lib/workflows/network-snowball";
@@ -673,10 +677,37 @@ export async function handleAttestSnowballLinkedInIdentity(
   }
 }
 
+/** One per run that found the profile, so a page of 100 rows stays readable after many runs. */
+const MAX_OTHER_CANDIDATE_IDS = 20;
+
 export async function handleListSnowballCandidates(
   input: z.infer<typeof listSnowballCandidatesSchema>,
 ) {
-  return listSnowballCandidates(input);
+  const { onePerProfile, ...filter } = input;
+  const { data, total } = onePerProfile ? listSnowballCards(filter) : listSnowballCandidates(filter);
+  const cards = readSnowballCardsOf(data.map(({ id }) => id));
+  return {
+    total,
+    data: data.map((candidate) => {
+      const card = cards.get(candidate.id)!;
+      const others = card.rows.flatMap(({ id }) => id === candidate.id ? [] : [id]);
+      const row: Partial<SnowballCardView> & SnowballCandidateView = { ...candidate };
+      // These are for the page. The fields below say the same for a row and for a card.
+      delete row.version;
+      delete row.foundInRuns;
+      delete row.knownContact;
+      return {
+        ...row,
+        profileStatus: card.status,
+        // A promoted row names its own contact, also when the profile is somebody else's.
+        contactId: candidate.status === "promoted"
+          ? candidate.promotedContactId
+          : card.contact?.id ?? (card.status === "promoted" ? card.shown.promotedContactId : null),
+        otherCandidateIds: others.slice(0, MAX_OTHER_CANDIDATE_IDS),
+        otherCandidateCount: others.length,
+      };
+    }),
+  };
 }
 
 export async function handleUpdateSnowballCandidates(
@@ -3255,12 +3286,14 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
         discovered:
           cohort.contactIds.length +
           snowballCandidateSummary.awaitingVerification +
-          snowballCandidateSummary.dismissed,
+          snowballCandidateSummary.dismissed +
+          snowballCandidateSummary.known,
         committed: cohort.contactIds.length,
         awaitingVerification: snowballCandidateSummary.awaitingVerification,
         checkUnfinished: snowballCandidateSummary.checkUnfinished,
         promotedFromQuarantine: snowballCandidateSummary.promoted,
         dismissed: snowballCandidateSummary.dismissed,
+        known: snowballCandidateSummary.known,
       }
     : null;
   if (snowballCandidateOutcome) {

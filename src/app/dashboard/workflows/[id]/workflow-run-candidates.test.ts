@@ -2,9 +2,12 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { WorkflowRunCandidates } from "./workflow-run-candidates";
-import type { SnowballCandidateView } from "@/lib/workflows/snowball-candidates";
+import type { SnowballRunCandidate } from "@/lib/workflows/snowball-candidates";
 
-const candidate: SnowballCandidateView = {
+const open = { status: "open", checkFinished: true, contact: null } as const;
+
+const candidate: SnowballRunCandidate = {
+  person: open,
   id: "candidate-1",
   workflowRunId: "run-1",
   templateId: "template-1",
@@ -55,6 +58,7 @@ describe("WorkflowRunCandidates", () => {
       id: "candidate-2",
       failureReason: "profile_unavailable",
       checkFinished: false,
+      person: { ...open, checkFinished: false },
     };
     const both = renderToStaticMarkup(
       createElement(WorkflowRunCandidates, { candidates: [candidate, unchecked] }),
@@ -78,6 +82,7 @@ describe("WorkflowRunCandidates", () => {
           id: `candidate-${index}`,
           failureReason,
           checkFinished: false,
+          person: { ...open, checkFinished: false },
         })),
       }),
     );
@@ -87,6 +92,18 @@ describe("WorkflowRunCandidates", () => {
     expect(render(...burst, "check_paused"))
       .toContain("Signals paused the LinkedIn checks of this run");
     expect(render("check_paused")).toContain("Not opened, the checks were paused");
+  });
+
+  it("says how a person stands who was decided elsewhere or is in contacts (#919)", () => {
+    const render = (status: SnowballRunCandidate["person"]["status"]) => renderToStaticMarkup(
+      createElement(WorkflowRunCandidates, { candidates: [{ ...candidate, person: { ...open, status } }] }),
+    );
+    for (const [status, label] of [
+      ["promoted", "Promoted"], ["dismissed", "Dismissed"], ["known", "Already in contacts"],
+    ] as const) {
+      expect(render(status)).toContain(label);
+      expect(render(status)).toContain("0 awaiting verification");
+    }
   });
 
   it("stays hidden for runs without candidates", () => {

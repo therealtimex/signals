@@ -11,6 +11,7 @@ import {
   getSnowballCandidate,
   getSnowballCandidateStats,
   listSnowballCandidates,
+  listSnowballCards,
   recordSnowballCandidateFailure,
   summarizeSnowballCandidates,
   updateSnowballCandidateReviewStatus,
@@ -77,7 +78,7 @@ describe("candidates whose check could not finish", () => {
   it("sorts every reason the same way in the database, in the answers and in the counts", async () => {
     for (const [index, reason] of REASONS.entries()) quarantine(`p${index}`, reason);
     const reasonsOf = (checkFinished: boolean) =>
-      listSnowballCandidates({ checkFinished, pageSize: 100 }).data
+      listSnowballCards({ checkFinished, pageSize: 100 }).data
         .map(({ failureReason }) => failureReason).sort();
     const unfinished = REASONS.filter(isUnfinishedCheckReason).sort();
     const forPerson = REASONS.filter((reason) => !isUnfinishedCheckReason(reason)).sort();
@@ -95,6 +96,7 @@ describe("candidates whose check could not finish", () => {
       unfinished: unfinished.length,
       promoted: 0,
       dismissed: 0,
+      known: 0,
     });
     expect(summarizeSnowballCandidates(runId)).toMatchObject({
       awaitingVerification: REASONS.length,

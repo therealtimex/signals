@@ -330,7 +330,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   list_snowball_candidates: {
     name: "list_snowball_candidates",
     description:
-      "List quarantined Network Snowball contact/company candidates. identity_unverified rows are discovery leads that failed the server identity gate and are excluded from canonical contacts, organizations, graph edges, scoring, and outbound messaging until a later attestation Auto-commit or a human quarantine promote writes them. checkFinished is false when the check could not finish (LinkedIn unavailable, not signed in, browser gone, checks paused): the last check of such a row says nothing about the person, and it needs another check, not a decision.",
+      "List quarantined Network Snowball contact/company candidates. identity_unverified rows are discovery leads that failed the server identity gate and are excluded from canonical contacts, organizations, graph edges, scoring, and outbound messaging until a later attestation Auto-commit or a human quarantine promote writes them. checkFinished is false when the check could not finish (LinkedIn unavailable, not signed in, browser gone, checks paused): the last check of such a row says nothing about the person, and it needs another check, not a decision. Each run that couldn't verify a LinkedIn profile has a row of its own for it; to review people, pass onePerProfile: true, which gives one entry per profile. profileStatus says how the person stands over all runs: open, promoted, dismissed, or known (undecided, but a contact in use has the profile; contactId names it). otherCandidateIds has up to 20 other rows of the profile, otherCandidateCount all of them.",
     category: "contacts",
     schema: listSnowballCandidatesSchema,
     parameters: zodToParameters(listSnowballCandidatesSchema),
@@ -339,7 +339,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
   update_snowball_candidates: {
     name: "update_snowball_candidates",
     description:
-      "Dismiss or reopen quarantined Network Snowball candidates by id, 1 to 100 per call. Returns one result per distinct id, in order: dismissed, reopened, unchanged (already in that state), already_promoted (left alone) or not_found, plus counts per outcome. Dismissing is reversible with reopen and never creates or removes a contact. Promotion is not available here: a person decides it on the dashboard's Quarantine page.",
+      "Dismiss or reopen quarantined Network Snowball candidates by id, 1 to 100 per call. Returns one result per distinct id, in order: dismissed, reopened, unchanged (already in that state), already_promoted (left alone) or not_found, plus counts per outcome. A decision about one row counts for the whole person: the rows of other runs with the same LinkedIn profile change with it, except promoted ones, and alsoChanged names those that weren't in the call. A dismissed person stays dismissed when a later run can't verify them either. reopen opens the whole person, also when somebody else had dismissed them before. Dismissing is reversible with reopen and never creates or removes a contact. Promotion is not available here: a person decides it on the dashboard's Quarantine page.",
     category: "contacts",
     schema: updateSnowballCandidatesSchema,
     parameters: zodToParameters(updateSnowballCandidatesSchema),

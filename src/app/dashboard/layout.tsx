@@ -4,6 +4,7 @@ import { DashboardHeader } from "@/components/dashboard-header";
 import { LateNotices } from "@/components/late-notices";
 import { PersonalityOnboardingDialog } from "@/components/personality-onboarding-dialog";
 import { getSnowballCandidateStats } from "@/lib/workflows/snowball-candidates";
+import { readCardsOnce } from "./snowball-cards";
 
 // Dashboard pages read SQLite at request time — skip static prerender during `next build`.
 export const dynamic = "force-dynamic";
@@ -13,7 +14,7 @@ export default function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const { identity_unverified: open, unfinished } = getSnowballCandidateStats();
+  const { identity_unverified: open, unfinished } = getSnowballCandidateStats(readCardsOnce());
   return (
     <SidebarProvider>
       <AppSidebar quarantineCount={open - unfinished} />

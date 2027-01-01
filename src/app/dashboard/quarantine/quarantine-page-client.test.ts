@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CandidateCard, QuarantinePageClient } from "./quarantine-page-client";
 import {
   buildQuarantineFilterParams,
+  checkAgainHint,
   failureReasonFilterParam,
   failureReasonLabel,
   formatCandidateTimestamp,
@@ -48,6 +49,9 @@ const candidate: QuarantineCandidateItem = {
   createdAt: 100,
   updatedAt: 200,
   version: "identity_unverified:200:2",
+  knownContact: null,
+  foundAgainAt: null,
+  foundInRuns: [{ workflowRunId: "run-1", at: 200 }],
   promotion: { blocker: null, profileKey: "linkedin.com/in/jane-doe", contact: null, closes: [] },
   runStatus: "completed",
   agentThread: { state: "none", threadPath: null },
@@ -185,10 +189,11 @@ describe("selecting candidates", () => {
       total: 60,
       page: 1,
       pageSize: 25,
-      stats: { identity_unverified: 60, unfinished: 0, promoted: 0, dismissed: 0 },
+      stats: { identity_unverified: 60, unfinished: 0, promoted: 0, dismissed: 0, known: 0 },
       selectableTotal: 60,
       reasonCounts: [{ reason: "profile_corroboration_missing", count: 60 }],
       uncheckedMatches: 0,
+      knownMatches: 0,
       currentStatus: "identity_unverified",
       ...overrides,
     }));
@@ -230,11 +235,11 @@ describe("selecting candidates", () => {
   });
 
   it("counts what a person can decide apart from what could not be checked", async () => {
-    const stats = { identity_unverified: 60, unfinished: 53, promoted: 2, dismissed: 1 };
+    const stats = { identity_unverified: 60, unfinished: 53, promoted: 2, dismissed: 1, known: 4 };
     await render({ stats });
     const tabs = [...container.querySelectorAll('[aria-label="Candidate status filters"] button')]
       .map((tab) => tab.textContent);
-    expect(tabs).toEqual(["Awaiting7", "Not checked53", "Promoted2", "Dismissed1", "All63"]);
+    expect(tabs).toEqual(["Awaiting7", "Not checked53", "Promoted2", "Dismissed1", "Already in contacts4", "All67"]);
     expect(container.textContent).toContain("7 awaiting verification");
     expect(container.textContent).not.toContain("could not finish");
     await click("button", "Not checked53");
@@ -253,11 +258,53 @@ describe("selecting candidates", () => {
     expect(container.textContent).toContain("Signals paused the checks of their run");
   });
 
+  it("leads from the open lists to the people who are in contacts already (#919)", async () => {
+    const stats = { identity_unverified: 3, unfinished: 1, promoted: 0, dismissed: 0, known: 2 };
+    const link = () => container.querySelector('[role="note"] a[href="/dashboard/quarantine?status=known"]');
+    for (const currentStatus of ["identity_unverified", "unfinished"] as const) {
+      await render({ stats, knownMatches: 2, currentStatus });
+      expect(link()?.parentElement?.textContent)
+        .toBe("2 people who were found are already in your contacts, so there is nothing to decide. Show these people");
+    }
+    await render({ stats, knownMatches: 2, currentStatus: "dismissed" });
+    expect(link()).toBeNull();
+    await render({ stats, knownMatches: 0 });
+    expect(link()).toBeNull();
+    // Under other filters it counts what matches them and keeps them.
+    await render({ stats, knownMatches: 1, currentStatus: "unfinished", currentSearch: "Ann", currentWorkflowRunId: "run-1" });
+    const filtered = container.querySelector<HTMLAnchorElement>('[role="note"] a[href*="status=known"]')!;
+    expect(filtered.textContent).toBe("Show this person");
+    expect(Object.fromEntries(new URL(filtered.href, "http://signals.local").searchParams))
+      .toEqual({ status: "known", search: "Ann", workflowRunId: "run-1" });
+    await render({
+      stats,
+      currentStatus: "known",
+      candidates: [row("a", {
+        knownContact: { id: "c-1", name: "Known Person" },
+        checkFinished: false,
+        foundInRuns: [{ workflowRunId: "run-2", at: 300 }, { workflowRunId: "run-1", at: 200 }],
+      })],
+    });
+    const card = container.querySelector('[data-testid="quarantine-candidate-a"]')!;
+    expect(card.querySelector('a[href="/dashboard/contacts/c-1"]')?.textContent).toBe("Known Person");
+    expect(card.textContent).toContain("Already in contacts");
+    expect(card.textContent).toContain("Found in 2 runs");
+    // The same row on nobody's contact needs another check, and one run is nothing to mention.
+    const hint = checkAgainHint(row("b").failureReason);
+    expect(card.textContent).not.toContain(hint);
+    await render({ stats, currentStatus: "unfinished", candidates: [row("b", { checkFinished: false })] });
+    const open = container.querySelector('[data-testid="quarantine-candidate-b"]')!;
+    expect(open.textContent).toContain(hint);
+    expect(open.textContent).not.toContain("Found in");
+    await render({ stats, currentStatus: "dismissed", candidates: [row("a", { status: "dismissed", foundAgainAt: 1_800_000_000 })] });
+    expect(container.textContent).toContain("Found again after the dismissal: 2027-01-15 08:00 UTC");
+  });
+
   it("doesn't call the quarantine clear while candidates still need a check", async () => {
     const empty = { candidates: [], total: 0, selectableTotal: 0, reasonCounts: [] };
     await render({
       ...empty,
-      stats: { identity_unverified: 1, unfinished: 1, promoted: 0, dismissed: 0 },
+      stats: { identity_unverified: 1, unfinished: 1, promoted: 0, dismissed: 0, known: 0 },
       uncheckedMatches: 1,
     });
     expect(container.textContent).toContain("Nothing awaits your decision");
@@ -265,7 +312,7 @@ describe("selecting candidates", () => {
     expect(container.querySelector('a[href="/dashboard/quarantine?status=unfinished"]')).not.toBeNull();
     await render({
       ...empty,
-      stats: { identity_unverified: 0, unfinished: 0, promoted: 0, dismissed: 0 },
+      stats: { identity_unverified: 0, unfinished: 0, promoted: 0, dismissed: 0, known: 0 },
     });
     expect(container.textContent).toContain("Quarantine is clear");
   });
@@ -492,13 +539,13 @@ describe("selecting candidates", () => {
     }] });
     const { rows } = await confirmation([row("a", { promotion: ready("a", { closes: others }) })]);
     expect(rows[0]).toContain(
-      "This also promotes 6 other open candidates with the same LinkedIn profile: Other 0, Other 1, Other 2, Other 3, Other 4 and 1 more.",
+      "This also promotes 6 other candidates with the same LinkedIn profile: Other 0, Other 1, Other 2, Other 3, Other 4 and 1 more.",
     );
     await act(async () => byName("alertdialog", /^Promote/)
       .querySelector<HTMLElement>('[role="checkbox"]')!.click());
     await click("button", "Promote 1 candidate");
     expect(region("Result of the last bulk action").textContent).toContain(
-      "Person a: promoted, and with it 1 other open candidate with the same LinkedIn profile: Other 0",
+      "Person a: promoted, and with it 1 other candidate with the same LinkedIn profile: Other 0",
     );
   });
 

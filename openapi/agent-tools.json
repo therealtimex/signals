@@ -573,6 +573,10 @@
                               "dismissed"
                             ]
                           },
+                          "onePerProfile": {
+                            "type": "boolean",
+                            "description": "true: one entry per LinkedIn profile, whichever runs found it, with the status of the person. Use it to review people. Without it, one row per run and profile."
+                          },
                           "page": {
                             "type": "integer"
                           },
@@ -603,7 +607,7 @@
                               "dismiss",
                               "reopen"
                             ],
-                            "description": "dismiss takes identity_unverified candidates out of the review queue; reopen puts dismissed ones back."
+                            "description": "dismiss takes identity_unverified candidates out of the review queue; reopen puts dismissed ones back. Both count for the whole LinkedIn profile, also for the rows of other runs."
                           },
                           "candidateIds": {
                             "type": "array",

@@ -4,22 +4,23 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { failureReasonLabel } from "@/app/dashboard/quarantine/quarantine-utils";
-import type { SnowballCandidateView } from "@/lib/workflows/snowball-candidates";
+import type { SnowballRunCandidate } from "@/lib/workflows/snowball-candidates";
 import { countOpenCandidates } from "@/lib/workflows/snowball-check-reasons";
 
-function statusLabel({ status, checkFinished }: SnowballCandidateView): string {
+function statusLabel({ status, checkFinished }: SnowballRunCandidate["person"]): string {
   if (status === "promoted") return "Promoted";
   if (status === "dismissed") return "Dismissed";
+  if (status === "known") return "Already in contacts";
   return checkFinished ? "Needs verification" : "Not checked";
 }
 
 export function WorkflowRunCandidates({
   candidates,
 }: {
-  candidates: SnowballCandidateView[];
+  candidates: SnowballRunCandidate[];
 }) {
   if (candidates.length === 0) return null;
-  const { awaiting, unfinished } = countOpenCandidates(candidates);
+  const { awaiting, unfinished } = countOpenCandidates(candidates.map(({ person }) => person));
   const checksPaused = candidates.some(({ failureReason }) => failureReason === "check_paused");
   const queue = awaiting === 0 && unfinished > 0 ? "&status=unfinished" : "";
 
@@ -54,11 +55,11 @@ export function WorkflowRunCandidates({
 
       <Card className="divide-y">
         {candidates.map((candidate) => {
-          const promoted = candidate.status === "promoted";
+          const settled = candidate.person.status === "promoted" || candidate.person.status === "known";
           return (
             <article key={candidate.id} className="flex gap-3 p-4">
               <div className="mt-0.5 rounded-md bg-muted p-2">
-                {promoted ? (
+                {settled ? (
                   <CheckCircle2 className="h-4 w-4 text-green-600" />
                 ) : (
                   <ShieldAlert className="h-4 w-4 text-amber-600" />
@@ -67,8 +68,8 @@ export function WorkflowRunCandidates({
               <div className="min-w-0 flex-1 space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="font-medium">{candidate.proposedName}</p>
-                  <Badge variant={promoted ? "secondary" : "outline"}>
-                    {statusLabel(candidate)}
+                  <Badge variant={settled ? "secondary" : "outline"}>
+                    {statusLabel(candidate.person)}
                   </Badge>
                 </div>
                 {(candidate.proposedTitle || candidate.proposedCompany) && (
