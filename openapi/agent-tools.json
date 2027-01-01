@@ -136,7 +136,8 @@
                         "type": "object",
                         "properties": {
                           "search": {
-                            "type": "string"
+                            "type": "string",
+                            "description": "Part of a name, an email address, an account (handle, user ID, displayed name or headline), a job title or the name of a current company; private addresses and jobs only with includeLocalOnly. Upper and lower case and accents normally don't count (\"nguyen\" finds \"Nguyễn\", and the other way round), nor do spaces outside. %, _ and \\ are ordinary characters. Only spaces: no filter. Compare the names before you use a row."
                           },
                           "email": {
                             "type": "string",
@@ -4407,7 +4408,8 @@
                         "type": "object",
                         "properties": {
                           "search": {
-                            "type": "string"
+                            "type": "string",
+                            "description": "Part of the company's name or primary domain. Upper and lower case and accents normally don't count (\"nguyen\" finds \"Nguyễn\", and the other way round), nor do spaces outside. %, _ and \\ are ordinary characters. Only spaces: no filter. Compare the names before you use a row."
                           },
                           "page": {
                             "type": "integer"
@@ -6010,7 +6012,7 @@
                           },
                           "search": {
                             "type": "string",
-                            "description": "Case-insensitive substring of the niche name or slug, e.g. \"fintech\" or \"event-2026\"."
+                            "description": "Part of the niche's name or slug, e.g. fintech or event-2026. Upper and lower case and accents normally don't count (\"nguyen\" finds \"Nguyễn\", and the other way round), nor do spaces outside. %, _ and \\ are ordinary characters. Only spaces: no filter. Compare the names before you use a row."
                           },
                           "status": {
                             "type": "string",
@@ -6415,7 +6417,7 @@
                           },
                           "search": {
                             "type": "string",
-                            "description": "Case-insensitive substring of the event name or venue."
+                            "description": "Part of the event's name or venue. Upper and lower case and accents normally don't count (\"nguyen\" finds \"Nguyễn\", and the other way round), nor do spaces outside. %, _ and \\ are ordinary characters. Only spaces: no filter. Compare the names before you use a row."
                           },
                           "phase": {
                             "type": "string",
@@ -6569,7 +6571,8 @@
                         "type": "object",
                         "properties": {
                           "search": {
-                            "type": "string"
+                            "type": "string",
+                            "description": "Part of the launch's name. Upper and lower case and accents normally don't count (\"nguyen\" finds \"Nguyễn\", and the other way round), nor do spaces outside. %, _ and \\ are ordinary characters. Only spaces: no filter. Compare the names before you use a row."
                           },
                           "status": {
                             "type": "string",

@@ -454,7 +454,7 @@ describe("the companies, gaps and counts of a niche (#748)", () => {
     createOrg({ name: "Acme" });
     const prepare = vi.spyOn(sqlite, "prepare");
     await people({ nicheId, tags: ["tea"] });
-    await companies({ search: "Acme" });
+    await companies({ followed: false });
     const lists = prepare.mock.calls.map(([text]) => text).filter((text) => / limit \?/.test(text));
     prepare.mockRestore();
     expect(lists.filter((text) => /not exists|trim\(coalesce/i.test(text))).toEqual([]);

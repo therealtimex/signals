@@ -1,4 +1,4 @@
-import { and, count, desc, eq, like, SQL } from "drizzle-orm";
+import { and, count, desc, eq, SQL } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import { assertPlatform } from "@/lib/db/platforms";
@@ -6,6 +6,7 @@ import { AgentToolError } from "@/lib/agent-tools/types";
 import { launches, variants } from "@/lib/db/schema";
 import { getNeighbors } from "@/lib/db/queries/graph";
 import { listVariantsByLaunchId } from "@/lib/db/queries/variants";
+import { hasNeedle, searchConditions } from "@/lib/db/search-fold";
 import type { Launch, PaginatedResult } from "@/lib/db/types";
 import { withoutEvidenceKey } from "@/lib/writing/evidence-approval";
 import { mergeLaunchMetadata } from "@/lib/writing/launch-writing";
@@ -57,9 +58,7 @@ export function listLaunches(opts?: {
   if (opts?.status) {
     conditions.push(eq(launches.status, opts.status));
   }
-  if (opts?.search) {
-    conditions.push(like(launches.name, `%${opts.search}%`));
-  }
+  conditions.push(...searchConditions(opts?.search, (needle) => hasNeedle(needle, launches.name)));
 
   const where = conditions.length ? and(...conditions) : undefined;
   const total = db.select({ value: count() }).from(launches).where(where).get()?.value ?? 0;

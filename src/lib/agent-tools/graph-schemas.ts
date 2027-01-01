@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { namedWhenDropped } from "@/lib/agent-tools/ignored-keys";
 import { privateFlag } from "@/lib/agent-tools/private-data";
-import { tagFilter } from "@/lib/agent-tools/schemas";
+import { listSearch, tagFilter } from "@/lib/agent-tools/schemas";
 import { ORG_GAPS } from "@/lib/db/missing-values";
 import { PLATFORMS } from "@/lib/db/platforms";
 import { NICHE_LINKS } from "@/lib/niches/links";
@@ -38,7 +38,7 @@ const graphNodeType = z.enum([
 export const NODE_TYPES = graphNodeType.options;
 
 export const queryOrgsSchema = z.object({
-  search: z.string().optional(),
+  search: listSearch("the company's name or primary domain"),
   page: z.number().int().positive().optional(),
   pageSize: z.number().int().positive().max(100).optional(),
   includeLocalOnly: z.boolean().optional(),
@@ -348,10 +348,7 @@ export const queryNichesSchema = z.object({
     .min(1)
     .optional()
     .describe("Exact niche ID. Returns that niche or nothing, e.g. to check a niche exists before attaching members."),
-  search: z
-    .string()
-    .optional()
-    .describe("Case-insensitive substring of the niche name or slug, e.g. \"fintech\" or \"event-2026\"."),
+  search: listSearch("the niche's name or slug, e.g. fintech or event-2026"),
   status: z.enum(["candidate", "active", "merged", "archived"]).optional(),
   page: z.number().int().positive().optional(),
   pageSize: z.number().int().positive().max(100).optional(),
@@ -409,7 +406,7 @@ export const upsertEventSchema = z.object({
 
 export const queryEventsSchema = z.object({
   id: z.string().min(1).optional().describe("Exact event ID. Returns that event or nothing, e.g. to check an event exists."),
-  search: z.string().optional().describe("Case-insensitive substring of the event name or venue."),
+  search: listSearch("the event's name or venue"),
   phase: eventPhase.optional().describe(
     "unscheduled = no startsAt; upcoming = before startsAt; live = from startsAt until endsAt (or 24 h); past = after.",
   ),
@@ -442,7 +439,7 @@ export const deleteEventSchema = z.object({
 }).strict();
 
 export const queryLaunchesSchema = z.object({
-  search: z.string().optional(),
+  search: listSearch("the launch's name"),
   status: z
     .enum(["draft", "generating", "simulating", "ready", "live", "completed", "archived"])
     .optional(),

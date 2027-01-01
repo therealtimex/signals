@@ -217,6 +217,8 @@ describe("buildNetworkSnowballBriefSection", () => {
     expect(brief).toContain("https://x.com/acme/status/987");
     expect(brief).toContain("Hop 0 graph anchors");
     expect(brief).toContain("Hop 0 Seed Ingestion");
+    // query_orgs lists partial hits, too (#932).
+    expect(brief).toContain("compare the whole name before you reuse one. If none exists, create_org");
     expect(brief).toContain("create_org");
     expect(brief).toContain("hop0OrgId");
     expect(brief).toContain("PR Newswire");

@@ -1,4 +1,4 @@
-import { and, asc, eq, like, desc, count, or, isNotNull, isNull, sql, SQL } from "drizzle-orm";
+import { and, asc, eq, desc, count, or, isNotNull, isNull, sql, SQL } from "drizzle-orm";
 import { worksAtLinkedSql } from "@/lib/db/works-at-current";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
@@ -6,6 +6,7 @@ import { carriesNoTagOf, carriesTag, isTag, orgLacks, orgTagsSql, storedTag, typ
 import { isListedOrg } from "@/lib/db/org-list-visibility";
 import { prepareOnce } from "@/lib/db/prepare-once";
 import { contacts, graphEdges, orgDomains, orgs } from "@/lib/db/schema";
+import { exactNameFirst, hasNeedle, searchConditions } from "@/lib/db/search-fold";
 import { normalizeOrgName, orgDedupeKey } from "@/lib/db/backfills/org-names";
 import { restoreOrgInUse } from "@/lib/orgs/archive";
 import { readOrgArchive } from "@/lib/orgs/archive-state";
@@ -156,10 +157,7 @@ export function listOrgs(opts?: {
 
   conditions.push(isListedOrg(opts?.includeArchived));
 
-  if (opts?.search) {
-    const term = `%${opts.search}%`;
-    conditions.push(or(like(orgs.name, term), like(orgs.domain, term))!);
-  }
+  conditions.push(...searchConditions(opts?.search, (needle) => hasNeedle(needle, orgs.name, orgs.domain)));
   if (opts?.stage) conditions.push(eq(orgs.accountStage, opts.stage));
   if (opts?.owner) conditions.push(eq(orgs.ownerContactId, opts.owner));
   if (opts?.followed === true) conditions.push(isNotNull(orgs.followedAt));
@@ -194,9 +192,10 @@ export function listOrgs(opts?: {
   const orderBy = (() => {
     if (opts?.sort === "name") return [asc(orgs.name)];
     if (opts?.sort === "people") return [desc(linkedCount), desc(orgs.updatedAt)];
+    const byDate = [...exactNameFirst(opts?.search, orgs.name), desc(orgs.updatedAt)];
     // The ID makes these lists come in one order on every page.
-    if (opts?.ids || opts?.missing || opts?.tags || opts?.excludeTags) return [desc(orgs.updatedAt), asc(orgs.id)];
-    return [desc(orgs.updatedAt)];
+    if (opts?.ids || opts?.missing || opts?.tags || opts?.excludeTags) byDate.push(asc(orgs.id));
+    return byDate;
   })();
 
   const data = db

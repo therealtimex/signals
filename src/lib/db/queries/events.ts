@@ -15,7 +15,7 @@ import {
   type EVENT_PROVIDERS,
   type EVENT_STATUSES,
 } from "@/lib/db/schema";
-import { foldSearchNeedle, SEARCH_FOLD_SQL_FUNCTION } from "@/lib/db/search-fold";
+import { hasNeedle, searchConditions } from "@/lib/db/search-fold";
 import { pageOffset } from "@/lib/pagination";
 
 /**
@@ -224,11 +224,6 @@ export function summarizeEvent(
   return { ...event, phase: eventPhase(event, now), ...summary };
 }
 
-/** Escape `\`, `%` and `_` so a literal can sit inside a `LIKE … ESCAPE '\'` pattern. */
-function escapeLikePattern(value: string): string {
-  return value.replace(/[\\%_]/g, (char) => `\\${char}`);
-}
-
 export type ListEventsOptions = {
   id?: string;
   search?: string;
@@ -253,24 +248,7 @@ export function listEvents(opts: ListEventsOptions = {}): { data: EventSummary[]
   if (opts.provider) conditions.push(eq(events.provider, opts.provider));
   if (opts.status) conditions.push(eq(events.status, opts.status));
   if (opts.phase) conditions.push(phaseCondition(opts.phase, now));
-  const search = opts.search?.trim();
-  if (search) {
-    // Folded on both sides like the niche search (`foldForSearch`), since SQLite's LIKE folds only
-    // ASCII. A search that folds to blank (only ʻokina) matches nothing, not every event.
-    const needle = foldSearchNeedle(search);
-    if (needle === null) {
-      conditions.push(sql`0`);
-    } else {
-      const pattern = `%${escapeLikePattern(needle)}%`;
-      const fold = sql.raw(SEARCH_FOLD_SQL_FUNCTION);
-      conditions.push(
-        or(
-          sql`${fold}(${events.name}) LIKE ${pattern} ESCAPE '\\'`,
-          sql`${fold}(${events.venue}) LIKE ${pattern} ESCAPE '\\'`,
-        )!,
-      );
-    }
-  }
+  conditions.push(...searchConditions(opts.search, (needle) => hasNeedle(needle, events.name, events.venue)));
 
   const where = conditions.length ? and(...conditions) : undefined;
   const total = db.select({ value: sql<number>`COUNT(*)` }).from(events).where(where).get()?.value ?? 0;
