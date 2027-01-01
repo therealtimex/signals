@@ -822,4 +822,62 @@ describe("the form for editing a company while others store something for it (#9
     await press("Save changes");
     expect([dialog(), stored().tags]).toEqual([null, tags.slice(1)]);
   });
+
+  it("stores the tags of two forms that are more than 50 together", async () => {
+    const list = (word: string, count: number) => Array.from({ length: count }, (_one, at) => `${word} ${at}`);
+    agent({ tags: list("old", 40) });
+    await open();
+    agent({ tags: [...list("old", 40), ...list("other", 10)] });
+    await type("tags", [...list("old", 40), ...list("mine", 10)].join(", "));
+    await press("Save changes");
+    expect([dialog(), stored().tags.length]).toEqual([null, 60]);
+  });
+
+  it("the notice of a save without an answer goes when its own fields are stored later, not with others", async () => {
+    await open();
+    await type("industry", "Film");
+    const fail = await saveHeld(false);
+    await press("Cancel");
+    await fail();
+    // The page that is read again has nothing more of that save.
+    await open();
+    await type("description", "Films and series");
+    await press("Save changes");
+    expect([stored().description, notice()]).toEqual(["Films and series", expect.stringContaining(SAYS)]);
+    await press("Edit");
+    await type("industry", "Film");
+    await press("Save changes");
+    expect([stored().industry, notice()]).toEqual(["Film", undefined]);
+  });
+
+  it("reads the page again after the refusal for a merged company", async () => {
+    await open();
+    mergeOrgs({ primaryOrgId: createOrg({ name: "Alder Group" }).id, secondaryOrgIds: [id], options: { force: true } });
+    await type("industry", "Film");
+    await press("Save changes");
+    expect(router.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("ends the question about a field when the next save gets no answer, and the message while it saves", async () => {
+    await open();
+    agent({ industry: "Cinema" });
+    await type("industry", "Film");
+    await press("Save changes");
+    expect([noteOf("industry"), alert()]).toEqual([expect.stringContaining("Cinema"), expect.stringContaining("Nothing was saved")]);
+    const fail = await saveHeld(false);
+    expect(alert()).toBeUndefined();
+    await fail();
+    expect([noteOf("industry"), alert()]).toEqual([undefined, expect.stringContaining(SAYS)]);
+  });
+
+  it("puts back two fields that were both taken back after a save without an answer", async () => {
+    await open();
+    await type("industry", "Film");
+    await type("location", "Oslo");
+    await saveUnanswered();
+    await type("industry", "");
+    await type("location", "");
+    await press("Save changes");
+    expect([dialog(), stored().industry, stored().location]).toEqual([null, null, null]);
+  });
 });
