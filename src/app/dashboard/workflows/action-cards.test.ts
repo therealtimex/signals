@@ -625,4 +625,25 @@ describe("file imports on the Automation page", () => {
     expect(toast()).not.toBeNull();
     expect(toast()).not.toBe(first);
   });
+
+  it("keeps a message that names lines of the file until the user closes it, and no other", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    try {
+      const wait = (ms: number) => act(async () => { vi.advanceTimersByTime(ms); });
+      await chooseFile("Import Connections Export", new File([`${LINKEDIN_CSV}\n,,,,Sample Works,,03 Jan 2020`], "Connections.csv"));
+      await runImport();
+      await wait(600_000);
+      expect(toast()?.textContent).toContain("Rows left out because they have no name: 1 (line 4).");
+      await click(container.querySelector('button[aria-label="Dismiss"]')!);
+      expect(toast()).toBeNull();
+
+      await chooseFile("Import Connections Export", new File([LINKEDIN_CSV], "Connections.csv"));
+      await runImport();
+      expect(toast()).not.toBeNull();
+      await wait(10_000);
+      expect(toast()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -58,6 +58,8 @@ export interface ImportSuccess {
   addedWithKnownAddress?: number;
   /** Companies that weren't stored, because they were rejected for the contact. */
   rejectedCompanies?: number;
+  /** LinkedIn: the lines of the file with a row that was left out because it has no name. */
+  linesWithoutName?: number[];
   source: "csv" | "zip" | null;
   fileName: string;
   workflowRunId: string | null;
@@ -194,6 +196,7 @@ export function ImportDialog({ config, open, onClose, onSuccess, onFailure }: Im
         unclear: data.result?.unclear,
         addedWithKnownAddress: data.result?.addedWithKnownAddress,
         rejectedCompanies: data.result?.rejectedCompanies,
+        linesWithoutName: data.result?.linesWithoutName,
         source: data.source ?? null,
         fileName: file.name,
         workflowRunId: data.workflowRunId ?? null,

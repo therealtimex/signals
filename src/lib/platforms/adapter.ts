@@ -59,6 +59,8 @@ export interface SyncResult {
   uncountedContacts?: number;
   /** Companies on cards that weren't stored, because they were rejected for the contact (#747). */
   rejectedCompanies?: number;
+  /** The lines of a LinkedIn file with a row that was left out because it has no name. `skipped` doesn't count them. */
+  linesWithoutName?: number[];
 }
 
 /** Per-endpoint rate limit tracking. */

@@ -293,6 +293,8 @@ export function ActionCards({ importStats }: { importStats: ImportStatsByPlatfor
     tone: "success" | "warning" | "danger";
     runId: string | null;
     historyNotice?: string;
+    /** It names lines of the file, which the app shows nowhere else. */
+    stays: boolean;
   } | null>(null);
   // Imports whose run could not be recorded, so the page can't read them back. Without this the
   // card would keep showing the import before, for example "Last import failed" after a good retry.
@@ -441,6 +443,7 @@ export function ActionCards({ importStats }: { importStats: ImportStatsByPlatfor
             : "success",
         runId: result.workflowRunId,
         historyNotice: result.historyWarning ? importHistoryNotice(imported, result) : undefined,
+        stays: (result.linesWithoutName?.length ?? 0) > 0,
       }));
 
     if (action.id === "x-import-archive" && !failedEntirely) {
@@ -699,6 +702,7 @@ export function ActionCards({ importStats }: { importStats: ImportStatsByPlatfor
           message={toast.message}
           detail={toast.historyNotice}
           tone={toast.tone}
+          stays={toast.stays}
           // Without a recorded run there is nothing to view.
           actionLabel={toast.historyNotice && !toast.runId ? undefined : "View in Runs"}
           onAction={() => {

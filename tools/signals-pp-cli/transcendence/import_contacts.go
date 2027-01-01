@@ -48,6 +48,12 @@ type contactRow struct {
 	// The import result's mapping is keyed by RowKey.
 	Key    string
 	RowKey string
+	// Line is where the row starts in a CSV file; 0 in a JSON file.
+	Line int
+	// WithoutName says why the row names nobody. Such a row is only reported (import_unnamed_rows.go).
+	WithoutName string
+	// FileColumns names columns of a CSV file that has none called name, for the note.
+	FileColumns string
 	// ContactID, when the row carries one (e.g. from an earlier run's mapping), forces the
 	// match to that contact (#582).
 	ContactID             string
@@ -122,11 +128,14 @@ type importContactsSummary struct {
 	// Conflicts counts rows skipped because their matches disagree (#568). They are a subset
 	// of Skipped and are never created.
 	Conflicts int `json:"conflicts"`
+	// RowsWithoutName counts the rows that name nobody. They aren't among Skipped.
+	RowsWithoutName int `json:"rowsWithoutName,omitempty"`
 	// IdentitiesRejected counts identities dropped from rows because the server would reject
 	// their values (#569). Each also has a note and sits on its row's rejectedIdentities.
 	IdentitiesRejected int `json:"identitiesRejected,omitempty"`
-	// Rows has one line per row, in file order, for real and dry runs alike. Without --dedupe
-	// the outcome is "unchecked".
+	// Rows has one line per row, in file order, for real and dry runs alike; in a CSV file the rows
+	// without a name come last. Without --dedupe, the rows with a name have the outcome "unchecked",
+	// unless the import stopped before them.
 	Rows []rowReport `json:"rows,omitempty"`
 	// Mapping has one entry per row, keyed by rowKey (the row's `key`, else its row number):
 	// the contact it created or matched, or null when the row was skipped or failed (#567).
@@ -327,6 +336,18 @@ the import before any row is written. Run it once per role.
 
 The result's "mapping" has one entry per row, keyed by the row's key (else
 its row number): the contact it created or matched, or null when skipped.
+
+A row without a name isn't imported and normally doesn't stop the others: "rows" has
+it with the outcome no_name and a reason, and "rowsWithoutName" counts these
+rows. When another row already has its key or number, it has no entry of its
+own in "mapping". In a CSV file these rows come behind the others, which keep
+their numbers, and "line" says where each row starts in the file. Empty lines
+and rows with only empty cells don't count. A JSON file with rows, but none
+with a name, is refused.
+
+If the import stops halfway because the run can't record its contacts, the
+rows with a name after that have the outcome not_reached.
+
 One invocation takes up to 5000 rows and sends them in --batch-size chunks.
 
 An identity whose account value Signals would reject (a LinkedIn URL in the
@@ -460,6 +481,7 @@ is used and a warning on stderr names the ignored header.`,
 			}
 
 			summary.Notes = summary.takesNotes.addReason(summary.Notes)
+			summary.Notes = addWithoutNameNote(summary.Notes, rows)
 
 			payload, err := json.Marshal(summary)
 			if err != nil {
@@ -549,6 +571,9 @@ func runContactImportWithInvoker(
 			summary,
 			invoke,
 		); err != nil {
+			for _, row := range rows[end:] {
+				summary.leaveOut(row, rowOutcomeNotReached, "the import stopped before this row")
+			}
 			return false, err
 		}
 	}
@@ -599,15 +624,22 @@ func readContactJSON(path string, limit int) ([]contactRow, error) {
 		return nil, usageErr(fmt.Errorf("file has %d rows; max %d per invocation", len(raw), limit))
 	}
 	rows := make([]contactRow, 0, len(raw))
-	for _, item := range raw {
+	named := 0
+	for index, item := range raw {
+		if rowNameOf(item) == "" {
+			rows = append(rows, rowWithoutName(item))
+			continue
+		}
 		row, err := mapContactRow(item)
 		if err != nil {
-			return nil, err
-		}
-		if row.Name == "" {
-			return nil, usageErr(fmt.Errorf("each contact requires name"))
+			return nil, fmt.Errorf("row %d: %w", index+1, err)
 		}
 		rows = append(rows, row)
+		named++
+	}
+	// Nearly always the name is in a field that is called otherwise.
+	if len(rows) > 0 && named == 0 {
+		return nil, usageErr(fmt.Errorf("each contact requires name, and no row has one"))
 	}
 	return rows, nil
 }
@@ -634,17 +666,20 @@ func readContactCSV(path string, limit int, warn io.Writer) ([]contactRow, error
 		header[0] = strings.TrimPrefix(header[0], "\ufeff")
 	}
 	if len(header) > 0 && strings.HasPrefix(strings.ToLower(strings.TrimSpace(header[0])), "notes:") {
-		dataOffset := reader.InputOffset()
 		for {
 			candidate, scanErr := reader.Read()
 			if scanErr != nil {
 				// A generic CSV may have a Notes: column too. Restore its original
-				// header and re-read the data if no LinkedIn header was found.
-				if _, err := f.Seek(dataOffset, io.SeekStart); err != nil {
+				// header and re-read the data if no LinkedIn header was found. From the start,
+				// so that the reader still counts the lines of the file.
+				if _, err := f.Seek(0, io.SeekStart); err != nil {
 					return nil, fmt.Errorf("restoring CSV after Notes header scan: %w", err)
 				}
 				reader = csv.NewReader(f)
 				reader.TrimLeadingSpace = true
+				if _, err := reader.Read(); err != nil {
+					return nil, fmt.Errorf("reading CSV header: %w", err)
+				}
 				break
 			}
 			if isLinkedInConnectionsHeader(candidate) {
@@ -661,7 +696,9 @@ func readContactCSV(path string, limit int, warn io.Writer) ([]contactRow, error
 		fmt.Fprintf(warn, "warning: CSV header %q ignored: the file also has the %s column, which is used\n", alias.header, alias.column)
 	}
 
-	var rows []contactRow
+	_, hasNameColumn := colIndex["name"]
+	columnsForNote := firstColumns(header)
+	var rows, withoutName []contactRow
 	for {
 		record, err := reader.Read()
 		if err == io.EOF {
@@ -670,6 +707,10 @@ func readContactCSV(path string, limit int, warn io.Writer) ([]contactRow, error
 		if err != nil {
 			return nil, fmt.Errorf("reading CSV row: %w", err)
 		}
+		if strings.TrimSpace(strings.Join(record, "")) == "" {
+			continue // like an empty line; Excel writes such rows behind the last one
+		}
+		line, _ := reader.FieldPos(0)
 		item := map[string]any{}
 		for key, idx := range colIndex {
 			if idx < len(record) {
@@ -698,20 +739,28 @@ func readContactCSV(path string, limit int, warn io.Writer) ([]contactRow, error
 				}
 			}
 		}
-		row, err := mapContactRow(item)
-		if err != nil {
-			return nil, err
-		}
-		if row.Name == "" {
+		if rowNameOf(item) == "" {
+			row := rowWithoutName(item)
+			row.Line = line
+			if !hasNameColumn && !linkedinConnections {
+				row.WithoutName, row.FileColumns = noNameColumn, columnsForNote
+			}
+			withoutName = append(withoutName, row)
 			continue
 		}
+		row, err := mapContactRow(item)
+		if err != nil {
+			return nil, fmt.Errorf("line %d: %w", line, err)
+		}
+		row.Line = line
 		row.LinkedInConnection = linkedinConnections
 		if len(rows) >= limit {
 			return nil, usageErr(fmt.Errorf("file exceeds %d rows; split the import", limit))
 		}
 		rows = append(rows, row)
 	}
-	return rows, nil
+	// Behind the others, so that these keep the numbers they have without them.
+	return append(rows, withoutName...), nil
 }
 
 func isLinkedInConnectionsHeader(header []string) bool {
@@ -1022,6 +1071,10 @@ func importAttributedContactChunkWithInvoker(
 	}
 
 	for _, row := range rows {
+		if row.WithoutName != "" {
+			summary.leaveOut(row, rowOutcomeNoName, row.WithoutName)
+			continue
+		}
 		index := len(summary.Rows) + 1
 		report := importRow(index, row, dedupe, dryRun, workflowRunID, templateID, summary, attribute, lookup, invoke)
 		for _, rejected := range row.RejectedIdentities {
@@ -1181,6 +1234,9 @@ func (summary *importContactsSummary) addMapping(row contactRow, report rowRepor
 		entry.ContactID = &contactID
 	}
 	key := row.RowKey
+	if key == "" && row.WithoutName != "" {
+		return // another row has the key
+	}
 	if key == "" {
 		key = fmt.Sprintf("%d", report.Row)
 	}

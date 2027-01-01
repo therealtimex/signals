@@ -34,6 +34,10 @@ const (
 	rowOutcomePossibleDuplicate = "possible_duplicate"
 	// rowOutcomeUnchecked is a row imported without --dedupe: no lookup ran.
 	rowOutcomeUnchecked = "unchecked"
+	// rowOutcomeNoName is a row that names nobody. It is never sent to Signals.
+	rowOutcomeNoName = "no_name"
+	// rowOutcomeNotReached is a row behind the place where an import stopped.
+	rowOutcomeNotReached = "not_reached"
 
 	rowActionCreate = "create"
 	rowActionUpdate = "update"
@@ -245,7 +249,9 @@ func (answer *personAnswer) forRow(row contactRow) []string {
 // rowReport is the per-row line of `import contacts --dedupe` (real and dry run) and
 // `reconcile` output.
 type rowReport struct {
-	Row          int             `json:"row"`
+	Row int `json:"row"`
+	// Line is where the row starts in a CSV file.
+	Line         int             `json:"line,omitempty"`
 	Key          string          `json:"key,omitempty"`
 	Name         string          `json:"name"`
 	Outcome      string          `json:"outcome"`
@@ -273,6 +279,7 @@ type rowReport struct {
 func newRowReport(index int, row contactRow, match rowMatch, action string) rowReport {
 	return rowReport{
 		Row:                 index,
+		Line:                row.Line,
 		Key:                 row.Key,
 		Name:                row.Name,
 		Outcome:             match.Outcome,
