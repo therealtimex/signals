@@ -27,6 +27,8 @@ import { AddOrganizationDialog } from "@/components/add-organization-dialog";
 import { ListSearchField, useListSearch } from "@/components/list-search-field";
 import { ListToolbar } from "@/components/list-toolbar";
 import { countListFilters } from "@/lib/list-chips";
+import { cn } from "@/lib/utils";
+import { LIST_ROW, ListCell } from "@/components/list-cell";
 import { nichePageHref } from "@/lib/niches/niche-page";
 import { TagFilterMenu } from "@/components/tag-filter-menu";
 import { PaginationControls } from "@/components/pagination-controls";
@@ -278,8 +280,8 @@ function OrganizationListInner({
         </Card>
       ) : (
         <div className="rounded-md border">
-          <Table>
-            <TableHeader>
+          <Table className="max-lg:block">
+            <TableHeader className="max-lg:hidden">
               <TableRow>
                 <TableHead>Name</TableHead>
                 <TableHead className="w-40">Domain</TableHead>
@@ -287,10 +289,10 @@ function OrganizationListInner({
                 <TableHead className="w-36">Updated</TableHead>
               </TableRow>
             </TableHeader>
-            <TableBody>
+            <TableBody className="max-lg:block">
               {orgs.map((org) => (
-                <TableRow key={org.id} className={isOrgHidden(org.metadata) ? "opacity-60" : undefined}>
-                  <TableCell>
+                <TableRow key={org.id} className={cn(LIST_ROW, "max-lg:grid-cols-[minmax(0,1fr)_auto]", isOrgHidden(org.metadata) && "opacity-60")}>
+                  <TableCell className="max-lg:col-span-2 max-lg:min-w-0 max-lg:py-0.5 max-lg:whitespace-normal">
                     <div className="flex items-center gap-3">
                       <Avatar className="size-9 shrink-0">
                         <AvatarFallback>{orgInitials(org.name)}</AvatarFallback>
@@ -298,7 +300,7 @@ function OrganizationListInner({
                       <div className="min-w-0">
                         <Link
                           href={`/dashboard/organizations/${org.id}`}
-                          className="font-medium hover:underline"
+                          className="font-medium break-words hover:underline"
                         >
                           {org.name}
                         </Link>
@@ -314,13 +316,14 @@ function OrganizationListInner({
                       </div>
                     </div>
                   </TableCell>
-                  <TableCell className="text-muted-foreground">
+                  <ListCell label="Domain" className="text-muted-foreground max-lg:truncate max-lg:pl-14">
                     {org.domain ?? "—"}
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums">{org.contactCount}</TableCell>
-                  <TableCell className="text-muted-foreground">
+                  </ListCell>
+                  {/* Without columns, the line under the name says it. */}
+                  <TableCell className="text-right tabular-nums max-lg:hidden">{org.contactCount}</TableCell>
+                  <ListCell label="Updated" className="text-muted-foreground">
                     {formatUpdatedAt(org.updatedAt)}
-                  </TableCell>
+                  </ListCell>
                 </TableRow>
               ))}
             </TableBody>
