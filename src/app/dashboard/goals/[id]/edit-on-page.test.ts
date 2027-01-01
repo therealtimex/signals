@@ -12,6 +12,7 @@ import { db } from "@/lib/db/client";
 import { createGoal, deleteGoal, getGoal, listGoalProgress, updateGoal } from "@/lib/db/queries/goals";
 import { goals } from "@/lib/db/schema";
 import { resetCoreTables } from "@/test/db";
+import { opensList } from "@/test/opens-list";
 
 const router = vi.hoisted(() => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }));
 vi.mock("next/navigation", () => ({
@@ -433,6 +434,26 @@ describe("the form for editing a goal while others store something for it (#941)
       await load();
       await go();
       expect([container.querySelector("h1")!.textContent, button("Resume") !== undefined, stored().status]).toEqual(["Hold meetings", true, "paused"]);
+    });
+
+    it.each([["is refused", false], ["gets no answer", true]])("no choice opens its list until the save %s", async (_what, isLost) => {
+      const choices = ["goal-type", "goal-platform", "goal-unit"];
+      const findOpening = async () => {
+        const opening: string[] = [];
+        for (const name of choices) if (await opensList(field(name))) opening.push(name);
+        return opening;
+      };
+      const shown = () => choices.map((name) => field(name).textContent);
+      await open();
+      await choose("goal-unit", "posts");
+      if (!isLost) await agent({ name: "Win meetings" });
+      await type("goal-name", "Hold meetings");
+      const before = shown();
+      const go = holdNext(isLost);
+      await press("Update");
+      expect([isLocked(), await findOpening(), shown()]).toEqual([true, [], before]);
+      await go();
+      expect([isLocked(), await findOpening(), shown()]).toEqual([false, choices, before]);
     });
 
     it("the wait ends after 30 seconds, and an answer after that changes nothing", async () => {

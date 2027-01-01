@@ -153,6 +153,20 @@ export function updateGoal(
   return db.select().from(goals).where(eq(goals.id, id)).get();
 }
 
+/**
+ * Add an amount to the progress in one statement, so that two at once both count (#941). With `to`, only when that is the total.
+ * Nothing is added, and the answer is undefined, when the new total couldn't be told from its neighbours any more.
+ */
+export function addToGoal(id: string, amount: number, to?: number): Goal | undefined {
+  const total = sql`${goals.currentValue} + ${amount}`;
+  return db
+    .update(goals)
+    .set({ currentValue: total, updatedAt: Math.floor(Date.now() / 1000) })
+    .where(and(eq(goals.id, id), to === undefined ? undefined : eq(goals.currentValue, to), sql`abs(${total}) <= ${Number.MAX_SAFE_INTEGER}`))
+    .returning()
+    .get();
+}
+
 export function getGoalRow(id: string): Goal | undefined {
   return db.select().from(goals).where(eq(goals.id, id)).get();
 }
