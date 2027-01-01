@@ -28,6 +28,7 @@ function SelectTrigger({
   className,
   size = "default",
   children,
+  onPointerDown,
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Trigger> & {
   size?: "sm" | "default"
@@ -41,6 +42,11 @@ function SelectTrigger({
         className
       )}
       {...props}
+      onPointerDown={(event) => {
+        onPointerDown?.(event)
+        // Radix opens the list on pointerdown, which Chromium also sends to a button in a disabled fieldset.
+        if (event.currentTarget.matches(":disabled")) event.preventDefault()
+      }}
     >
       {children}
       <SelectPrimitive.Icon asChild>
