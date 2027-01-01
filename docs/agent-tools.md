@@ -41,6 +41,27 @@ When a call has a key that the tool doesn't have, such as a mistyped filter, the
   isn't an object stays as it is. A `result` with an `error` in it, such as `Contact not found`, does have it.
 - Signals 0.2.47 and older ignore such keys without saying so. There, compare the call with the tool's `parameters` first.
 
+### What a tool's `parameters` say
+
+A call that uses only the tool's own keys, each with a value that the tool reads, passes its `parameters`. They
+normally rule out a key that the tool doesn't have and a value that it leaves out or replaces because it can't read it,
+such as an unreadable `person`. The tool can refuse a call that passes them. Two tools also take calls that their
+`parameters` rule out for another reason:
+
+- `score_contact_fit` checks each row on its own. One wrong row gets an error of its own, and the others are normally
+  stored.
+- `complete_simulation_run` returns a run that already has the status of the call unchanged, also when
+  `predictedScore`, `predictionConfidence` or `error` is missing.
+
+`{}` stands for any value, `additionalProperties: true` for keys of your own, and `anyOf` for several kinds of value.
+Not in the `parameters`: the smallest and largest number and how many entries a list can have, because Claude's API
+refuses a tool with `strict: true` whose schema has these limits; the form of an address, a date or an ID; the longest
+text where Signals trims it first; and most rules about two fields together. The descriptions name some of these. A
+list or a text that needs more than one entry or character says only that it can't be empty.
+
+In Signals 0.2.48 and older, the `parameters` also rule out some values that the tools take, such as numbers in
+`predictedMetrics` of `upsert_variant`.
+
 ## Contact avatars
 
 Pass `avatarUrl: "auto"` to `create_contact` or `upsert_contact_identity` to have Signals look for a

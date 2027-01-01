@@ -386,7 +386,7 @@ export const updateContactSchema = z.object({
     ])
     .optional()
     .describe(
-      'Replaces the contact\'s tags: an array of non-empty strings (["gtm","cohort-4"]), or a string. A JSON-encoded array string ("[\\"gtm\\"]") is stored as the array (entries trimmed; empty and non-string ones dropped; "[]" clears), "" clears, and any other string is read as comma-separated tags, a JSON-encoded string unwrapped first ("\\"gtm\\"" → gtm; "gtm, ops" → gtm and ops), with a warning. Send an array for a tag that contains a comma.',
+      'Replaces the contact\'s tags: an array of non-empty strings (["gtm","cohort-4"]), or a string. A JSON-encoded array string ("[\\"gtm\\"]") is stored as the array (entries trimmed; empty and non-string ones dropped; "[]" clears), "" clears, and any other string is read as comma-separated tags, a JSON-encoded string unwrapped first ("\\"gtm\\"" → gtm; "gtm, ops" → gtm and ops), with a warning. Send an array for a tag that contains a comma. In an array, a tag has at most 200 characters, not counting spaces around it.',
     ),
   is_self: z.boolean().optional(),
   includeLocalOnly: privateFlag(
@@ -396,7 +396,6 @@ export const updateContactSchema = z.object({
 
 /** A page that shows the value of one field (#847). */
 const fieldSourceSchema = z.object({
-  // The description first: the parameters that agents see leave out the one of a refined string.
   evidenceUrl: z.string().trim().max(EVIDENCE_ADDRESS_MAX_LENGTH).describe(
     "The page that shows the value: an http(s) address of at most 2,048 characters, without login data, and not a login or captcha page. Signals stores the address and never opens it.",
   ).refine(isEvidenceAddress, {

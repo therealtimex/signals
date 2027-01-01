@@ -459,7 +459,7 @@ describe("upsert_goal contactIds (#620)", () => {
 
   describe("manifest", () => {
     it("advertises contactIds and removeContactIds as optional id arrays and states the 100-id cap", () => {
-      // The manifest converter carries no array bounds (json-schema.ts), so the cap is in the text.
+      // The manifest converter carries no longest list (json-schema.ts), so the cap is in the text.
       const tool = listAgentToolsManifest().tools.find((t) => t.name === "upsert_goal")!;
       const params = tool.parameters as { properties: Record<string, Record<string, unknown>>; required?: string[] };
       for (const key of ["contactIds", "removeContactIds"]) {

@@ -184,7 +184,6 @@ import {
 } from "@/lib/agent-tools/arpp-handlers";
 import {
   completeSimulationRunParameters,
-  updateContactParameters,
   upsertGoalParameters,
   zodToParameters,
 } from "@/lib/agent-tools/json-schema";
@@ -388,7 +387,7 @@ export const AGENT_TOOLS: Record<string, AgentToolDefinition> = {
       "Update fields on an existing contact by ID. Include runId for workflow goal writes. A relationshipGoal that differs from the stored one starts as not_started, unless relationshipGoalStatus is sent with it; to keep the old status, send it. Unless it had no status, the stored goal sent again changes neither its status nor its date. A company that was rejected for the contact isn't stored; warnings says why.",
     category: "contacts",
     schema: updateContactSchema,
-    parameters: updateContactParameters(),
+    parameters: zodToParameters(updateContactSchema),
     execute: handleUpdateContact,
   },
   score_contact_fit: {
