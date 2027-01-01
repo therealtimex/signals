@@ -7,6 +7,10 @@ export const ORG_LIST_FILTER_KEYS = ["search", "people", "source", "tags", "excl
 export const ORG_NICHE_LINKS = ["member", "employer"] as const;
 export const ORG_NICHE_LINK_LABELS = { member: "Only members", employer: "Only where a member works" } as const;
 
+export const ORG_LIST_PEOPLE_LABELS = { any: "All companies", multiple: "2+ people", unlinked: "No linked people" } as const;
+export const ORG_LIST_SOURCE_LABELS = { any: "Any source", import: "Imported", agent: "Agent-created" } as const;
+export const ORG_LIST_SORT_LABELS = { updated: "Recently updated", people: "Most people", name: "Name (A–Z)" } as const;
+
 export type OrgListParams = Record<string, string | string[] | undefined>;
 export type OrgListFilters = {
   search?: string;
@@ -24,7 +28,7 @@ export type OrgListFilters = {
   /** Also lists the companies that somebody archived. It isn't a filter: "Clear filters" leaves it. */
   archived?: boolean;
 };
-export type OrgListFilterChip = { id: string; label: string; key: "tags" | "excludeTags" | "niche" | "link" | "missing"; value: string };
+export type OrgListFilterChip = { id: string; label: string; key: (typeof ORG_LIST_FILTER_KEYS)[number] | "sort" | "archived"; value: string; isInMenu?: boolean };
 
 const all = (value: OrgListParams[string]) => (value === undefined ? [] : [value].flat());
 const first = (value: OrgListParams[string]) => all(value)[0] || undefined;
@@ -47,18 +51,32 @@ export function parseOrgListFilters(params: OrgListParams): OrgListFilters {
   };
 }
 
+/** For the page: "any" is what its menu calls no niche. GET /api/orgs must not list everything for an ID that doesn't exist. */
+export function parseOrgListAddress(params: OrgListParams): OrgListFilters {
+  return parseOrgListFilters(first(params.niche) === "any" ? { ...params, niche: undefined } : params);
+}
+
 export function orgListHasFilters({ search, people, source, tags, excludeTags, nicheId, missing }: OrgListFilters): boolean {
   return Boolean(search || people || source || nicheId || missing || tags.length || excludeTags.length);
 }
 
-/** The filters that no field shows in full. `nicheName` is undefined for a niche that the page doesn't show. */
-export function describeOrgListFilterChips({ tags, excludeTags, nicheId, link, missing }: OrgListFilters, nicheName?: string): OrgListFilterChip[] {
+/**
+ * What is set, apart from the search. `isInMenu`: a menu shows it in full, and it can be taken off there.
+ * `nicheName` is undefined for a niche that the page doesn't show, `isNicheInMenu` tells whether the menu offers it.
+ */
+export function describeOrgListFilterChips(filters: OrgListFilters, nicheName?: string, isNicheInMenu = false): OrgListFilterChip[] {
+  const { people, source, sort, tags, excludeTags, nicheId, link, missing, archived } = filters;
+  const inMenu = (key: OrgListFilterChip["key"], value: string, label: string) => ({ id: key, label, key, value, isInMenu: true });
   return [
+    ...(people ? [inMenu("people", people, ORG_LIST_PEOPLE_LABELS[people])] : []),
+    ...(source ? [inMenu("source", source, `Source: ${ORG_LIST_SOURCE_LABELS[source]}`)] : []),
     ...tags.map((tag) => ({ id: `tags:${tag}`, label: `Tag: ${tag}`, key: "tags" as const, value: tag })),
     ...excludeTags.map((tag) => ({ id: `excludeTags:${tag}`, label: `Without tag: ${tag}`, key: "excludeTags" as const, value: tag })),
-    ...(nicheId ? [{ id: "niche", label: `Niche: ${nicheName ?? "not found"}`, key: "niche" as const, value: nicheId }] : []),
-    ...(link ? [{ id: "link", label: ORG_NICHE_LINK_LABELS[link], key: "link" as const, value: link }] : []),
-    ...(missing ? [{ id: "missing", label: "Missing: Domain", key: "missing" as const, value: missing }] : []),
+    ...(nicheId ? [{ id: "niche", label: `Niche: ${nicheName ?? "not found"}`, key: "niche" as const, value: nicheId, isInMenu: isNicheInMenu }] : []),
+    ...(link ? [{ id: "link", label: ORG_NICHE_LINK_LABELS[link], key: "link" as const, value: link, isInMenu: Boolean(nicheName) }] : []),
+    ...(missing ? [inMenu("missing", missing, "Missing: Domain")] : []),
+    ...(sort ? [inMenu("sort", sort, `Sort: ${ORG_LIST_SORT_LABELS[sort]}`)] : []),
+    ...(archived ? [inMenu("archived", "true", "With archived")] : []),
   ];
 }
 

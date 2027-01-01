@@ -184,6 +184,23 @@ describe("the filters above the companies (#864)", () => {
       }
     });
 
+    it("shows every tag while the search holds only spaces", async () => {
+      await showMany("");
+      await openMenu("Tags");
+      await find("   ");
+      expect([boxes().length, said()]).toEqual([24, ["None chosen"]]);
+    });
+
+    it("keeps clicks and screen readers off the page behind it while it is open", async () => {
+      await showMany("");
+      const behind = () => [document.body.style.pointerEvents, container.getAttribute("aria-hidden")];
+      expect(behind()).toEqual(["", null]);
+      await openMenu("Tags");
+      expect(behind()).toEqual(["none", "true"]);
+      await closeMenu();
+      expect(behind()).toEqual(["", null]);
+    });
+
     it("leaves each tag in its row, whatever is ticked, taken off or cleared", async () => {
       await showMany("", many.slice(0, 6));
       await openMenu("Tags");
@@ -337,6 +354,7 @@ describe("the filters above the companies (#864)", () => {
   it("shows a chip for each tag and the niche, and takes off one or all", async () => {
     await show("tags=a&tags=b&excludeTags=c&niche=n1&sort=name&people=multiple", [acme], "Tea fair");
     expect(container.textContent).toMatch(/Tag: aTag: bWithout tag: cNiche: Tea fair/);
+    expect(button("Remove Search: x")).toBeUndefined();
     await click(button("Remove Tag: a"));
     await click(button("Remove Without tag: c"));
     await click(button("Remove Niche: Tea fair"));

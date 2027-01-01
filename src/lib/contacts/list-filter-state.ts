@@ -10,6 +10,7 @@ import {
   RELATIONSHIP_GOAL_FILTER_OPTIONS,
   RELATIONSHIP_GOAL_STATUS_FILTER_OPTIONS,
   contactListSortValue,
+  isEnrichmentTier,
   type EnrichmentTier,
 } from "@/lib/contacts/list-filters";
 import { CONTACT_FIT_TIER_ENUM, type ContactFitTier } from "@/lib/contact-fit";
@@ -89,27 +90,29 @@ export const CREATED_SOURCE_FILTER_OPTIONS: { value: CreatedSource; label: strin
   { value: "api", label: "API" },
 ];
 
+/** "all" is what the menus call no filter. */
+const unlessAll = (value: string | undefined) => (value && value !== "all" ? value : undefined);
+/** The page is opened with any value, also with one that every object has, such as "constructor". */
+const labelOf = (labels: Record<string, string>, value: string): string | undefined => (Object.hasOwn(labels, value) ? labels[value] : undefined);
+
 export function parseContactListFilterState(
   params: Record<string, string | undefined>,
 ): ContactListFilterState {
   return {
     search: params.search?.trim() || undefined,
-    funnelStage: params.funnelStage || undefined,
-    platform: params.platform || undefined,
-    relationshipGoal: params.relationshipGoal || undefined,
-    relationshipGoalStatus: params.relationshipGoalStatus || undefined,
-    enrichmentTier:
-      params.enrichmentTier && params.enrichmentTier !== "all"
-        ? params.enrichmentTier
-        : undefined,
+    funnelStage: unlessAll(params.funnelStage),
+    platform: unlessAll(params.platform),
+    relationshipGoal: unlessAll(params.relationshipGoal),
+    relationshipGoalStatus: unlessAll(params.relationshipGoalStatus),
+    enrichmentTier: unlessAll(params.enrichmentTier),
     sort: params.sort || undefined,
     order: params.order || undefined,
-    createdSource: params.createdSource || undefined,
-    createdSourceDetail: params.createdSourceDetail || undefined,
-    createdTemplateId: params.createdTemplateId || undefined,
-    createdWorkflowRunId: params.createdWorkflowRunId || undefined,
+    createdSource: unlessAll(params.createdSource),
+    createdSourceDetail: unlessAll(params.createdSourceDetail),
+    createdTemplateId: unlessAll(params.createdTemplateId),
+    createdWorkflowRunId: unlessAll(params.createdWorkflowRunId),
     hasRelationshipGoal: params.hasRelationshipGoal === "true",
-    niche: params.niche || undefined,
+    niche: unlessAll(params.niche),
     // A value that the page doesn't offer counts as left out.
     missing: CONTACT_GAPS.find((gap) => gap === params.missing),
     fitTier: CONTACT_FIT_TIER_ENUM.find((tier) => tier === params.fitTier),
@@ -210,7 +213,7 @@ export function describeContactListFilterChips(
   }
   if (filters.platform) {
     const platformLabel =
-      PLATFORM_DISPLAY_NAMES[filters.platform as Platform] ?? filters.platform;
+      labelOf(PLATFORM_DISPLAY_NAMES, filters.platform) ?? filters.platform;
     chips.push({
       id: "platform",
       label: `Platform: ${platformLabel}`,
@@ -254,22 +257,23 @@ export function describeContactListFilterChips(
   if (filters.fitTier) {
     chips.push({ id: "fitTier", label: `Fit: ${FIT_TIER_LABELS[filters.fitTier]}`, removeKeys: ["fitTier"] });
   }
+  // With a level that doesn't exist, the page takes the least and the most points.
+  const isTierKnown = isEnrichmentTier(filters.enrichmentTier ?? "");
   if (filters.enrichmentTier) {
-    const tier = filters.enrichmentTier as EnrichmentTier;
     chips.push({
       id: "enrichmentTier",
-      label: `Enrichment: ${ENRICHMENT_TIER_LABELS[tier] ?? filters.enrichmentTier}`,
-      removeKeys: ["enrichmentTier", "minEnrichmentScore", "maxEnrichmentScore"],
+      label: `Enrichment: ${labelOf(ENRICHMENT_TIER_LABELS, filters.enrichmentTier) ?? filters.enrichmentTier}`,
+      removeKeys: ["enrichmentTier"],
     });
   }
-  if (filters.minEnrichmentScore && !filters.enrichmentTier) {
+  if (filters.minEnrichmentScore && !isTierKnown) {
     chips.push({
       id: "minEnrichmentScore",
       label: `Min enrichment: ${filters.minEnrichmentScore}`,
       removeKeys: ["minEnrichmentScore"],
     });
   }
-  if (filters.maxEnrichmentScore && !filters.enrichmentTier) {
+  if (filters.maxEnrichmentScore && !isTierKnown) {
     chips.push({
       id: "maxEnrichmentScore",
       label: `Max enrichment: ${filters.maxEnrichmentScore}`,
@@ -299,7 +303,7 @@ export function describeContactListFilterChips(
   }
   if (filters.createdSourceDetail) {
     const detailLabel =
-      CREATION_TAG_LABELS[filters.createdSourceDetail as CreationTag] ??
+      labelOf(CREATION_TAG_LABELS, filters.createdSourceDetail) ??
       filters.createdSourceDetail;
     chips.push({
       id: "createdSourceDetail",
@@ -310,7 +314,7 @@ export function describeContactListFilterChips(
   if (filters.createdTemplateId) {
     chips.push({
       id: "createdTemplateId",
-      label: `Template: ${templateNames[filters.createdTemplateId] ?? filters.createdTemplateId.slice(0, 8)}`,
+      label: `Template: ${labelOf(templateNames, filters.createdTemplateId) ?? filters.createdTemplateId.slice(0, 8)}`,
       removeKeys: ["createdTemplateId"],
     });
   }
@@ -318,7 +322,7 @@ export function describeContactListFilterChips(
     chips.push({
       id: "createdWorkflowRunId",
       label:
-        workflowRunLabels[filters.createdWorkflowRunId] ??
+        labelOf(workflowRunLabels, filters.createdWorkflowRunId) ??
         `Run: ${filters.createdWorkflowRunId.slice(0, 8)}`,
       removeKeys: ["createdWorkflowRunId"],
     });
@@ -372,6 +376,7 @@ export function removeContactListFilterKeys(
         break;
       case "enrichmentTier":
         delete next.enrichmentTier;
+        if (!isEnrichmentTier(filters.enrichmentTier ?? "")) break;
         delete next.minEnrichmentScore;
         delete next.maxEnrichmentScore;
         break;

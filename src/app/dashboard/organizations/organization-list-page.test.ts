@@ -120,6 +120,14 @@ describe("filters of the Companies page (#864)", () => {
     expect((await open({ niche: quiet, link: "member" })).total).toBe(0);
   });
 
+  it("takes any, the word of the niche menu, as no filter (#935)", async () => {
+    for (const params of [{ niche: "any" }, { niche: "any", link: "member" }, { niche: ["any", fair] }]) {
+      const { total, filters } = await open(params);
+      expect([total, filters.nicheId, filters.link]).toEqual([5, undefined, undefined]);
+    }
+    expect((await open({ niche: "ANY" })).total).toBe(0);
+  });
+
   it("shows a private niche like an unknown one", async () => {
     const [secret, unknown] = [await open({ niche: quiet }), await open({ niche: "no-such-id" })];
     expect([secret.total, secret.nicheName]).toEqual([0, undefined]);

@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState, useCallback, useEffect, useMemo } from "react";
+import { useState, useCallback, useMemo } from "react";
 import Link from "next/link";
 import {
   Select,
@@ -22,8 +22,9 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { AddContactDialog } from "@/components/add-contact-dialog";
 import { ContactListAvatar } from "@/components/contact-list-avatar";
-import { ContactListFilterChips } from "@/components/contact-list-filter-chips";
 import { ListSearchField, useListSearch } from "@/components/list-search-field";
+import { ListToolbar } from "@/components/list-toolbar";
+import { countListFilters } from "@/lib/list-chips";
 import { ContactListSavedViewsToolbar } from "@/components/contact-list-saved-views-toolbar";
 import { FunnelStageBadge } from "@/components/funnel-stage-badge";
 import { RelationshipGoalBadge } from "@/components/relationship-goal-badge";
@@ -135,6 +136,32 @@ export function ContactListClient({
       }),
     [filters, templateNames, workflowRunLabels, nicheName],
   );
+  // What the menus offer. An address can hold other values, too: no menu shows those.
+  const offered: Record<string, readonly string[]> = {
+    funnelStage: funnelStages,
+    platform: CONTACT_LIST_PLATFORMS,
+    relationshipGoal: RELATIONSHIP_GOAL_FILTER_OPTIONS.map(({ value }) => value),
+    relationshipGoalStatus: RELATIONSHIP_GOAL_STATUS_FILTER_OPTIONS.map(({ value }) => value),
+    enrichmentTier: ENRICHMENT_TIERS,
+    niche: nicheOptions.map(({ id }) => id),
+    missing: CONTACT_GAPS,
+    fitTier: CONTACT_FIT_TIER_ENUM,
+    sort: CONTACT_LIST_SORT_OPTIONS.map(({ value }) => value),
+    ...(advancedOpen
+      ? {
+          createdSource: CREATED_SOURCE_FILTER_OPTIONS.map(({ value }) => value),
+          createdSourceDetail: CONTACT_CREATION_DETAIL_TAGS,
+          createdTemplateId: provenanceTemplates.map(({ id }) => id),
+          createdWorkflowRunId: provenanceWorkflowRuns.map(({ id }) => id),
+        }
+      : {}),
+  };
+  const isInMenu = (id: string) =>
+    id === "hasRelationshipGoal" || Boolean(offered[id]?.includes(id === "sort" ? contactListSortValue(filters.sort, filters.order) : String(filters[id as keyof ContactListFilterState])));
+  const chips = [
+    ...filterChips.flatMap((chip) => (chip.id === "search" ? [] : { ...chip, isInMenu: isInMenu(chip.id) })),
+    ...(filters.archived ? [{ id: "archived", label: "With archived", removeKeys: ["archived" as const], isInMenu: true }] : []),
+  ];
 
   const search = useListSearch("/dashboard/contacts");
   /** Goes to the address after this change, from its first page. */
@@ -199,11 +226,6 @@ export function ContactListClient({
     filters.createdWorkflowRunId,
   ].filter(Boolean).length;
 
-  useEffect(() => {
-    if (provenanceFilterCount > 0) {
-      setAdvancedOpen(true);
-    }
-  }, [provenanceFilterCount]);
   const hasListFilters = hasUserFilters || Boolean(filters.archived);
 
   if ((contacts.length === 0 && !hasListFilters) || isAddingFirst) {
@@ -226,18 +248,30 @@ export function ContactListClient({
   }
 
   const sortValue = contactListSortValue(filters.sort, filters.order);
+  const isOnlySearched = Boolean(filters.search) && countListFilters(chips) === 0;
+  // The button goes when something is found, so the focus goes to the search box.
+  function clearFromCard() {
+    if (isOnlySearched) updateParams("search", "");
+    else clearFilters();
+    search.focusBox();
+  }
 
   return (
     <div className="space-y-4">
       <ContactListSavedViewsToolbar filters={filters} />
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center gap-3">
+      <ListToolbar
+        search={
           <ListSearchField
             search={search}
             label="Search contacts"
             placeholder="Search name, company, email, handle..."
             className="min-w-56 max-w-sm flex-1"
           />
+        }
+        add={<AddContactDialog />}
+        chips={chips}
+        onRemove={removeChip}
+      >
           <Select
             value={filters.funnelStage ?? "all"}
             onValueChange={(v) => updateParams("funnelStage", v)}
@@ -278,9 +312,6 @@ export function ContactListClient({
             <Archive className="h-3.5 w-3.5" />
             {filters.archived ? "Hide archived" : "Show archived"}
           </Button>
-          <AddContactDialog />
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
           <Select
             value={filters.relationshipGoal ?? "all"}
             onValueChange={(v) => updateParams("relationshipGoal", v)}
@@ -398,14 +429,13 @@ export function ContactListClient({
               ))}
             </SelectContent>
           </Select>
-          {hasUserFilters ? (
+          {countListFilters(chips) > 0 ? (
             <Button variant="ghost" size="sm" onClick={clearFilters} className="gap-1.5">
               <X className="h-3.5 w-3.5" />
               Clear filters
             </Button>
           ) : null}
-        </div>
-        <div>
+        <div className="w-full">
           <button
             type="button"
             onClick={() => setAdvancedOpen((open) => !open)}
@@ -493,8 +523,7 @@ export function ContactListClient({
             </div>
           ) : null}
         </div>
-        <ContactListFilterChips chips={filterChips} onRemove={removeChip} />
-      </div>
+      </ListToolbar>
 
       {contacts.length === 0 ? (
         <Card>
@@ -502,7 +531,7 @@ export function ContactListClient({
             <p className="text-sm text-muted-foreground text-center">
               No contacts match your filters.
             </p>
-            {hasUserFilters ? <Button variant="outline" size="sm" onClick={clearFilters}>Clear filters</Button> : null}
+            {hasUserFilters ? <Button variant="outline" size="sm" onClick={clearFromCard}>{isOnlySearched ? "Clear search" : "Clear filters"}</Button> : null}
           </CardContent>
         </Card>
       ) : (

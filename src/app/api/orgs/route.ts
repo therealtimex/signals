@@ -52,7 +52,7 @@ export async function GET(req: NextRequest) {
   const followed = followedParam === "true" ? true : followedParam === "false" ? false : undefined;
   const tag = searchParams.get("tag") ?? undefined;
 
-  // Read as on the Companies page, which calls two of them `niche` and `link`.
+  // Read as on the Companies page, except for the niche `any`, which is no filter only there. The page calls two of them `niche` and `link`.
   const { people, source, sort, tags, excludeTags, nicheId, link, missing } = parseOrgListFilters({
     people: searchParams.getAll("people"),
     source: searchParams.getAll("source"),
