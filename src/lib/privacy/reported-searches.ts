@@ -42,7 +42,7 @@ const countDigits = (text: string) => text.replace(/\D/g, "").length;
 /** Every row of digits in a detail that is a number, an address or an account. */
 const allNumbers = (text: string) => text.split("+").flatMap((part) => part.match(DIGITS) ?? []);
 
-const NUMBER_IN_TEXT = /(?:\+[\s(]{0,2})?\p{Nd}(?:[\s\p{Pd}.()/]{0,4}\p{Nd})*/gu;
+const NUMBER_IN_TEXT = /\p{Nd}(?:[\s\p{Pd}.()/]{0,4}\p{Nd})*/gu;
 const YEAR = String.raw`(?:19|20)\d\d(?:\p{Pd}\d\d)?`;
 const YEARS_BESIDE = [new RegExp(String.raw`^${YEAR}[\s\p{Pd}.()/]+`, "u"), new RegExp(String.raw`[\s\p{Pd}.()/]+${YEAR}$`, "u")];
 
@@ -65,7 +65,7 @@ function numbersInText(text: string): string[] {
 }
 
 /** An address with a phone number in it: a messenger's page for the number, or a parameter of that name. */
-const NUMBER_ADDRESS = /(?:(?<![\w-])(?:(?:wa|t|telegram|zalo)\.me\/|signal\.me\/#p\/)|[?&]phone=)(?:\+|%2b)?(\d{7,15})(?![\w%-])[^\s<>"]*/g;
+const NUMBER_ADDRESS = /(?:(?<![\w-])(?:(?:wa|t|telegram|zalo)\.me\/|signal\.me\/#p\/)|[?&]phone=)(?:\+|%2b)?(\d(?:[.-]?\d){6,14})(?![\w%-])/g;
 /** "Zalo:", or what else can stand before the plus sign. */
 const LABEL = /^(?:[\p{L}/.]+:|[\p{L}.@]+(?=\+))/u;
 /** A handle, an ID or the address of a page. A bare number of 14 or more digits counts as the ID of an account. */

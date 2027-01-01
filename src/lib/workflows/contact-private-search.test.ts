@@ -36,7 +36,7 @@ describe.each(KINDS)("a channel of the kind %s", (kind) => {
     ["user_12345678", "12345678"],
     ["robin#12345678", "12345678"],
     ["@12345678", "12345678"],
-    ["#12345678", "12345678"],
+    ["#12345678901", "12345678901"],
     ["https://zalo.me/12345678-robin", "12345678"],
     ["urn:li:member:12345678", "12345678"],
     ["https://t.me/robin/12345678", "12345678"],
@@ -52,7 +52,7 @@ describe.each(KINDS)("a channel of the kind %s", (kind) => {
   it.each([
     "+1 555 010 0222", "15550100222", "(555) 010-0222", "0015550100222", "tel:+15550100222", "Zalo: +1 555 010 0222", "Zalo:15550100222", "ĐT/Zalo:15550100222", "Tel.+15550100222", "@+15550100222",
     "@robin, +1 555 010 0222", "+1 555 010 0222 (Robin, 2019-2024)", "https://www.linkedin.com/in/robin-sample-12345678/ +1 555 010 0222", "robin@example.com/15550100222",
-    "https://t.me/+15550100222", "t.me/15550100222", "https://telegram.me/+15550100222", "https://zalo.me/15550100222?src=qr", "https://signal.me/#p/+15550100222", "https://wa.me/15550100222", "https://api.whatsapp.com/send?text=Hi&phone=%2B15550100222", "https://api.whatsapp.com/send?phone=15550100222",
+    "https://t.me/+15550100222", "t.me/15550100222", "https://telegram.me/+15550100222", "https://zalo.me/15550100222?src=qr", "https://signal.me/#p/+15550100222", "https://wa.me/15550100222", "https://wa.me/+1-555-010-0222", "https://api.whatsapp.com/send?text=Hi&phone=%2B15550100222", "https://api.whatsapp.com/send?phone=15550100222",
   ])("with %s has that phone number, and no other one", (value) => {
     const id = withChannel(kind, value);
     expect(counts(id, NUMBER)).toBe(true);
@@ -75,11 +75,11 @@ describe("a number beside years in a name", () => {
   const BETWEEN = [", ", ",", "; ", " | ", "|", " · ", " • ", " ", " / ", "/", " - ", " – ", ". ", ": ", " since ", " (", " ["];
 
   it.each(BETWEEN.flatMap((between) => ["+1 555 010 0222", "(555) 010-0222", "555.010.0222"].flatMap((number) => [
-    `Robin ${number}${between}2019-2024`, `Robin ${number}${between}2019 – 2024`, `Robin ${number}${between}2019-24`, `Robin ${number}${between}2024`, `Robin 2019-2024${between}${number}`, `Robin 2019${between}${number}`,
+    `Robin ${number}${between}2019-2024`, `Robin ${number}${between}2019 – 2024`, `Robin ${number}${between}2019-24`, `Robin ${number}${between}1998-2004`, `Robin ${number}${between}2024`, `Robin 2019-2024${between}${number}`, `Robin 2019${between}${number}`,
   ])))("%s: the number counts, the years don't", (name) => {
     const id = withName(name);
     expect(counts(id, NUMBER.slice(1))).toBe(true);
-    const pages = [search("2019-2024"), search("20192024"), search("Acme 2024"), "https://acme.example/2019/2024/team"];
+    const pages = [search("2019-2024"), search("20192024"), search("1998-2004"), search("Acme 2024"), "https://acme.example/2019/2024/team"];
     expect(check(id, ...pages)).toEqual({ report: { visitedUrls: pages }, hasSearch: false });
   });
 
@@ -95,6 +95,8 @@ describe("a number beside years in a name", () => {
     ["Robin +1 555 010 2024", "15550102024", "15550100999"],
     ["Robin +1 555 010 2024, 2019-2024", "15550102024", "20192024"],
     ["Robin +44 20 7946 2024", "442079462024", "442079460000"],
+    ["Robin +62 8123 4567 2024", "62812345672024", "15550100999"],
+    ["Robin +62 8123 4567 8901", "62812345678901", "62812345670000"],
   ])("%s: a number that ends like a year counts as a whole", (name, number, other) => {
     const id = withName(name);
     expect(counts(id, number)).toBe(true);
