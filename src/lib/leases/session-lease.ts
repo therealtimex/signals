@@ -47,7 +47,7 @@ export function getSessionLease(connectionId: string): BrowserSessionLease | und
     .get();
 }
 
-/** True while the session is reserved for anybody but this run. Each holder's name ends with what it is for. */
+/** True while the session is reserved for anybody but this run. A run's holder ends with the run's ID. */
 export function isLeasedToAnother(connectionId: string, runId: string): boolean {
   const lease = getSessionLease(connectionId);
   return lease !== undefined && lease.expiresAt >= nowSec() && !lease.holder.endsWith(`:${runId}`);

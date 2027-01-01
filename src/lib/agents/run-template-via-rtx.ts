@@ -38,6 +38,7 @@ import {
 } from "@/lib/rtx/cli-provisioning";
 import { getOrCreateTemplateThread } from "@/lib/rtx/template-thread";
 import { THIS_START, putWaitingRunBack } from "@/lib/db/queries/waiting-runs";
+import { isBrowserInUse } from "@/lib/rtx/browser-in-use";
 import { mintEventReportKey } from "@/lib/workflows/event-sources/access";
 import {
   takeRunThread,
@@ -301,8 +302,8 @@ function readWaitingRunStart(input: RunTemplateViaRtxInput, eventReportKeyHash?:
 /** What a caller is told about a run that waits. Agents read it, too. */
 export const WAITING_RUN_MESSAGE =
   "The run waits in Signals for its turn, because runs of one workflow go one after the other. Signals normally " +
-  "starts it when the agent is done with the run ahead. Don't start it again, and don't wait for its " +
-  "result in this turn.";
+  "starts it when the agent is done with the run ahead and, if the run needs the signed-in browser, that is free. " +
+  "Don't start it again, and don't wait for its result in this turn.";
 
 function describeWaitingRun(
   run: WorkflowRun,
@@ -713,6 +714,7 @@ export async function runTemplateViaRtx(
   let sourcePreparation: SnowballSourcePreparation | null = null;
   let threadLivenessFailure: Extract<TemplateThreadLiveness, { alive: false }> | null = null;
   let hasThread = false;
+  let hasReadSource = false;
 
   /**
    * Drop the composed dispatch's capability when the dispatch never happened.
@@ -756,6 +758,18 @@ export async function runTemplateViaRtx(
     if (owner === "network_snowball") return releaseNetworkSnowballTargetForRun(run.id);
     await giveBackResearchTab(run.id, env, fetchImpl);
     return releaseContactWebResearchTarget(leaseId);
+  };
+
+  /**
+   * For a run that has waited and can't have its browser: it goes on waiting if somebody uses that (#948).
+   * Nothing was sent, and the run holds neither a lease nor a token yet. Another try would read the source
+   * of a snowball a second time, out of the same budget, so after that the run doesn't go back.
+   */
+  const waitForBrowser = async (reason: string) => {
+    if (!waitedRecord || preparedLeaseId || hasReadSource) return null;
+    if (reason !== "SESSION_LEASE_HELD" && !(await isBrowserInUse(run.id, mergedConfig, env, fetchImpl))) return null;
+    const held = putWaitingRunBack(run.id);
+    return held && describeWaitingRun(held, waitedRecord.behindRunId);
   };
 
   try {
@@ -865,6 +879,7 @@ export async function runTemplateViaRtx(
     if (isNetworkSnowballTemplateConfig(runtimeConfig)) {
       const snowball = readNetworkSnowballConfig(runtimeConfig);
       if (snowball.seedType === "source_url" && snowball.seedValue) {
+        hasReadSource = true;
         let unreadableSource: UnreadableSnowballSource | null = null;
         try {
           sourcePreparation = await prepareNetworkSnowballSource({
@@ -998,6 +1013,8 @@ export async function runTemplateViaRtx(
             details: prepared.error.details,
           }
         : null;
+      const waiting = targetFailure && (await waitForBrowser(targetFailure.code));
+      if (waiting) return waiting;
       if (targetFailure) {
         updateWorkflowRun(run.id, {
           errors: JSON.stringify([targetFailure.message]),
@@ -1056,6 +1073,8 @@ export async function runTemplateViaRtx(
         env,
         fetchImpl,
       );
+      const waiting = browser.ok ? null : await waitForBrowser(browser.error.reason);
+      if (waiting) return waiting;
       if (!browser.ok) {
         const completedAt = Math.floor(Date.now() / 1000);
         updateWorkflowRun(run.id, {
@@ -1151,6 +1170,8 @@ export async function runTemplateViaRtx(
         env,
         fetchImpl,
       );
+      const waiting = prepared.ok ? null : await waitForBrowser(prepared.error.code);
+      if (waiting) return waiting;
       if (!prepared.ok) {
         const completedAt = Math.floor(Date.now() / 1000);
         updateWorkflowRun(run.id, {

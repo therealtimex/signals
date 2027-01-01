@@ -68,9 +68,9 @@ export function WaitingRunCard({ run }: { run: { id: string; status: string; con
             ) : null}
           </p>
           <p className="text-xs text-muted-foreground">
-            Signals normally starts it when the agent is done with the run ahead. If RealTimeX can&apos;t tell,
-            Signals normally starts it after there has been no sign of that run for a while. After 24 hours of
-            waiting, the run is cancelled.
+            Signals normally starts it when the agent is done with the run ahead and, if the run needs your
+            signed-in browser, that is free. If RealTimeX can&apos;t tell whether the agent is done, Signals normally starts it after
+            there has been no sign of that run for a while. After 24 hours of waiting, the run is cancelled.
           </p>
         </div>
         <CancelButton runId={run.id} />

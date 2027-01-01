@@ -56,8 +56,9 @@ Signals also takes a blank tab of its own for the run and stores its CDP target 
 `<session>-research`: a pinned tab stays pinned for its name, and the publishing scripts use the plain
 one. When the run ends, Signals normally blanks the tab before it releases the lease, so the next run uses it
 again. It waits at most five seconds for that and goes on for up to a minute meanwhile. The tab keeps its
-page when a person drives the browser then, when RealTimeX doesn't answer, or when Signals cancelled the
-run without ending its agent's session; the next run then opens another tab. If Signals can't get a tab for the run, the agent uses an open page of the
+page when a person drives the browser then, when RealTimeX doesn't answer, when Signals stops just then, when
+something other than a web research run with a tab of its own has reserved the session by then, or when Signals
+cancelled the run without ending its agent's session; the next run then normally opens another tab. If Signals can't get a tab for the run, the agent uses an open page of the
 platform, even one that a person opened, and without one the run ends as failed.
 
 The web-research run uses `get_contact_arpp` as its v1 gap checklist (`sameAs`, biography/headline,
@@ -123,7 +124,10 @@ Dashboard endpoints:
 
 **Runs that wait (#556).** Research runs normally share one RealTimeX thread and go one after the other. A run
 that starts while the agent works on another one is normally kept in Signals and sent when that
-agent is done, or cancelled after 24 hours. The `GET` reports it as `pending` with `waiting: true`. A new `POST` for
+agent is done, or cancelled after 24 hours. It also waits on while another run, a publish job or a check by
+Signals holds the lease of its browser session, or while a person drives that browser. A new start
+isn't kept back for the browser: when no run is ahead of it and no agent works, it ends at once, for a held lease
+with the reason `SESSION_LEASE_HELD`. A run made with **Continue** waits, too. The `GET` reports it as `pending` with `waiting: true`. A new `POST` for
 the contact answers `409` meanwhile. `POST /api/workflows/:id/stop` cancels a run that waits.
 
 **Unconfirmed handoffs (#581).** RealTimeX sometimes cannot confirm that the terminal took the

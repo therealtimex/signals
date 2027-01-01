@@ -14,6 +14,7 @@ import {
   type PlatformTargetErrorCode,
 } from "@/lib/platforms/target-errors";
 import type { EnvLike } from "@/lib/rtx/env";
+import { CONTACT_WEB_RESEARCH_LEASE_HOLDER_PREFIX } from "@/lib/workflows/contact-web-research";
 import { reserveResearchTab } from "@/lib/workflows/contact-web-research-tab";
 
 export const CONTACT_WEB_RESEARCH_TARGET_PLATFORM_ORDER = ["linkedin", "x"] as const;
@@ -21,7 +22,6 @@ export type ContactWebResearchTargetPlatform =
   (typeof CONTACT_WEB_RESEARCH_TARGET_PLATFORM_ORDER)[number];
 
 export const CONTACT_WEB_RESEARCH_LEASE_TTL_SECONDS = 600;
-export const CONTACT_WEB_RESEARCH_LEASE_HOLDER_PREFIX = "contact-web-research:";
 export const CONTACT_WEB_RESEARCH_SETTINGS_PATH = "/dashboard/settings?tab=platforms";
 
 export type ContactWebResearchTargetSelection = {
@@ -63,7 +63,7 @@ function objectValue(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-function explicitTargetId(config: Record<string, unknown>): string | null {
+export function explicitTargetId(config: Record<string, unknown>): string | null {
   const direct = typeof config.targetId === "string" ? config.targetId.trim() : "";
   if (direct) return direct;
   const research = objectValue(config.contactWebResearch);

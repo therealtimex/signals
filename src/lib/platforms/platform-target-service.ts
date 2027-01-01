@@ -50,7 +50,7 @@ export type PrepareCurrentPlatformTargetInput = {
   intent: "browse" | "publish";
   leaseTtlSeconds?: number;
   holder?: string;
-  /** Check X in a tab of Signals' own, too, and in the first open X tab only without one. LinkedIn always has one. */
+  /** Check X in a tab of Signals' own, too, and in the first open X tab only when that fails. LinkedIn always has one. */
   inOwnTab?: boolean;
 };
 

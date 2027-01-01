@@ -14,6 +14,7 @@ import {
   readWorkflowTerminalLifecycle,
   writeWorkflowTerminalLifecycle,
 } from "@/lib/rtx/workflow-terminal-lifecycle";
+import * as terminalReconciler from "@/lib/rtx/workflow-terminal-reconciler";
 import { reconcileWorkflowTerminalCleanups } from "@/lib/rtx/workflow-terminal-reconciler";
 import {
   isWorkflowRunTerminalTimeout,
@@ -335,10 +336,17 @@ describe("workflow-run terminal watchdog", () => {
       posted: true,
     });
 
+    const cleanUp = vi.spyOn(terminalReconciler, "requestWorkflowTerminalCleanup").mockImplementation(() => {
+      // It sends the next waiting run, which needs the browser (#948).
+      expect(getSessionLeaseById(lease.leaseId)).toBeUndefined();
+      return { scheduled: false, sessionId: null };
+    });
+
     await expect(releaseTimedOutWorkflowTerminalRun(run.id)).resolves.toMatchObject({
       released: true,
     });
     expect(giveBackTab.mock.calls[0]?.[0]).toBe(run.id);
+    expect(cleanUp).toHaveBeenCalledOnce();
     expect(getSessionLeaseById(lease.leaseId)).toBeUndefined();
   });
 

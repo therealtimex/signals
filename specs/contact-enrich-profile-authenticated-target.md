@@ -282,8 +282,8 @@ B6. If the lease will expire before you finish, renew: prepare_platform_target {
 
 The tab (#947): after the check, while the run holds the lease, Signals takes a tab of its own
 (`reserveResearchTab`) and stores its CDP target ID as `researchTarget.tabId`. When the run ends,
-Signals blanks the tab before it releases the lease (`giveBackResearchTab`), so the next run finds
-it, whatever page the last one ended on. When a stop of Signals interrupted the start, a later run
+Signals normally blanks the tab before it releases the lease (`giveBackResearchTab`), so the next run
+normally finds it, whatever page the last one ended on. When a stop of Signals interrupted the start, a later run
 blanks the tab that it left. It doesn't touch the tab of a run that is still running.
 
 Also change existing lines: "Open this in RealTimeX Browser" → "Open this in the attached
