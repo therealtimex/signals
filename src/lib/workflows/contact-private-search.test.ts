@@ -1,0 +1,118 @@
+/** Which stored details of a contact count as its numbers and addresses when a reported search is checked (#743). */
+import { beforeEach, describe, expect, it } from "vitest";
+import { createContactChannel } from "@/lib/db/queries/contact-channels";
+import { createContact } from "@/lib/db/queries/contacts";
+import { createIdentity } from "@/lib/db/queries/identities";
+import { cutPrivateSearches } from "@/lib/privacy/reported-searches";
+import { listPrivateValues } from "@/lib/workflows/contact-private-search";
+import { resetCoreTables } from "@/test/db";
+
+beforeEach(() => resetCoreTables());
+
+const NUMBER = "15550100222";
+const search = (query: string) => `https://www.google.com/search?q=${encodeURIComponent(query)}`;
+const withName = (name: string) => createContact({ name }).id;
+function withChannel(channelType: string, value: string): string {
+  const id = withName("Robin Sample");
+  createContactChannel({ contactId: id, channelType, value, source: "test" });
+  return id;
+}
+/** What the check says about these addresses, reported as opened. */
+const check = (contactId: string, ...visitedUrls: string[]) => cutPrivateSearches({ visitedUrls }, listPrivateValues(contactId));
+const counts = (contactId: string, query: string) => check(contactId, search(query)).hasSearch;
+
+const KINDS = ["telegram", "signal", "zalo", "wechat", "discord", "slack", "other"];
+
+describe.each(KINDS)("a channel of the kind %s", (kind) => {
+  it.each([
+    ["https://www.linkedin.com/in/robin-sample-12345678/", "12345678"],
+    ["linkedin.com/in/robin-sample-12345678", "12345678"],
+    ["https://www.facebook.com/12345678901", "12345678901"],
+    ["https://www.facebook.com/profile.php?id=100012345678901", "100012345678901"],
+    ["https://acme.example:8080/12345678", "12345678"],
+    ["100012345678901", "100012345678901"],
+    ["robin-sample-12345678", "12345678"],
+    ["robin.12345678", "12345678"],
+    ["user_12345678", "12345678"],
+    ["robin#12345678", "12345678"],
+    ["@12345678", "12345678"],
+    ["urn:li:member:12345678", "12345678"],
+    ["Robin, 2019-2024", "2019-2024"],
+  ])("with %s has no phone number", (value, digits) => {
+    const id = withChannel(kind, value);
+    const pages = [`https://www.linkedin.com/in/robin-sample-${digits}/`, `https://www.facebook.com/profile.php?id=${digits}`, search(digits)];
+    expect(check(id, ...pages)).toEqual({ report: { visitedUrls: pages }, hasSearch: false });
+  });
+
+  it.each([
+    "+1 555 010 0222", "15550100222", "(555) 010-0222", "0015550100222", "tel:+15550100222", "Zalo: +1 555 010 0222", "Zalo:15550100222", "ĐT/Zalo:15550100222", "Tel.+15550100222", "@+15550100222",
+    "@robin, +1 555 010 0222", "+1 555 010 0222 (Robin, 2019-2024)", "https://www.linkedin.com/in/robin-sample-12345678/ +1 555 010 0222",
+    "https://t.me/+15550100222", "t.me/15550100222", "https://telegram.me/+15550100222", "https://zalo.me/15550100222?src=qr", "https://signal.me/#p/+15550100222", "https://wa.me/15550100222", "https://api.whatsapp.com/send?text=Hi&phone=%2B15550100222",
+  ])("with %s has that phone number, and no other one", (value) => {
+    const id = withChannel(kind, value);
+    expect(counts(id, NUMBER)).toBe(true);
+    expect(counts(id, "12345678")).toBe(false);
+    expect(counts(id, "2019-2024")).toBe(false);
+  });
+
+  it.each(["robin@example.com", "Robin <robin@example.com>", "https://mail.example/?to=robin@example.com"])("with %s has that email address", (value) => {
+    expect(counts(withChannel(kind, value), "robin@example.com")).toBe(true);
+  });
+});
+
+describe("a channel for phone numbers", () => {
+  it.each(["phone", "whatsapp", "imessage"])("of the kind %s is a number, also one that looks like years", (kind) => {
+    expect(counts(withChannel(kind, "2019 2024"), "20192024")).toBe(true);
+  });
+});
+
+describe("a number beside years in a name", () => {
+  const BETWEEN = [", ", ",", "; ", " | ", "|", " · ", " • ", " ", " / ", "/", " - ", " – ", ". ", ": ", " since ", " (", " ["];
+
+  it.each(BETWEEN.flatMap((between) => ["+1 555 010 0222", "(555) 010-0222", "555.010.0222"].flatMap((number) => [
+    `Robin ${number}${between}2019-2024`, `Robin ${number}${between}2019 – 2024`, `Robin ${number}${between}2019-24`, `Robin ${number}${between}2024`, `Robin 2019-2024${between}${number}`, `Robin 2019${between}${number}`,
+  ])))("%s: the number counts, the years don't", (name) => {
+    const id = withName(name);
+    expect(counts(id, NUMBER.slice(1))).toBe(true);
+    const pages = [search("2019-2024"), search("20192024"), search("Acme 2024"), "https://acme.example/2019/2024/team"];
+    expect(check(id, ...pages)).toEqual({ report: { visitedUrls: pages }, hasSearch: false });
+  });
+
+  it.each(BETWEEN.flatMap((between) => [`Robin robin@example.com${between}2019-2024`, `Robin 2019-2024${between}robin@example.com`, `Robin <robin@example.com>${between}2019-2024`]))("%s: the email address counts, the years don't", (name) => {
+    const id = withName(name);
+    expect(counts(id, "robin@example.com")).toBe(true);
+    const pages = [search("2019-2024"), search("20192024"), "https://acme.example/2019/2024/team"];
+    expect(check(id, ...pages)).toEqual({ report: { visitedUrls: pages }, hasSearch: false });
+  });
+
+  it.each([
+    ["Robin +852 2019 2024", "85220192024", "85220100999"],
+    ["Robin +1 555 010 2024", "15550102024", "15550100999"],
+    ["Robin +1 555 010 2024, 2019-2024", "15550102024", "20192024"],
+    ["Robin +44 20 7946 2024", "442079462024", "442079460000"],
+  ])("%s: a number that ends like a year counts as a whole", (name, number, other) => {
+    const id = withName(name);
+    expect(counts(id, number)).toBe(true);
+    expect(counts(id, other)).toBe(false);
+  });
+
+  it("reads a long name in time", () => {
+    for (const part of ["2019-", "2019 ", "1 ", "+1 555 010 0222, "]) expect(counts(withName(part.repeat(4_000)), "robin")).toBe(false);
+  });
+});
+
+describe("an email address inside a stored web address", () => {
+  it.each([
+    "https://mail.example/?to=robin@example.com", "https://mail.example/?to=robin%40example.com", "https://mail.example/?to=robin%2540example.com",
+    "https://mail.example/compose/robin@example.com/new", "https://mail.example/?name=Robin%20Sample&to=robin%40example.com&page=1", "https://mail.example/#to=robin@example.com",
+    "https://accounts.example/?continue=https%3A%2F%2Fmail.example%2F%3Fto%3Drobin%2540example.com", "mail.example/?to=robin@example.com", "mailto:robin@example.com?subject=Hi",
+  ])("%s counts as that address", (stored) => {
+    const inChannel = withChannel("other", stored);
+    const inAccount = withName("Robin Sample");
+    createIdentity({ contactId: inAccount, platform: "gmail", platformUserId: "robin-sample", platformUrl: stored });
+    for (const id of [inChannel, inAccount]) {
+      expect(check(id, search("robin@example.com"))).toEqual({ report: { visitedUrls: ["https://www.google.com/search?q=removed"] }, hasSearch: true });
+      expect(counts(id, "kim@example.com")).toBe(false);
+    }
+  });
+});
