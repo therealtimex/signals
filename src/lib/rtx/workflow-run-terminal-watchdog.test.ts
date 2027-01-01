@@ -8,6 +8,7 @@ import { createTemplate } from "@/lib/db/queries/workflow-templates";
 import * as resourceTeardown from "@/lib/rtx/resource-teardown";
 import * as workflowCompletionThread from "@/lib/rtx/workflow-completion-thread";
 import * as browserSessions from "@/lib/rtx/browser-sessions";
+import * as researchTab from "@/lib/workflows/contact-web-research-tab";
 import {
   beginWorkflowTerminalDispatch,
   readWorkflowTerminalLifecycle,
@@ -327,6 +328,9 @@ describe("workflow-run terminal watchdog", () => {
         sessionId: "cli-agent:research-timeout",
       },
     });
+    const giveBackTab = vi.spyOn(researchTab, "giveBackResearchTab").mockImplementation(async () => {
+      expect(getSessionLeaseById(lease.leaseId)).toBeDefined();
+    });
     vi.spyOn(workflowCompletionThread, "postWorkflowCompletionThreadMessage").mockResolvedValue({
       posted: true,
     });
@@ -334,6 +338,7 @@ describe("workflow-run terminal watchdog", () => {
     await expect(releaseTimedOutWorkflowTerminalRun(run.id)).resolves.toMatchObject({
       released: true,
     });
+    expect(giveBackTab.mock.calls[0]?.[0]).toBe(run.id);
     expect(getSessionLeaseById(lease.leaseId)).toBeUndefined();
   });
 

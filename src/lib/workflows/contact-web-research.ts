@@ -412,6 +412,42 @@ function buildBusinessEmailLines(context: ContactWebResearchBriefContext): strin
   ];
 }
 
+/** Where Signals leaves the tab of a run for its agent. agent-browser before 0.34.0 shows no target ID. */
+export function researchTabAddress(workflowRunId: string): string {
+  return `about:blank#signals-run-${workflowRunId}`;
+}
+
+/** How the agent gets to its tab, and stays there: agent-browser goes over to every tab that opens. */
+function buildBrowserTabLines(
+  workflowRunId: string,
+  target: ContactWebResearchPreparedTarget,
+): { attach: string[]; hops: string } {
+  const { sessionName, tabId } = target;
+  const ab = `agent-browser --session ${researchConnectionName(target)}`;
+  const ignored = 'Ignore devtools://, /cli-browser/index.html, file:///.../src/cli-browser/index.html, and the target titled "RealTimeX Browser".';
+  const inThisSession = `runs in this same session so its cookies and the ${target.platform} login are retained`;
+  if (!tabId) {
+    return {
+      attach: [`B2. Attach without launching a browser: ${ab} connect <remoteDebugPort>; then ${ab} tab. ${ignored} Signals could not open a tab for this run, so select the HTTPS content target whose host is ${new URL(target.startUrl).hostname}, even if a person opened it; if none exists, fail closed rather than attaching elsewhere.`],
+      hops: `B4. Every hop (Google search, refined search, profile visits, company pages) ${inThisSession}.`,
+    };
+  }
+  const address = researchTabAddress(workflowRunId);
+  return {
+    attach: [
+      `B2. Attach without launching a browser: ${ab} connect <remoteDebugPort>; then ${ab} --pin-tab tab ${tabId}. That is the blank tab Signals opened for this run, at ${address}. Use "${researchConnectionName(target)}" in every agent-browser command of this run: it names only agent-browser's own connection, and the browser session stays ${sessionName}.`,
+      `    agent-browser before 0.34.0 answers "Unknown command: --pin-tab". Then run ${ab} tab, find the tab at ${address}, note its ID (t1, t2, ...; before 0.26.0 a number that changes when a tab closes, so look it up by its page each time), and run ${ab} tab <ID> before every open, snapshot and other page command, because this version goes over to every tab that opens.`,
+      "    If your tab isn't there, or is closed later (tab_gone), don't go on in another tab: call complete_workflow_run with status \"failed\" and errors [\"browser_session_unavailable: the tab of this run is gone\"].",
+    ],
+    hops: `B4. Every hop (Google search, refined search, profile visits, company pages) ${inThisSession}, and in your tab. The other tabs are a person's or Signals': don't navigate or close them. If a click of yours opens another tab, close that one and open its address in yours. Leave your tab as it is at the end: Signals clears it.`,
+  };
+}
+
+/** A pin stays on for its name, and the publishing scripts use the session's name without choosing a tab. */
+function researchConnectionName({ sessionName, tabId }: ContactWebResearchPreparedTarget): string {
+  return tabId ? `${sessionName}-research` : sessionName;
+}
+
 export function buildContactWebResearchBriefSection(input: {
   workflowRunId: string;
   config: Record<string, unknown>;
@@ -420,6 +456,7 @@ export function buildContactWebResearchBriefSection(input: {
 }): string {
   const { contact } = input.context;
   const { researchTarget } = input.context;
+  const tabLines = buildBrowserTabLines(input.workflowRunId, researchTarget);
   const corporateDomain = corporateEmailDomain(contact.email);
   const query = buildContactWebResearchQuery(contact);
   const refinedQuery = buildContactWebResearchRefinedQuery(contact);
@@ -459,9 +496,9 @@ export function buildContactWebResearchBriefSection(input: {
     `Lease ID: ${researchTarget.leaseId}   Lease expires: ${new Date(researchTarget.leaseExpiresAt * 1000).toISOString()} (renew below if needed)`,
     `B1. Discover the already-prepared session port: realtimex-pp-cli list-browser-sessions --agent --compact=false --data-source live --no-cache → exact entry with sessionName "${researchTarget.sessionName}" → remoteDebugPort (or runtime.remoteDebugPort/runtime.port).`,
     "    prepare_platform_target already started and verified this session. If the exact entry is absent, stopped, or has no positive remoteDebugPort, fail closed. Never run create-browser-session, start-browser-session, stop-browser-session, or delete-browser-session; never use another session name.",
-    `B2. Attach without launching a browser: agent-browser --session ${researchTarget.sessionName} connect <remoteDebugPort>; then agent-browser --session ${researchTarget.sessionName} tab. Ignore devtools://, /cli-browser/index.html, file:///.../src/cli-browser/index.html, and the target titled "RealTimeX Browser". Select the HTTPS content target whose host matches ${researchTarget.startUrl}/${researchTarget.platform}; if none exists, fail closed rather than attaching elsewhere.`,
+    ...tabLines.attach,
     "B3. Navigate ONLY through agent-browser (open <url>) inside this session. Never open URLs through realtimex-pp-cli start-browser-session --url — the session allowlist blocks non-platform origins on that path.",
-    `B4. Every hop (Google search, refined search, profile visits, company pages) runs in this same session so its cookies and the ${researchTarget.platform} login are retained.`,
+    tabLines.hops,
     "B5. If B1–B2 fail, do not research in any other profile. Call complete_workflow_run with status \"failed\" and errors [\"browser_session_unavailable: <detail>\"].",
     `B6. If the lease will expire before you finish, renew: prepare_platform_target { targetId: "${researchTarget.targetId}", intent: "browse", leaseId: "${researchTarget.leaseId}", holder: "contact-web-research:${input.workflowRunId}" }. Do not release the lease yourself; complete_workflow_run releases it.`,
     "",
@@ -491,7 +528,7 @@ export function buildContactWebResearchBriefSection(input: {
     "",
     "### Verified LinkedIn profile mining gate (required before completion)",
     "- On every matching LinkedIn /in/ profile, inspect the visible About text, Contact info when available, and the complete visible Experience section (including the same-profile Show all experiences control and its resulting details view). Existing identity or employment rows do not satisfy this gate.",
-    `- LinkedIn renders Experience lazily, below the fold, so a snapshot taken at the top of the profile does not show it. Before deciding Experience is missing: scroll it into view (agent-browser --session ${researchTarget.sessionName} scrollintoview "#experience", or scroll down 2000 repeated until the page bottom), wait for it to render (wait 2000), then take a fresh snapshot. If the page stays blank, check document.visibilityState as the agent-browser skill describes.`,
+    `- LinkedIn renders Experience lazily, below the fold, so a snapshot taken at the top of the profile does not show it. Before deciding Experience is missing: scroll it into view (agent-browser --session ${researchConnectionName(researchTarget)} scrollintoview "#experience", or scroll down 2000 repeated until the page bottom), wait for it to render (wait 2000), then take a fresh snapshot. If the page stays blank, check document.visibilityState as the agent-browser skill describes.`,
     "- If Experience is still missing, or the Show all experiences control does not render, open the profile's own Experience details view in the same session: https://www.linkedin.com/in/<slug>/details/experience/ with the verified profile's exact slug. Wait for its list, then snapshot. It is the page Show all experiences opens, so it is part of the same profile and does not consume another page visit.",
     ...(experienceDetailsLines.length > 0
       ? ["  Experience details views for the known LinkedIn candidates:", ...experienceDetailsLines]

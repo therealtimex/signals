@@ -120,6 +120,7 @@ import {
 } from "@/lib/workflows/contact-web-research";
 import { readContactWebResearchEmployer } from "@/lib/workflows/contact-web-research-employer";
 import { resolveEmailVerificationSettings } from "@/lib/settings/email-verification-settings";
+import { giveBackResearchTab } from "@/lib/workflows/contact-web-research-tab";
 import {
   CONTACT_WEB_RESEARCH_SETTINGS_PATH,
   prepareContactWebResearchTarget,
@@ -746,15 +747,15 @@ export async function runTemplateViaRtx(
     }
   }
   /** The lease is the launcher's. The browser session is the user's connection, so it stays (#388). */
-  const releaseLauncherOwnedResources = () => {
+  const releaseLauncherOwnedResources = async () => {
     if (!preparedLeaseId) return null;
     const leaseId = preparedLeaseId;
     const owner = preparedLeaseOwner;
     preparedLeaseId = null;
     preparedLeaseOwner = null;
-    return owner === "network_snowball"
-      ? releaseNetworkSnowballTargetForRun(run.id)
-      : releaseContactWebResearchTarget(leaseId);
+    if (owner === "network_snowball") return releaseNetworkSnowballTargetForRun(run.id);
+    await giveBackResearchTab(run.id, env, fetchImpl);
+    return releaseContactWebResearchTarget(leaseId);
   };
 
   try {
@@ -1429,7 +1430,7 @@ export async function runTemplateViaRtx(
     if (!launch.success) {
       let errorMessage = launch.error;
       try {
-        releaseLauncherOwnedResources();
+        await releaseLauncherOwnedResources();
       } catch (error) {
         errorMessage += ` Resource cleanup failed: ${error instanceof Error ? error.message : "unknown error"}`;
       }
@@ -1542,6 +1543,10 @@ export async function runTemplateViaRtx(
       rtxThreadSlug: resolvedThread,
     });
 
+    // The agent may have reported already. Then its tab is given back, and the run must not name it again.
+    if (researchTarget) {
+      runtimeConfig = { ...runtimeConfig, researchTarget: parseObject(getWorkflowRun(run.id)?.config).researchTarget };
+    }
     const acceptedLifecycle = settleWorkflowTerminalDispatch(
       readWorkflowTerminalLifecycle(getWorkflowRun(run.id)?.config) ??
         dispatchLifecycle,
@@ -1617,7 +1622,7 @@ export async function runTemplateViaRtx(
     }
     if (!dispatchAccepted) {
       try {
-        releaseLauncherOwnedResources();
+        await releaseLauncherOwnedResources();
       } catch (releaseError) {
         message += ` Resource cleanup failed: ${releaseError instanceof Error ? releaseError.message : "unknown error"}`;
       }

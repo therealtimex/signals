@@ -103,6 +103,9 @@ somebody uses the blank tab, the next check opens another one. So does a second 
 while the first is running, unless another blank tab of Signals' own is free. `linkedin-publish.cjs` puts the blank
 tab back when it started there and the post is verified; otherwise it leaves the page to look at.
 
+A **Contact Web Research** run without a chosen account checks X in a tab of Signals' own, too. Each such
+run keeps a tab of Signals' own for its agent until it ends (see `rtx-agent-browser-enrichment.md`).
+
 A **post check** without a usable X API sign-in uses the same tab of Signals' own: it loads the published
 post once, reads the page until the account, the text and the files are the same twice, half a second or more apart, and leaves the tab blank. It takes a lease
 of 90 seconds, clicks nothing and starts a stopped session, but never creates one. The tab stays as it

@@ -14,6 +14,7 @@ import { getSystemTemplateByName } from "@/lib/db/queries/workflow-templates";
 import { CONTACT_WEB_RESEARCH_TEMPLATE_NAME, seedTemplates } from "@/lib/db/seed-templates";
 import { getContactWebResearchState } from "@/lib/contacts/web-research-state";
 import * as workflowCompletionThread from "@/lib/rtx/workflow-completion-thread";
+import * as terminalReconciler from "@/lib/rtx/workflow-terminal-reconciler";
 import {
   beginWorkflowTerminalDispatch,
   readWorkflowTerminalLifecycle,
@@ -38,6 +39,7 @@ import {
 } from "@/lib/rtx/workflow-terminal-reconciler-runner";
 import { resetRtxBootstrapState } from "@/lib/rtx/bootstrap";
 import { buildContactWebResearchTemplateConfig } from "@/lib/workflows/contact-web-research";
+import * as researchTab from "@/lib/workflows/contact-web-research-tab";
 import { buildNetworkSnowballTemplateConfig } from "@/lib/workflows/network-snowball";
 import {
   ensureBrowserConnection,
@@ -914,9 +916,19 @@ describe("Contact Web Research dispatch-liveness watchdog (#572)", () => {
         preparedAt: minutesAgoSec(20),
       },
     });
+    const giveBackTab = vi.spyOn(researchTab, "giveBackResearchTab").mockImplementation(async () => {
+      expect(getSessionLeaseById(lease.leaseId)).toBeDefined();
+    });
+    // The clean-up sends the next waiting run, which needs the browser.
+    const cleanUp = vi.spyOn(terminalReconciler, "requestWorkflowTerminalCleanup").mockImplementation(() => {
+      expect(getSessionLeaseById(lease.leaseId)).toBeUndefined();
+      return { scheduled: false, sessionId: null };
+    });
 
     await expect(releaseLostWorkflowDispatch(run.id, RTX_ENV, sessionsFetch([]))).resolves
       .toMatchObject({ released: true });
+    expect(giveBackTab.mock.calls[0]?.[0]).toBe(run.id);
+    expect(cleanUp).toHaveBeenCalledOnce();
     expect(getSessionLeaseById(lease.leaseId)).toBeUndefined();
   });
 

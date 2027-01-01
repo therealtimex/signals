@@ -21,6 +21,7 @@ import {
   type WorkflowTerminalLifecycle,
 } from "@/lib/rtx/workflow-terminal-lifecycle";
 import { runWorkflowTerminalMaintenancePass } from "@/lib/rtx/workflow-terminal-reconciler-runner";
+import * as researchTab from "@/lib/workflows/contact-web-research-tab";
 import * as researchTarget from "@/lib/workflows/contact-web-research-target";
 import * as snowballTarget from "@/lib/workflows/network-snowball-target";
 import { resetCoreTables } from "@/test/db";
@@ -298,6 +299,10 @@ describe("cancelling a run that an agent works on (#850)", () => {
     "with a list that answers %s, the agent is %s and a reserved browser is released %i times", async (listing, agent, times) => {
       const release = vi.spyOn(snowballTarget, "releaseNetworkSnowballTargetForRun");
       const releaseResearch = vi.spyOn(researchTarget, "releaseContactWebResearchTargetFromRunConfig");
+      // Before the release: after it, the next run may have the tab.
+      const giveBackTab = vi.spyOn(researchTab, "giveBackResearchTab").mockImplementation(async () => {
+        expect(releaseResearch).not.toHaveBeenCalled();
+      });
       const stopBrowsers = vi.spyOn(browserTeardown, "stopRunOwnedBrowserSessions");
       const run = await start();
       const messages = host.state.sent.length;
@@ -305,6 +310,7 @@ describe("cancelling a run that an agent works on (#850)", () => {
       expect((await cancel(run.id)).agent).toBe(agent);
       expect(release).toHaveBeenCalledTimes(times);
       expect(releaseResearch).toHaveBeenCalledTimes(times);
+      expect(giveBackTab.mock.calls.map(([id]) => id)).toEqual(times ? [run.id] : []);
       expect(stopBrowsers).toHaveBeenCalledTimes(1);
       await vi.waitFor(() => expect(host.state.sent).toHaveLength(messages + 1));
       expect(host.state.sent.at(-1)!.body).toMatchObject({

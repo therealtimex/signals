@@ -19,6 +19,7 @@ import {
   getPlatformHomeUrl,
   probeAuthenticatedPlatformIdentity,
   withPlatformBrowserPage,
+  type OwnTabVisit,
 } from "@/lib/platforms/browser-connection";
 import {
   assertLinkedInMemberReadable,
@@ -49,9 +50,12 @@ export type PrepareCurrentPlatformTargetInput = {
   intent: "browse" | "publish";
   leaseTtlSeconds?: number;
   holder?: string;
+  /** Check X in a tab of Signals' own, too, and in the first open X tab only without one. LinkedIn always has one. */
+  inOwnTab?: boolean;
 };
 
 const CURRENT_TARGET_LOGIN_TIMEOUT_MS = 8_000;
+const OWN_TAB_LIMIT_MS = 30_000;
 
 function currentTargetCanonicalUrl(
   platform: PlatformTargetPlatform,
@@ -224,7 +228,7 @@ export async function prepareCurrentPlatformTarget(
   });
 
   try {
-    const liveIdentity = await withPlatformBrowserPage(
+    const checkOnPage = (visit?: OwnTabVisit) => withPlatformBrowserPage(
       input.platform,
       RTX_PUBLISH_SESSION_NAME,
       async (page) => {
@@ -243,7 +247,13 @@ export async function prepareCurrentPlatformTarget(
       },
       env,
       fetchImpl,
-    ).catch((error) => {
+      visit,
+    );
+    // Without a tab of Signals' own, an open X tab is enough for the check.
+    const check = input.inOwnTab && input.platform !== "linkedin"
+      ? checkOnPage({ stop: AbortSignal.timeout(OWN_TAB_LIMIT_MS), isOurs: () => true }).catch(() => checkOnPage())
+      : checkOnPage();
+    const liveIdentity = await check.catch((error) => {
       // Only workflow preflights (snowball, web research) call this; they degrade on an unavailable
       // connection, so a Dev instance refusal (ADR-541-5) is reported as one rather than thrown.
       if (error instanceof PlatformTargetError) throw error;

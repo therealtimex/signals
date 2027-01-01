@@ -264,9 +264,11 @@ Session name: <sessionName>   Start URL: <startUrl>
 Lease ID: <leaseId>   Lease expires: <ISO time from leaseExpiresAt seconds> (renew below if needed)
 B1. Discover the already-prepared session port: realtimex-pp-cli list-browser-sessions --agent --compact=false --data-source live --no-cache → exact entry with sessionName "<sessionName>" → remoteDebugPort (or runtime.remoteDebugPort/runtime.port).
     prepare_platform_target already started and verified this session. If the exact entry is absent, stopped, or has no positive remoteDebugPort, fail closed. Never run create-browser-session, start-browser-session, stop-browser-session, or delete-browser-session; never use another session name.
-B2. Attach without launching a browser: agent-browser --session <sessionName> connect <remoteDebugPort>; then agent-browser --session <sessionName> tab. Ignore devtools://, /cli-browser/index.html, file:///.../src/cli-browser/index.html, and the target titled "RealTimeX Browser". Select the HTTPS content target whose host matches <startUrl>/<platform>; if none exists, fail closed rather than attaching elsewhere.
+B2. Attach without launching a browser: agent-browser --session <sessionName>-research connect <remoteDebugPort>; then agent-browser --session <sessionName>-research --pin-tab tab <tabId>. That is the blank tab Signals opened for this run, at about:blank#signals-run-<runId>. […]
+    […] how to stay in that tab with agent-browser before 0.34.0, and to end the run as failed when the tab is gone.
+    Only when Signals could not open a tab: agent-browser --session <sessionName> […], and the HTTPS content target whose host is that of <startUrl>; if none exists, fail closed rather than attaching elsewhere.
 B3. Navigate ONLY through agent-browser (open <url>) inside this session. Never open URLs through realtimex-pp-cli start-browser-session --url — the session allowlist blocks non-platform origins on that path.
-B4. Every hop (Google search, refined search, profile visits, company pages) runs in this same session so its cookies and the <platform> login are retained.
+B4. Every hop (Google search, refined search, profile visits, company pages) runs in this same session so its cookies and the <platform> login are retained, and in the run's tab. […]
 B5. If B1–B2 fail, do not research in any other profile. Call complete_workflow_run with status "failed" and errors ["browser_session_unavailable: <detail>"].
 B6. If the lease will expire before you finish, renew: prepare_platform_target { targetId: "<targetId>", intent: "browse", leaseId: "<leaseId>", holder: "contact-web-research:<runId>" }. Do not release the lease yourself; complete_workflow_run releases it.
 
@@ -277,6 +279,12 @@ B6. If the lease will expire before you finish, renew: prepare_platform_target {
 - On the <platform> platform itself an auth wall means the verified session was lost: call complete_workflow_run with status "failed" and errors ["auth_state_lost: <url>"].
 - On any other platform record the block, continue with remaining candidates, and set partial=true.
 ```
+
+The tab (#947): after the check, while the run holds the lease, Signals takes a tab of its own
+(`reserveResearchTab`) and stores its CDP target ID as `researchTarget.tabId`. When the run ends,
+Signals blanks the tab before it releases the lease (`giveBackResearchTab`), so the next run finds
+it, whatever page the last one ended on. When a stop of Signals interrupted the start, a later run
+blanks the tab that it left. It doesn't touch the tab of a run that is still running.
 
 Also change existing lines: "Open this in RealTimeX Browser" → "Open this in the attached
 `<sessionName>` session via agent-browser"; execution requirement 9 in `template-brief.ts` stays
