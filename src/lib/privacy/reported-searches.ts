@@ -10,7 +10,7 @@ export type PrivateValues = { emails: RegExp[]; numbers: string[] };
 
 const REMOVED = "removed";
 /** Without the signs that stand around it in a web address. */
-const EMAIL = /[^\s<>()"',;:@/?&=#]+@[\p{L}\p{N}\p{M}_-]+(?:\.[\p{L}\p{N}\p{M}_-]+)+/gu;
+const EMAIL = /[^\s<>()[\]|"',;:@/?&=#]+@[\p{L}\p{N}\p{M}_-]+(?:\.[\p{L}\p{N}\p{M}_-]+)+/gu;
 /** Digits with nothing but separators between them. */
 const DIGITS = /\p{Nd}(?:[\s\p{Pd}.()+/]{0,4}\p{Nd})*/gu;
 /** A web address in a text ends at a space or a quote, and without the marks that close the sentence. */

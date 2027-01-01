@@ -37,6 +37,9 @@ describe.each(KINDS)("a channel of the kind %s", (kind) => {
     ["robin#12345678", "12345678"],
     ["@12345678", "12345678"],
     ["urn:li:member:12345678", "12345678"],
+    ["https://t.me/robin/12345678", "12345678"],
+    ["https://scout.me/12345678", "12345678"],
+    ["https://acme.example/robin@example.com/12345678", "12345678"],
     ["Robin, 2019-2024", "2019-2024"],
   ])("with %s has no phone number", (value, digits) => {
     const id = withChannel(kind, value);
@@ -46,7 +49,7 @@ describe.each(KINDS)("a channel of the kind %s", (kind) => {
 
   it.each([
     "+1 555 010 0222", "15550100222", "(555) 010-0222", "0015550100222", "tel:+15550100222", "Zalo: +1 555 010 0222", "Zalo:15550100222", "ĐT/Zalo:15550100222", "Tel.+15550100222", "@+15550100222",
-    "@robin, +1 555 010 0222", "+1 555 010 0222 (Robin, 2019-2024)", "https://www.linkedin.com/in/robin-sample-12345678/ +1 555 010 0222",
+    "@robin, +1 555 010 0222", "+1 555 010 0222 (Robin, 2019-2024)", "https://www.linkedin.com/in/robin-sample-12345678/ +1 555 010 0222", "robin@example.com/15550100222",
     "https://t.me/+15550100222", "t.me/15550100222", "https://telegram.me/+15550100222", "https://zalo.me/15550100222?src=qr", "https://signal.me/#p/+15550100222", "https://wa.me/15550100222", "https://api.whatsapp.com/send?text=Hi&phone=%2B15550100222",
   ])("with %s has that phone number, and no other one", (value) => {
     const id = withChannel(kind, value);
