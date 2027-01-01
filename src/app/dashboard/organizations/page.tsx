@@ -2,7 +2,7 @@ import { listNicheChoices } from "@/lib/db/queries/niches";
 import { listOrgs, listOrgsWithContactCounts, listOrgTags } from "@/lib/db/queries/orgs";
 import { readNicheCompanies, readShownNiche } from "@/lib/niches/niche-report";
 import { orgListHasFilters, parseOrgListFilters, type OrgListParams } from "@/lib/orgs/org-list-filters";
-import { pageOrLast, parsePaginationParams } from "@/lib/pagination";
+import { formatListCount, pageOrLast, parsePaginationParams } from "@/lib/pagination";
 import { OrganizationListClient } from "./organization-list-client";
 
 export default async function OrganizationsPage({
@@ -33,7 +33,7 @@ export default async function OrganizationsPage({
       <div>
         <h1 className="text-heading-1">Companies</h1>
         <p className="text-muted-foreground mt-1">
-          Browse companies, funds, and teams linked to your people.
+          {formatListCount(total, listOrgs({ includeArchived, pageSize: 1 }).total, orgListHasFilters(filters), ["company", "companies"])}
         </p>
       </div>
       <OrganizationListClient

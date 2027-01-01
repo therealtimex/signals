@@ -93,7 +93,7 @@ function NicheAndDomainFields({ filters, nicheName, nicheOptions, onChange }: Pi
         </Select>
       ) : null}
 
-      {filters.nicheId ? (
+      {filters.nicheId && nicheName ? (
         <Select value={filters.link ?? "any"} onValueChange={(value) => onChange("link", value === "any" ? "" : value)}>
           <SelectTrigger className="w-64" aria-label="Link to the niche"><SelectValue /></SelectTrigger>
           <SelectContent>
@@ -191,7 +191,7 @@ function OrganizationListInner({
           value={filters.people ?? "any"}
           onValueChange={(value) => updateParams("people", value === "any" ? "" : value)}
         >
-          <SelectTrigger className="w-44"><SelectValue placeholder="All companies" /></SelectTrigger>
+          <SelectTrigger className="w-44" aria-label="People"><SelectValue placeholder="All companies" /></SelectTrigger>
           <SelectContent>
             <SelectItem value="any">All companies</SelectItem>
             <SelectItem value="multiple">2+ people</SelectItem>
@@ -203,7 +203,7 @@ function OrganizationListInner({
           value={filters.source ?? "any"}
           onValueChange={(value) => updateParams("source", value === "any" ? "" : value)}
         >
-          <SelectTrigger className="w-40"><SelectValue placeholder="Any source" /></SelectTrigger>
+          <SelectTrigger className="w-40" aria-label="Source"><SelectValue placeholder="Any source" /></SelectTrigger>
           <SelectContent>
             <SelectItem value="any">Any source</SelectItem>
             <SelectItem value="import">Imported</SelectItem>
@@ -236,7 +236,7 @@ function OrganizationListInner({
           value={filters.sort ?? "updated"}
           onValueChange={(value) => updateParams("sort", value === "updated" ? "" : value)}
         >
-          <SelectTrigger className="w-44"><SelectValue placeholder="Recently updated" /></SelectTrigger>
+          <SelectTrigger className="w-44" aria-label="Sort by"><SelectValue placeholder="Recently updated" /></SelectTrigger>
           <SelectContent>
             <SelectItem value="updated">Recently updated</SelectItem>
             <SelectItem value="people">Most people</SelectItem>
@@ -268,10 +268,11 @@ function OrganizationListInner({
 
       {orgs.length === 0 ? (
         <Card>
-          <CardContent className="pt-6">
+          <CardContent className="flex flex-col items-center gap-3 pt-6">
             <p className="text-sm text-muted-foreground text-center">
               {isAllArchived ? "All companies are archived." : "No companies match your filters."}
             </p>
+            {orgListHasFilters(filters) ? <Button variant="outline" size="sm" onClick={clearFilters}>Clear filters</Button> : null}
           </CardContent>
         </Card>
       ) : (

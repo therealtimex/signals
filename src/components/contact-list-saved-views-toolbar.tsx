@@ -126,7 +126,7 @@ export function ContactListSavedViewsToolbar({ filters }: ContactListSavedViewsT
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Select value={selectedViewId} onValueChange={applyView}>
-        <SelectTrigger className="w-[220px]">
+        <SelectTrigger className="w-[220px]" aria-label="Saved view">
           <SelectValue placeholder="Saved views" />
         </SelectTrigger>
         <SelectContent>

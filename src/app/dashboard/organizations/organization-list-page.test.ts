@@ -139,6 +139,27 @@ describe("filters of the Companies page (#864)", () => {
     expect(await pageOf({ page: "9", tags: "nobody" })).toEqual([1, 0, 0, undefined]);
   });
 
+  it("says under the heading how many it lists, of how many (#935)", async () => {
+    const said = async (params: OrgListParams = {}) =>
+      /<h1[^>]*>Companies<\/h1><p[^>]*>([^<]*)<\/p>/.exec(renderToStaticMarkup((await OrganizationsPage({ searchParams: Promise.resolve(params) })) as ReactElement))?.[1];
+    expect(await said()).toBe("5 companies");
+    expect(await said({ sort: "name" })).toBe("5 companies");
+    expect(await said({ tags: "tea" })).toBe("2 of 5 companies");
+    expect(await said({ search: "nobody" })).toBe("0 of 5 companies");
+    expect(await said({ niche: quiet })).toBe("0 of 5 companies");
+    // A filter that every company passes.
+    expect(await said({ missing: "domain" })).toBe("5 companies");
+    const { id } = createOrg({ name: "Put away" });
+    setOrgArchived(id, { archived: true, showPrivate: true }, { source: "manual:update_org" });
+    expect([await said(), await said({ archived: "true" }), await said({ archived: "true", tags: "tea" })]).toEqual(["5 companies", "6 companies", "2 of 6 companies"]);
+    for (let i = 0; i < 1200; i++) createOrg({ name: `Row ${i}`, tags: ["row"] });
+    expect(await said({ tags: "row", page: "2" })).toBe("1,200 of 1,205 companies");
+    resetCoreTables();
+    expect(await said()).toBe("0 companies");
+    createOrg({ name: "Only one" });
+    expect(await said()).toBe("1 company");
+  });
+
   describe("with the archived companies (#747)", () => {
     const archive = (name: string, tags: string[] = []) => {
       const { id } = createOrg({ name, tags, domain: `${name.toLowerCase()}.example` });

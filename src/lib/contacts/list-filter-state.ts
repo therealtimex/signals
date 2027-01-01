@@ -16,6 +16,7 @@ import { CONTACT_FIT_TIER_ENUM, type ContactFitTier } from "@/lib/contact-fit";
 import { CONTACT_GAP_LABELS, CONTACT_GAPS, type ContactGap } from "@/lib/contacts/gaps";
 import { PLATFORM_DISPLAY_NAMES } from "@/lib/platforms/capabilities";
 import type { Platform } from "@/lib/db/platforms";
+import { formatListCount } from "@/lib/pagination";
 
 export const CONTACT_LIST_QUERY_KEYS = [
   "search",
@@ -344,11 +345,7 @@ export function formatContactListCountLabel(
   unfilteredTotal: number,
   hasUserFilters: boolean,
 ): string {
-  if (hasUserFilters && filteredTotal !== unfilteredTotal) {
-    return `${filteredTotal.toLocaleString()} of ${unfilteredTotal.toLocaleString()} contacts`;
-  }
-  if (filteredTotal === 1) return "1 contact";
-  return `${filteredTotal.toLocaleString()} contacts`;
+  return formatListCount(filteredTotal, unfilteredTotal, hasUserFilters, ["contact", "contacts"]);
 }
 
 export function removeContactListFilterKeys(

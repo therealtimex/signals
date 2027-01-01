@@ -27,7 +27,7 @@ function Breadcrumb() {
         const segIndex = segments.indexOf(segment);
         const href = "/" + segments.slice(0, segIndex + 1).join("/");
         const isLast = i === displaySegments.length - 1;
-        const label = segment.charAt(0).toUpperCase() + segment.slice(1);
+        const label = segment === "organizations" ? "Companies" : segment.charAt(0).toUpperCase() + segment.slice(1);
 
         return (
           <span key={href} className="flex items-center gap-1.5">
