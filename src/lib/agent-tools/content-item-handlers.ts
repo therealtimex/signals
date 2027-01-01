@@ -26,7 +26,7 @@ import {
   withoutTextJudgement,
 } from "@/lib/writing/text-judgement-record";
 import type { AccountObjective } from "@/lib/writing/account-objective";
-import { isConnectionNote } from "@/lib/writing/connection-note";
+import { isRequestWithoutNote } from "@/lib/writing/connection-note";
 import { observeObjectiveSources } from "@/lib/writing/objective-sources";
 import { readWritingIntentRecord } from "@/lib/writing/writing-intent";
 import { PRIVATE_LAUNCH_ITEM, privateFlag } from "@/lib/agent-tools/private-data";
@@ -52,7 +52,7 @@ import {
   resolveTargetById,
   toPlatformTargetView,
 } from "@/lib/db/queries/platform-targets";
-import { getVariantById, listVariantsByLaunchId } from "@/lib/db/queries/variants";
+import { getVariantByContentItemId, getVariantById, listVariantsByLaunchId } from "@/lib/db/queries/variants";
 import { EDITABLE_STATUSES } from "@/lib/publish/save-compose-draft";
 import { getWritingApprovalPolicy } from "@/lib/settings/writing-approval-policy";
 import {
@@ -259,6 +259,7 @@ export async function handleGetContent(input: z.infer<typeof getContentSchema>) 
         ? {
             redacted: true as const,
             redactionReason: "context_approval_required" as const,
+            ...(!followsLaunch && isKnownWithoutNote(item, input.includeLocalOnly ?? false) ? { noNote: true as const } : {}),
           }
         : {}),
       // Writing units contain the canonical body, so retaining them would bypass body redaction.
@@ -285,6 +286,20 @@ export async function handleGetContent(input: z.infer<typeof getContentSchema>) 
       : {}),
     gtm: redacted ? null : readGtmContext(item.id, input.includeLocalOnly ?? false),
   };
+}
+
+/**
+ * Whether the item is a connection request without a note, as far as `get_writing_context` tells the same
+ * caller: its `facts` need a launch that is open to them and a draft of the current spine.
+ */
+function isKnownWithoutNote(item: { id: string; body: string | null; platformData: string | null }, includeLocalOnly: boolean): boolean {
+  const variant = getVariantByContentItemId(item.id);
+  const launch = variant && getLaunchById(variant.launchId);
+  if (!launch || (launch.scope === "local_only" && !includeLocalOnly)) return false;
+  const draft = readVariantWritingProjection(variant);
+  const spine = parseObject(launchWriting(launch)?.spine);
+  return Boolean(spine.id && spine.hash) && draft?.spine?.hash === spine.hash && isRequestWithoutNote(draft)
+    && item.body === "" && isRequestWithoutNote(readContentWriting(item));
 }
 
 /** An item's or variant's writing for an agent: a reposted post follows the privacy of its source (#563). */
@@ -724,10 +739,7 @@ function describeVariantFacts(
   draft: VariantWritingProjection,
   objective: AccountObjective | null | undefined,
 ): FactUse {
-  const goal = parseObject(parseObject(draft.intent).goal).id;
-  const hasNoNote = isConnectionNote({ surface: draft.surface ?? "", relationshipGoal: typeof goal === "string" ? goal : null })
-    && draft.units?.texts.length === 1 && draft.units.texts[0] === "";
-  if (hasNoNote) return { needed: [], alsoUsed: [], sellerProof: [], noNote: true };
+  if (isRequestWithoutNote(draft)) return { needed: [], alsoUsed: [], sellerProof: [], noNote: true };
   return describeFactUse(spineView, draft.claimMap, objective, locators);
 }
 

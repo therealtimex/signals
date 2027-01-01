@@ -6,6 +6,12 @@ export const NAME_MISSING = "Enter a first or last name.";
 export const withoutOldRows = (before: string, now: string) => (shown: string | null) =>
   before && before !== now && shown?.includes(before) ? null : shown;
 
+/** The sentence of a refusal, or the caller's own when the answer has none. */
+export function refusalSentence(payload: unknown, fallback: string): string {
+  const error = (payload as { error?: unknown } | null)?.error;
+  return typeof error === "string" && error.trim() ? error : fallback;
+}
+
 /** What a form says when a route refused it. The route gives a sentence, or the list of values its schema refused. */
 export function saveErrorMessage(payload: unknown, action = "save the contact"): string {
   const error =

@@ -1,4 +1,5 @@
 import { VARIANT_STATUSES } from "@/lib/db/gtm-status";
+import { refusalSentence } from "@/lib/save-error-message";
 
 export const VARIANT_DIALOG_STATUSES = VARIANT_STATUSES.filter(
   (status): status is "draft" | "selected" | "rejected" =>
@@ -28,11 +29,8 @@ export function isVariantDialogFieldsDisabled(input: {
   return input.loading || (Boolean(input.editVariantId) && !input.canSubmit);
 }
 
-export function resolveVariantSaveErrorMessage(
-  response: { error?: string } | null,
-  fallback = "Failed to save variant",
-): string {
-  return response?.error ?? fallback;
+export function resolveVariantSaveErrorMessage(response: unknown): string {
+  return refusalSentence(response, "Failed to save variant");
 }
 
 export function buildVariantSavePayload(input: {

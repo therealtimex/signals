@@ -260,6 +260,15 @@ describe("AddContactDialog", () => {
 
   it.each<[string, () => unknown, string]>([
     ["refused", async () => answer(413, { error: "The file is too large" }), "The contact is saved, but the picture is not: The file is too large. You can add a picture on the contact's page."],
+    ["refused with an empty reason", async () => answer(400, { error: "" }), "The contact is saved, but the picture is not: Upload failed. You can add a picture on the contact's page."],
+    ["refused with a reason that isn't a text", async () => answer(400, { error: { message: "Too large" } }), "The contact is saved, but the picture is not: Upload failed. You can add a picture on the contact's page."],
+    ["stored, and then refused without a reason for the contact", async () => {
+      fetchMock.mockImplementationOnce(async () => answer(400, { error: "" }));
+      return answer(201, { id: "asset-1" });
+    }, "The contact is saved, but the picture is not: Failed to attach avatar. You can add a picture on the contact's page."],
+    ["answered with an empty ID", async () => answer(201, { id: "" }), "The contact is saved, but its picture may not be: Signals didn’t answer. Look on the contact's page."],
+    ["answered without an ID", async () => answer(201, null), "The contact is saved, but its picture may not be: Signals didn’t answer. Look on the contact's page."],
+    ["answered with something else than JSON", async () => new Response("<html>"), "The contact is saved, but its picture may not be: Signals didn’t answer. Look on the contact's page."],
     ["not answered", async () => { throw new TypeError("fetch failed"); }, "The contact is saved, but its picture may not be: Signals didn’t answer. Look on the contact's page."],
     ["answered with status 502", async () => answer(502, null), "The contact is saved, but its picture may not be: Signals didn’t answer. Look on the contact's page."],
     ["stored, and then answered with status 502 for the contact", async () => {
@@ -291,6 +300,7 @@ describe("AddContactDialog", () => {
     ["no answer", async () => { throw new TypeError("fetch failed"); }],
     ["an answer that can't be read", async () => ({ ok: true, status: 201, json: async () => { throw new SyntaxError(); } })],
     ["an answer without a contact", async () => answer(201, { id: null })],
+    ["an answer with an empty ID", async () => answer(201, { id: "" })],
     ...[502, 503, 504].map((status): [string, () => unknown] => [`status ${status}`, async () => answer(status, null)]),
   ];
 

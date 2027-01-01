@@ -27,6 +27,7 @@ import type { NewLaunchAudience } from "@/lib/db/queries/launch-audience";
 import type { Launch } from "@/lib/db/types";
 import { isGatewayError, isSignalsThere } from "@/lib/is-signals-there";
 import { DEFAULT_SAMPLE_SIZE, formatPeopleCount } from "@/lib/launches-display";
+import { refusalSentence } from "@/lib/save-error-message";
 
 interface LaunchDialogProps {
   open: boolean;
@@ -86,12 +87,9 @@ async function sendLaunch(id: string | undefined, launch: object): Promise<{ sav
       body: JSON.stringify(launch),
     });
     if (isGatewayError(res.status)) return {};
-    if (!res.ok) {
-      const payload = (await res.json().catch(() => null)) as { error?: string } | null;
-      return { refusal: payload?.error ?? "Failed to save launch" };
-    }
+    if (!res.ok) return { refusal: refusalSentence(await res.json().catch(() => null), "Failed to save launch") };
     const saved = (await res.json()) as Launch | null;
-    return typeof saved?.id === "string" ? { saved } : {};
+    return typeof saved?.id === "string" && saved.id ? { saved } : {};
   } catch {
     return {};
   }

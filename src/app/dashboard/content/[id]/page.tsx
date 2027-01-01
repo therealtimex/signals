@@ -4,6 +4,7 @@ import { getContentItem, getThreadItems, listPostsWithNumbers } from "@/lib/db/q
 import { getContentGtmContext } from "@/lib/db/queries/content-gtm-context";
 import { getLatestPublishJobForContentItem } from "@/lib/db/queries/publish-jobs";
 import { RepostSourceCard } from "@/components/repost-source-card";
+import { CONNECTION_REQUEST_LABEL, isConnectionRequest, isRequestWithoutNote, NO_NOTE } from "@/lib/writing/connection-note";
 import { readContentWriting } from "@/lib/writing/content-writing";
 import { WindTunnelSection } from "@/components/wind-tunnel-section";
 import { listEngagementsByContentPost } from "@/lib/db/queries/engagements";
@@ -87,6 +88,7 @@ export default async function ContentDetailPage({
   const threadItems = item.threadId ? getThreadItems(item.threadId) : [];
   const isThread = threadItems.length > 1;
   const gtm = getContentGtmContext(id)!;
+  const writing = readContentWriting(item);
   const checkablePosts = listCheckablePosts(id);
   const publishJob = getLatestPublishJobForContentItem(id);
   const publishedTarget = publishJob?.targetsParsed.find((target) => target.status === "published");
@@ -114,7 +116,7 @@ export default async function ContentDetailPage({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant="secondary">
-                {contentTypeLabels[item.contentType] ?? item.contentType}
+                {isConnectionRequest(writing) ? CONNECTION_REQUEST_LABEL : contentTypeLabels[item.contentType] ?? item.contentType}
               </Badge>
               {item.origin && (
                 <Badge variant="outline">{item.origin}</Badge>
@@ -151,9 +153,18 @@ export default async function ContentDetailPage({
           )}
 
           {/* Body */}
-          <div className="whitespace-pre-wrap text-sm leading-relaxed">
-            {item.body ?? "No content"}
-          </div>
+          {item.body === "" && isRequestWithoutNote(writing) ? (
+            <div className="space-y-1 text-sm text-muted-foreground">
+              <p className="italic">{NO_NOTE}</p>
+              <p>
+                Signals doesn’t send it. Once you have approved it, you send the request on LinkedIn yourself.
+              </p>
+            </div>
+          ) : (
+            <div className="whitespace-pre-wrap text-sm leading-relaxed">
+              {item.body ?? "No content"}
+            </div>
+          )}
 
           {/* Timestamp */}
           <p className="text-xs text-muted-foreground">
@@ -186,7 +197,7 @@ export default async function ContentDetailPage({
         </CardContent>
       </Card>
 
-      <RepostSourceCard writing={readContentWriting(item)} />
+      <RepostSourceCard writing={writing} />
 
       {checkablePosts.map(({ platformPostId: postId, handle }) => (
         <PostCheckPanel

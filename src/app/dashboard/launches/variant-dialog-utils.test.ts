@@ -110,5 +110,8 @@ describe("variant dialog utils", () => {
       "Published variants are read-only",
     );
     expect(resolveVariantSaveErrorMessage(null)).toBe("Failed to save variant");
+    for (const error of ["", "  ", { message: "Published variants are read-only" }, ["read-only"]]) {
+      expect(resolveVariantSaveErrorMessage({ error })).toBe("Failed to save variant");
+    }
   });
 });

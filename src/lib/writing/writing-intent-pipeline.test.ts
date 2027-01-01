@@ -11,9 +11,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { POST as browserReply } from "@/app/api/platforms/x/replies/route";
+import ContentDetailPage from "@/app/dashboard/content/[id]/page";
 import * as replies from "@/lib/platforms/x/replies";
 import { db } from "@/lib/db/client";
 import { getEngagementByPlatformId } from "@/lib/db/queries/engagements";
@@ -1450,6 +1452,8 @@ describe("a LinkedIn connection request with no note (#644)", () => {
     surface: "x/direct_message" | "linkedin/direct_message";
     relationshipGoal: "connect" | "warm_conversation";
     body: string;
+    /** Saves this draft again instead of a new one. */
+    id?: string;
   }) {
     const payload = personalityVariantPayload({
       launchId: options.launchId,
@@ -1469,7 +1473,7 @@ describe("a LinkedIn connection request with no note (#644)", () => {
       payload.metadata.writing.claimMap = [];
       payload.metadata.writing.audit.claims = { total: 0, preserved: 0, altered: [], missing: [], invented: [], privateIncluded: [] };
     }
-    return upsertVariantUseCase(payload, fixture.dependencies);
+    return upsertVariantUseCase({ ...payload, ...(options.id ? { id: options.id } : {}) }, fixture.dependencies);
   }
 
   it("proposes, audits, approves and materializes the empty note as one exact empty unit", async () => {
@@ -1521,6 +1525,143 @@ describe("a LinkedIn connection request with no note (#644)", () => {
       body: "Personality-bound publish proof.",
     });
     expect(writingOf(proposal.id)).toMatchObject({ approval: { state: "pending" } });
+  });
+
+  /** A LinkedIn direct message that a person approved, as an item. */
+  async function approvedItem(relationshipGoal: "connect" | "warm_conversation", body: string) {
+    const fixture = await newFixture();
+    const targetId = await linkedInTarget(fixture);
+    const dispatch = composedRun();
+    const launchId = await composedLaunch(dispatch, ["linkedin/direct_message"], targetId);
+    const draft = { dispatch, launchId, targetId, surface: "linkedin/direct_message", relationshipGoal } as const;
+    const { id } = await proposeNote(fixture, { ...draft, body });
+    const { contentItemId } = await approve(fixture, id);
+    return {
+      launchId,
+      contentItemId,
+      saveAgain: (newBody: string) => proposeNote(fixture, { ...draft, id, body: newBody }),
+      approveAgain: () => approve(fixture, id),
+    };
+  }
+
+  /** What an agent without an approval for the item reads, there and in the writing context. */
+  async function readNoNote({ launchId, contentItemId }: { launchId: string; contentItemId: string }, input: { includeLocalOnly?: true } = {}) {
+    const { contentItem, gtm } = await invokeAgentTool("get_content", { contentItemId, ...input }) as {
+      contentItem: Record<string, unknown>; gtm: unknown;
+    };
+    expect(contentItem).toMatchObject({ body: null, redacted: true, writing: null, platformData: {} });
+    expect(gtm).toBeNull();
+    const context = await invokeAgentTool("get_writing_context", { launchId, ...input }) as { variants: Array<{ facts: { noNote?: true } | null }> };
+    return { item: contentItem.noNote, context: context.variants[0].facts?.noNote };
+  }
+
+  const PROOF = "Personality-bound publish proof.";
+
+  it("tells an agent that the item has no note, while its text stays hidden", async () => {
+    expect(await readNoNote(await approvedItem("connect", ""))).toEqual({ item: true, context: true });
+  });
+
+  it.each([
+    ["a request with a note", "connect", PROOF],
+    ["another direct message with a text", "warm_conversation", PROOF],
+    ["another direct message without a text", "warm_conversation", ""],
+  ] as const)("doesn't say that of %s", async (_what, goal, body) => {
+    const item = await approvedItem(goal, body);
+    const { contentItem } = await invokeAgentTool("get_content", { contentItemId: item.contentItemId }) as { contentItem: object };
+    expect(contentItem).not.toHaveProperty("noNote");
+    expect(await readNoNote(item)).toEqual({ item: undefined, context: undefined });
+  });
+
+  it("tells it for a private launch only with the flag, as the writing context does", async () => {
+    const item = await approvedItem("connect", "");
+    db.update(launches).set({ scope: "local_only" }).where(eq(launches.id, item.launchId)).run();
+    expect(await readNoNote(item)).toEqual({ item: undefined, context: undefined });
+    expect(await readNoNote(item, { includeLocalOnly: true })).toEqual({ item: true, context: true });
+  });
+
+  it("doesn't tell it for a draft of an earlier spine, as the writing context doesn't", async () => {
+    const item = await approvedItem("connect", "");
+    const metadata = JSON.parse(db.select().from(launches).where(eq(launches.id, item.launchId)).get()!.metadata!);
+    metadata.writing.spine.hash = "another";
+    db.update(launches).set({ metadata: JSON.stringify(metadata) }).where(eq(launches.id, item.launchId)).run();
+    expect(await readNoNote(item)).toEqual({ item: undefined, context: undefined });
+  });
+
+  it("doesn't tell it for an item whose own text isn't empty", async () => {
+    const item = await approvedItem("connect", "");
+    const stored = getContentItem(item.contentItemId)!;
+    const change = (fields: Partial<typeof contentItems.$inferInsert>) =>
+      db.update(contentItems).set(fields).where(eq(contentItems.id, item.contentItemId)).run();
+    for (const body of [" ", "Hello", null]) {
+      change({ body });
+      expect(await readNoNote(item)).toEqual({ item: undefined, context: true });
+    }
+    const platformData = JSON.parse(stored.platformData!);
+    platformData.writing.units = { texts: ["Hello"], count: 1, chars: [5] };
+    change({ body: "", platformData: JSON.stringify(platformData) });
+    expect(await readNoNote(item)).toEqual({ item: undefined, context: true });
+  });
+
+  it("doesn't tell it when the draft has a text by now, or when the item also names a private launch", async () => {
+    const item = await approvedItem("connect", "");
+    const { id, metadata } = db.select().from(variants).where(eq(variants.launchId, item.launchId)).get()!;
+    const draft = JSON.parse(metadata!);
+    draft.writing.units = { texts: ["Hello"], count: 1, chars: [5] };
+    db.update(variants).set({ metadata: JSON.stringify(draft) }).where(eq(variants.id, id)).run();
+    expect(await readNoNote(item)).toEqual({ item: undefined, context: undefined });
+    db.update(variants).set({ metadata }).where(eq(variants.id, id)).run();
+
+    const { id: hidden } = await invokeAgentTool("upsert_launch", { name: "Quiet", scope: "local_only" }) as { id: string };
+    const platformData = JSON.parse(getContentItem(item.contentItemId)!.platformData!);
+    platformData.writing.origin = { launchId: hidden };
+    db.update(contentItems).set({ platformData: JSON.stringify(platformData) }).where(eq(contentItems.id, item.contentItemId)).run();
+    expect(await readNoNote(item)).toEqual({ item: undefined, context: true });
+    expect(await readNoNote(item, { includeLocalOnly: true })).toEqual({ item: true, context: true });
+  });
+
+  describe("on the page of the item", () => {
+    const SEND = "Signals doesn’t send it. Once you have approved it, you send the request on LinkedIn yourself.";
+    const page = async (id: string) => renderToStaticMarkup(await ContentDetailPage({ params: Promise.resolve({ id }) }));
+    const show = async (goal: "connect" | "warm_conversation", body: string) => page((await approvedItem(goal, body)).contentItemId);
+
+    it("names the request, says that it has no note, and who sends it", async () => {
+      const html = await show("connect", "");
+      for (const text of [">LinkedIn connection request<", ">No note<", SEND]) expect(html).toContain(text);
+      expect(html).not.toContain(">DM<");
+    });
+
+    it("shows the note of a request that has one", async () => {
+      const html = await show("connect", PROOF);
+      for (const text of [">LinkedIn connection request<", PROOF]) expect(html).toContain(text);
+      for (const text of [">DM<", "No note", SEND]) expect(html).not.toContain(text);
+    });
+
+    it("shows a text that was written into the item itself", async () => {
+      const { contentItemId } = await approvedItem("connect", "");
+      db.update(contentItems).set({ status: "draft", body: PROOF }).where(eq(contentItems.id, contentItemId)).run();
+      const html = await page(contentItemId);
+      expect(html).toContain(PROOF);
+      for (const text of ["No note", SEND]) expect(html).not.toContain(text);
+    });
+
+    it("shows a note that the draft got later once a person has approved it again", async () => {
+      const item = await approvedItem("connect", "");
+      await item.saveAgain(PROOF);
+      expect(getContentItem(item.contentItemId)).toMatchObject({ status: "draft", body: "" });
+      const waiting = await page(item.contentItemId);
+      expect(waiting).toContain(`>No note</p><p>${SEND}</p>`);
+
+      expect((await item.approveAgain()).contentItemId).toBe(item.contentItemId);
+      const approved = await page(item.contentItemId);
+      for (const text of [">LinkedIn connection request<", PROOF]) expect(approved).toContain(text);
+      for (const text of ["No note", SEND]) expect(approved).not.toContain(text);
+    });
+
+    it.each([PROOF, ""])("shows another direct message as one (%j)", async (body) => {
+      const html = await show("warm_conversation", body);
+      expect(html).toContain(">DM<");
+      for (const text of ["connection request", "No note", SEND]) expect(html).not.toContain(text);
+    });
   });
 
   it("stores blank writing units verbatim for existing API callers", async () => {

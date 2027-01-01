@@ -125,7 +125,7 @@ tools included, with `403` and a `code`:
 | `record_next_step` | workflows | Record the one step a contact-nurture run chose for a contact before any writing: `wait`, `continue_conversation`, `public_comment` or `private_message`, with `reason`, `alternatives[]`, `evidence[]`, `observed[]` and when to look again. Writes only to the run; sends nothing and approves nothing. See "Next step of a nurture run" below |
 | `record_workflow_run_contacts` | workflows | Validate a workflow run/template pair and idempotently add existing contact IDs to the run's durable cohort |
 | `query_content` | content | List content items; optional `contactId` filters existing content by contact (surrounding whitespace is trimmed; whitespace-only IDs return `VALIDATION_ERROR`). Email, DM and inbound items, captured public pages among them, come with `title: null`, `body: null`, `redacted: true` and `redactionReason`; see "Writing content tools". Items of a private launch come the same way with `scope: "local_only"`, unless `includeLocalOnly: true` |
-| `get_content` | content | Read one content item with an untruncated body and durable privacy redaction. An item of a private launch comes with `scope: "local_only"` and `redacted: true`: no title and no writing intent, the text only once the item is published, and in `gtm` the launch and the variant by ID and status. `includeLocalOnly: true` opens it |
+| `get_content` | content | Read one content item with an untruncated body and durable privacy redaction. An item of a private launch comes with `scope: "local_only"` and `redacted: true`: no title and no writing intent, the text only once the item is published, and in `gtm` the launch and the variant by ID and status. `includeLocalOnly: true` opens it. `noNote: true` on a redacted item marks a LinkedIn connection request without a note |
 | `create_content_draft` | content | Idempotently create one platform-native writing draft with ordered units |
 | `update_content_draft` | content | Revise an editable writing draft with optional optimistic concurrency |
 | `get_writing_context` | content | Read a launch's privacy-filtered sources, targets, variants, and capability rows. A private launch comes with `redacted: true` and without its name, audience, message texts, variant labels, intents, facts, text judgements, revision requests, account objective and the reasons for its sources and claims, and a private niche of the audience with its `id` and `scope`, `name: null`, `description: null` and `redacted: true`, unless `includeLocalOnly: true`. A content item of another, private launch that a shared launch has as a source comes with `itemRedacted: true`, without title, and without text until it is published. A run that works on a private launch passes the flag. The flag opens neither the brief nor a private source: those need an approval. A variant of a nurture run has `outdated` (`entryType`, `on`, `message`) when a newer shared entry came after the recorded next step |
@@ -1776,7 +1776,8 @@ and inbound content.
   only on the call that needs it. Use what you read for that answer: don't copy it into shared
   records, tasks, summaries, drafts or anything that leaves Signals.
 - **`redacted: true` means that there is something.** Don't create the record again, don't fill the
-  missing fields, and don't treat `null` as empty. Go on without the value, or ask the person.
+  missing fields, and don't treat `null` as empty, except the text of an item with `noNote: true`. Go on
+  without the value, or ask the person.
 - **Counts can be lower than the whole.** A `total` without the flag leaves private rows out. Say so
   when the number matters.
 - **When a write meets a private entry.** Your own write can run into a private entry by its name, web
@@ -1815,6 +1816,11 @@ writes that omit its level or send it as private; only a write that sets its `se
 and an inbound one keeps `reason: "inbound"`; both stay private whatever level a write sends. The brief follows the Launch's current scope. A widening is a scope-only
 `upsert_launch` (or `PUT /api/launches/{id}`) call; one that also carries `metadata.writing` is
 refused with `launch_scope_widening`.
+
+`noNote: true` on a redacted item means that it is a LinkedIn connection request without a note, so its text is
+empty on purpose (#644). `get_content` says it only where `get_writing_context`, called with the same
+`includeLocalOnly`, has `facts.noNote: true` for the item's draft. When the field is missing, the hidden text
+can be anything, also empty.
 
 With `includeMetrics: true`, `get_content` returns `latestMetrics`, the newest numbers of `post`, and
 `posts`, all posts of the item with their ID, platform, address and `latestMetrics`. A number that the
