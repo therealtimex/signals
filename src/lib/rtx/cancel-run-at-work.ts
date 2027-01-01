@@ -34,6 +34,7 @@ import { postWorkflowCompletionThreadMessage } from "@/lib/rtx/workflow-completi
 import { readWorkflowTerminalLifecycle } from "@/lib/rtx/workflow-terminal-lifecycle";
 import { getRtxRuntimeSessionIdFromRunConfig } from "@/lib/rtx/workflow-run-refs";
 import { hasNonTerminalOwnerInThread, requestWorkflowTerminalCleanup } from "@/lib/rtx/workflow-terminal-reconciler";
+import { giveBackResearchTab } from "@/lib/workflows/contact-web-research-tab";
 import { releaseContactWebResearchTargetFromRunConfig } from "@/lib/workflows/contact-web-research-target";
 import { releaseNetworkSnowballTargetForRun } from "@/lib/workflows/network-snowball-target";
 import { hasRunEnded } from "@/lib/workflows/run-end-notice";
@@ -201,6 +202,7 @@ export async function cancelRunAtWork(
   const agent = storeOutcome(runId, outcome);
   if (agent === "ended") {
     // While the agent may still work, its browser stays reserved until the lease runs out.
+    await giveBackResearchTab(runId, env, fetchImpl);
     releaseContactWebResearchTargetFromRunConfig(run.config);
     releaseNetworkSnowballTargetForRun(runId);
   }

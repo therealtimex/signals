@@ -44,7 +44,7 @@ vi.mock("@/lib/workflows/network-snowball-target", async (importOriginal) => {
 import { runTemplateViaRtx } from "@/lib/agents/run-template-via-rtx";
 import { createTemplate } from "@/lib/db/queries/workflow-templates";
 import * as workflowTemplates from "@/lib/db/queries/workflow-templates";
-import { getWorkflowRun, listWorkflowSteps } from "@/lib/db/queries/workflows";
+import { getWorkflowRun, listActiveContactWebResearchRuns, listWorkflowSteps } from "@/lib/db/queries/workflows";
 import { createContactChannel } from "@/lib/db/queries/contact-channels";
 import { createContactEmployment } from "@/lib/db/queries/contact-employments";
 import { createContact } from "@/lib/db/queries/contacts";
@@ -64,6 +64,7 @@ import { assertPublicSnowballSourceDestination } from "@/lib/workflows/snowball-
 import { SNOWBALL_IDENTITY_SCOPE_TOKEN_CONFIG_KEY } from "@/lib/workflows/snowball-identity-evidence";
 import { SNOWBALL_BROWSER_TARGET_CONFIG_KEY } from "@/lib/workflows/network-snowball-target";
 import * as resourceTeardown from "@/lib/rtx/resource-teardown";
+import * as researchTab from "@/lib/workflows/contact-web-research-tab";
 import { NO_TERMINAL_AGENT_MESSAGE } from "@/lib/rtx/runtime-sessions";
 import terminalDispatchRequired from "@/lib/rtx/host-fixtures/send-message-terminal-dispatch-required.json";
 import { resetCoreTables } from "@/test/db";
@@ -1677,7 +1678,36 @@ describe("runTemplateViaRtx health preflight", () => {
     ).toBe(false);
   });
 
-  it("releases the exact lease when dispatch is rejected", async () => {
+  it("doesn't name the tab again when the agent reported before RealTimeX answered", async () => {
+    const { contact, template } = createResearchTemplateAndContact();
+    researchTargetMocks.prepareContactWebResearchTarget.mockResolvedValue({
+      ok: true,
+      target: { ...preparedResearchTarget, tabId: "TAB-1" },
+    });
+    const answer = researchFetch();
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("/cli/send-message/")) {
+        const run = listActiveContactWebResearchRuns()[0]!;
+        expect(JSON.parse(run.config!).researchTarget.tabId).toBe("TAB-1");
+        await researchTab.giveBackResearchTab(run.id, {}, fetchImpl);
+      }
+      return answer(input, init);
+    }) as unknown as typeof fetch;
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    const result = await runTemplateViaRtx(
+      { templateId: template.id, config: { contactId: contact.id }, signalsBaseUrl: "http://127.0.0.1:3099" },
+      { ...process.env, RTX_APP_ID: "test-app-id", RTX_API_BASE_URL: "http://127.0.0.1:3001", STORAGE_DIR: storageDir },
+      fetchImpl,
+    );
+    if (!result.success) throw new Error(result.error);
+    expect(JSON.parse(getWorkflowRun(result.workflowRunId!)!.config!).researchTarget).toEqual(preparedResearchTarget);
+  });
+
+  it("blanks the run's tab and releases the exact lease when dispatch is rejected", async () => {
+    const giveBackTab = vi.spyOn(researchTab, "giveBackResearchTab").mockImplementation(async () => {
+      expect(researchTargetMocks.releaseContactWebResearchTarget).not.toHaveBeenCalled();
+    });
     const { contact, template } = createResearchTemplateAndContact();
     researchTargetMocks.prepareContactWebResearchTarget.mockResolvedValue({
       ok: true,
@@ -1699,7 +1729,8 @@ describe("runTemplateViaRtx health preflight", () => {
       researchFetch({ dispatchAccepted: false }),
     );
 
-    expect(result.success).toBe(false);
+    if (result.success) throw new Error("expected a rejected dispatch");
+    expect(giveBackTab.mock.calls.map(([id]) => id)).toEqual([result.workflowRunId]);
     expect(researchTargetMocks.releaseContactWebResearchTarget).toHaveBeenCalledOnce();
     expect(researchTargetMocks.releaseContactWebResearchTarget).toHaveBeenCalledWith(
       "lease-research",

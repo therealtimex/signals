@@ -14,6 +14,7 @@ import {
   type PlatformTargetErrorCode,
 } from "@/lib/platforms/target-errors";
 import type { EnvLike } from "@/lib/rtx/env";
+import { reserveResearchTab } from "@/lib/workflows/contact-web-research-tab";
 
 export const CONTACT_WEB_RESEARCH_TARGET_PLATFORM_ORDER = ["linkedin", "x"] as const;
 export type ContactWebResearchTargetPlatform =
@@ -46,6 +47,8 @@ export type ContactWebResearchPreparedTarget = {
   leaseId: string;
   leaseExpiresAt: number;
   preparedAt: number;
+  /** CDP target ID of the tab that Signals keeps for the run. Gone once Signals has taken it back. */
+  tabId?: string;
 };
 
 export type ContactWebResearchLeaseRelease = {
@@ -187,6 +190,8 @@ export async function prepareContactWebResearchTarget(
   | { ok: true; target: ContactWebResearchPreparedTarget }
   | { ok: false; error: ContactWebResearchTargetError }
 > {
+  const reserveTab = (platform: ContactWebResearchTargetPlatform, sessionName: string) =>
+    reserveResearchTab({ platform, sessionName, workflowRunId: input.workflowRunId }, env, fetchImpl);
   const configuredTargetId = explicitTargetId(input.config);
   if (!configuredTargetId) {
     const unavailablePlatforms: ContactWebResearchTargetPlatform[] = [];
@@ -200,6 +205,7 @@ export async function prepareContactWebResearchTarget(
             intent: "browse",
             holder: `${CONTACT_WEB_RESEARCH_LEASE_HOLDER_PREFIX}${input.workflowRunId}`,
             leaseTtlSeconds: CONTACT_WEB_RESEARCH_LEASE_TTL_SECONDS,
+            inOwnTab: true,
           },
           env,
           fetchImpl,
@@ -217,6 +223,7 @@ export async function prepareContactWebResearchTarget(
             leaseId: prepared.lease.leaseId,
             leaseExpiresAt: prepared.lease.expiresAt,
             preparedAt: Math.floor(Date.now() / 1000),
+            tabId: await reserveTab(platform, prepared.sessionName),
           },
         };
       } catch (error) {
@@ -273,6 +280,7 @@ export async function prepareContactWebResearchTarget(
         leaseId: prepared.lease.leaseId,
         leaseExpiresAt: prepared.lease.expiresAt,
         preparedAt: Math.floor(Date.now() / 1000),
+        tabId: await reserveTab(selected.selection.platform, prepared.sessionName),
       },
     };
   } catch (error) {

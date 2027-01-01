@@ -47,6 +47,12 @@ export function getSessionLease(connectionId: string): BrowserSessionLease | und
     .get();
 }
 
+/** True while the session is reserved for anybody but this run. Each holder's name ends with what it is for. */
+export function isLeasedToAnother(connectionId: string, runId: string): boolean {
+  const lease = getSessionLease(connectionId);
+  return lease !== undefined && lease.expiresAt >= nowSec() && !lease.holder.endsWith(`:${runId}`);
+}
+
 export function getSessionLeaseById(leaseId: string): BrowserSessionLease | undefined {
   return db
     .select()

@@ -51,6 +51,15 @@ session name, start URL, expected/verified handle, and lease ID into the frozen 
 brief. The agent may only attach `agent-browser` to that already-running session and CDP port; it
 must never create, start, delete, or substitute a browser profile.
 
+Signals also takes a blank tab of its own for the run and stores its CDP target ID as
+`researchTarget.tabId`. The agent works only in that tab, over an `agent-browser` connection named
+`<session>-research`: a pinned tab stays pinned for its name, and the publishing scripts use the plain
+one. When the run ends, Signals normally blanks the tab before it releases the lease, so the next run uses it
+again. It waits at most five seconds for that and goes on for up to a minute meanwhile. The tab keeps its
+page when a person drives the browser then, when RealTimeX doesn't answer, or when Signals cancelled the
+run without ending its agent's session; the next run then opens another tab. If Signals can't get a tab for the run, the agent uses an open page of the
+platform, even one that a person opened, and without one the run ends as failed.
+
 The web-research run uses `get_contact_arpp` as its v1 gap checklist (`sameAs`, biography/headline,
 and experience). It is identity-first: an existing primary profile URL is opened before Google.
 Otherwise the generated brief provides a deterministic primary query and one quoted LinkedIn

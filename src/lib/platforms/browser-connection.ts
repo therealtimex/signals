@@ -957,9 +957,9 @@ export function untilStopped<T>(stop: AbortSignal, answer: Promise<T>): Promise<
   });
 }
 
-/** One page that Signals loads once in its own tab. */
+/** A use of Signals' own tab. With `url`, that page is loaded in it once. */
 export interface OwnTabVisit {
-  url: string;
+  url?: string;
   /** Ends the load. After it nothing is opened any more. */
   stop: AbortSignal;
   /** Whether a tab at this address is still Signals' to blank. Asked right before that. */
@@ -969,7 +969,7 @@ export interface OwnTabVisit {
 /**
  * Run `callback` on a page of the platform. For LinkedIn that is Signals' own tab, which the
  * callback may navigate and which is left blank for the next check. For X and Facebook it is the
- * first open tab of the platform, unless `visit` names a page to load in Signals' own tab. If the error
+ * first open tab of the platform, unless there is a `visit`: then it is Signals' own tab, too. If the error
  * has `canStillOpen` in its details, that tab hadn't appeared yet when Signals stopped looking for it.
  */
 export async function withPlatformBrowserPage<T>(
@@ -993,7 +993,7 @@ export async function withPlatformBrowserPage<T>(
       try {
         visit?.stop.throwIfAborted();
         // A new tab is on its way to the page already.
-        if (visit && tab.url().startsWith("about:blank")) {
+        if (visit?.url && tab.url().startsWith("about:blank")) {
           await untilStopped(visit.stop, tab.goto(visit.url, { waitUntil: "commit", timeout: PLATFORM_TAB_WAIT_MS }));
         }
         return await callback(tab);

@@ -240,6 +240,7 @@ import { buildContactEmailDiscovery, EMAIL_PAGES_RESULT_KEY } from "@/lib/workfl
 import { listPrivateValues } from "@/lib/workflows/contact-private-search";
 import { PRIVATE_SEARCH_ERROR } from "@/lib/privacy/private-search-text";
 import { cutPrivateSearches } from "@/lib/privacy/reported-searches";
+import { giveBackResearchTab } from "@/lib/workflows/contact-web-research-tab";
 import {
   getContactWebResearchTargetFromRunConfig,
   releaseContactWebResearchTargetFromRunConfig,
@@ -3372,6 +3373,7 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
     try {
       browserSessionTeardown = await stopReportedRunBrowserSessions(run);
     } finally {
+      await giveBackResearchTab(run.id);
       leaseRelease = releaseContactWebResearchTargetFromRunConfig(run.config);
     }
   } else if (isSnowball) {

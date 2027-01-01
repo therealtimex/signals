@@ -40,6 +40,7 @@ import {
   resolveWorkflowDispatchLivenessTimeoutMs,
 } from "@/lib/rtx/workflow-run-heartbeat";
 import { postWorkflowCompletionThreadMessage } from "@/lib/rtx/workflow-completion-thread";
+import { giveBackResearchTab } from "@/lib/workflows/contact-web-research-tab";
 import { releaseContactWebResearchTargetFromRunConfig } from "@/lib/workflows/contact-web-research-target";
 import { isContactNurtureTemplateConfig } from "@/lib/workflows/contact-relationship-nurture";
 import { releaseNetworkSnowballTargetForRun } from "@/lib/workflows/network-snowball-target";
@@ -201,6 +202,7 @@ async function endTerminalRun(
       env,
       fetchImpl,
     ),
+    giveBackResearchTab(run.id, env, fetchImpl),
   ]);
   releaseContactWebResearchTargetFromRunConfig(run.config);
   releaseNetworkSnowballTargetForRun(run.id);
@@ -560,16 +562,18 @@ async function releaseLostWorkflowDispatchFromSnapshot(
   // only the running sessions RealTimeX records as created by an agent from this run's workspace
   // and thread (nurture runs share one thread, so possibly by an earlier run's agent), never `signals-publish`, and keep any session whose owner is not known.
   const pendingBrowserTeardown = ownedBrowserTeardownForLostRun(run, isResearchAtRest, env, fetchImpl);
+  await giveBackResearchTab(run.id, env, fetchImpl);
+  releaseContactWebResearchTargetFromRunConfig(run.config);
+  // A kept-live Network Snowball run held its target's lease; the browser session is shared and
+  // stays running, as for research.
+  if (scopeHold) releaseNetworkSnowballTargetForRun(run.id);
+  // After the release: the clean-up sends the next waiting run, which needs the browser.
   const terminalSessionTeardown = requestWorkflowTerminalCleanup(
     updated.id,
     "workflow_dispatch_lost_resumable",
     env,
     fetchImpl,
   );
-  releaseContactWebResearchTargetFromRunConfig(run.config);
-  // A kept-live Network Snowball run held its target's lease; the browser session is shared and
-  // stays running, as for research.
-  if (scopeHold) releaseNetworkSnowballTargetForRun(run.id);
   // Bounded like the listing: a hung RTX must not keep the pass from reaching cleanup, nor the
   // web-research route from answering. The run is already failed and the contact free by now.
   const completionThreadMessage = await withRtxDeadline(
