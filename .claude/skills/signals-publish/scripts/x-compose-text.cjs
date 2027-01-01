@@ -37,6 +37,22 @@ function publishedReplyMatches(actual, expected) {
   return Boolean(want) && got === want;
 }
 
+const ADDRESS = "(?:https?:\\/\\/)?((?:[\\p{L}\\p{N}-]+\\.)+\\p{L}{2,})(\\/\\S*)?";
+
+/** For comparing: an address counts without its scheme, capital letters in its host and a lone "/" at its end. */
+function plainAddresses(text) {
+  return text.replace(new RegExp(ADDRESS, "giu"), (_, host, path) => host.toLowerCase() + (path === "/" ? "" : path ?? ""));
+}
+
+const comparableText = (text) => plainAddresses(normalizeComposeText(text));
+
+/** X's new design leaves out an address at the very end when the post has its card. Null: there is none at the end. */
+function withoutLastAddress(text) {
+  const whole = normalizeComposeText(text);
+  const shortened = whole.replace(new RegExp(`(?:\\s*https?:\\/\\/\\S+|(?:^|\\s)${ADDRESS})$`, "iu"), "");
+  return shortened === whole ? null : comparableText(shortened);
+}
+
 function composeSnapshotFromText(text, options = {}) {
   const full = String(text ?? "");
   const blocks = paragraphBlocks(full);
@@ -383,6 +399,8 @@ module.exports = {
   normalizeComposeText,
   canonicalComposeText,
   publishedReplyMatches,
+  comparableText,
+  withoutLastAddress,
   paragraphBlocks,
   composeSnapshotFromText,
   matchComposeSnapshot,

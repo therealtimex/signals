@@ -34,7 +34,7 @@ In the commands below, `<signals-skill>` is the folder of the `realtimex-signals
 1. Load `realtimex-signals` and call `get_publish_job` with the job id from the initial message. Before opening a browser composer, confirm the job names an existing Signals Content item and the requested target is pending. If no job exists, create or materialize the Content item through the applicable Signals writing or Compose path, then use `send-to-agent` to create a job. Never publish directly in a browser and reconcile Contents afterward as the normal path.
 2. Read `payload.kind` (`original` when omitted), `payload.platforms`, and any `sourcePostUrl` / `resolvedSourcePostUrl` for repost/quote jobs.
 3. For each pending target:
-   - Run `bash <signals-skill>/scripts/run-signals-pp-cli.sh targets prepare <targetId> --intent publish`. Use the returned `sessionName`, `expectedHandle`, and `lease.leaseId`. If the job is legacy and has no `targetId`, prepare the platform's default target but remember that the job snapshot remains platform-only.
+   - Run `bash <signals-skill>/scripts/run-signals-pp-cli.sh targets prepare <targetId> --intent publish`. For an X post with pictures or videos add `--ttl 900`, because an upload can take minutes. Use the returned `sessionName`, `expectedHandle`, and `lease.leaseId`. If the job is legacy and has no `targetId`, prepare the platform's default target but remember that the job snapshot remains platform-only.
    - Call `update_publish_job` with `status: "publishing"` and `leaseId`. Include `targetId` only when the job target snapshot contains that ID; omit it for a legacy platform-only target.
    - Resolve the returned browser session and note its CDP port.
    - Build `job.json` from the payload (`kind`, `text`, optional `threadTexts`, `sourcePostUrl` / `sourcePostId` / `resolvedSourcePostUrl`, resolved `mediaPaths`) and include `jobId`, `contentItemId`, and the snapshotted `targetId` when present. Include the returned `expectedHandle` only when it is a non-null string. Set `SIGNALS_BASE_URL` to the exact local app origin from the brief. Live X and Facebook scripts check the job, Content item, target, text, and media against Signals before any browser action; `--dry-run` skips that check because it never submits a public post.
@@ -101,7 +101,13 @@ A job with `platforms: ["linkedin"]` and `kind: "quote"` puts the job's text abo
    - If the script was cut off or ended without a result line, don't guess: run the same command once more, whatever its stderr says. When the earlier run may have posted, the script clicks nothing and normally answers `verify_uncertain`.
 5. **When it can run again.** After a dry run that succeeded, and in the case above. After any other result, report it first; the person decides about another try. Signals doesn't send the item again while the repost may be out, also after a new approval (`repost_may_be_out`). If the repost isn't on the profile then, store the text as a new variant, not as a change of this one, and get a new approval.
 
+### X's new web design
+
+An account seen on 31 December 2026 has a design of X without the `data-testid` marks. `x-publish.cjs` sees by itself which design the page has. On the new one it works only with X in English, finds the text box by its label, the button by its name and the file field by its type in the window for a new post, and types nothing unless there is exactly one of each that the post needs. Threads, reposts, quotes and replies aren't possible there yet. When the script stops with "Nothing was sent.", report its `error` and `errorCode` as they are, and don't click or type in the page instead of it. [How it finds the elements](reference.md#xs-new-design).
+
 ### X compose insertion (Draft.js / Lexical)
+
+The points up to step 4 are about X's old design. Steps 4 to 7 apply to every job.
 
 X's inline and modal composers serialize **only the focused active block** if paragraphs were inserted with separate `insertParagraph` / per-line `insertText` calls. `innerText` can still show every line.
 
@@ -115,6 +121,7 @@ X's inline and modal composers serialize **only the focused active block** if pa
    - After a successful callback, call `get_content` for the job's Content item. Confirm `status: published`, the platform permalink, and the expected media attachment. An item of a private launch comes with `redacted: true` and without a title; that is not a discrepancy. If any check fails, report the discrepancy and reconcile the existing post; never submit the browser post again.
 5. Always run `bash <signals-skill>/scripts/run-signals-pp-cli.sh targets release --lease <leaseId>` after the completion callback, including failures, and also when step 6 doesn't apply.
 6. **X, `original` or `quote`, after a successful callback:** when the lease is released, call `check_published_post` once with the job's `contentItemId` and the `platformPostId`, and report its findings in the thread. Without X API access Signals opens the post in the browser session itself, so it can't do that while you hold the lease. The publish result stands whatever the check says: never call `complete_publish` again, publish again, edit or delete because of it.
+   - On X's new web design, the check normally can't read a post yet without access to the X API. Report its answer as it is.
    - `not_right`: quote the `detail` and the permalink, and let the user decide.
    - `not_checked`: give the reason from `detail`, for example that another account is signed in, and say that this part wasn't checked. Don't call the tool again by yourself.
    - `notSaved: true`: the result is only in this answer, so give all of it and say that Signals couldn't save it.

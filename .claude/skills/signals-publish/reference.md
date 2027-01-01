@@ -42,6 +42,8 @@ Failure:
 
 ## X selectors (fragility surface)
 
+These are the marks of the old design. The script looks for them first.
+
 | Key | Selector |
 |-----|----------|
 | primaryColumn | `[data-testid="primaryColumn"]` |
@@ -54,7 +56,23 @@ Failure:
 | attachments | `[data-testid="attachments"]` |
 | profileLink | `[data-testid="AppTabBar_Profile_Link"]` |
 
+### X's new design
+
+Read on X's pages on 31 December 2026; `scripts/x-new-design.cjs` has the code. The text box, the button and the file field are looked for this way only when the page has no old text box (`tweetTextarea_…`), and the account only when it has no old profile link. The new post is found the same way on both designs.
+
+| What | How it is found |
+|------|-----------------|
+| account | every `a[aria-label="Profile"]` must lead to one and the same profile; read before the text is typed and again before the click |
+| text box | the one `textarea` labelled "What's happening?" in a `[role="dialog"]`; a second one outside the window doesn't count |
+| button | the one button named exactly "Post" in that window, neither `disabled` nor `aria-disabled` |
+| files | the one `input[type="file"]` in that window; afterwards the window must have as many `[data-media-tile]` as files, each with one preview (`blob:`), and none before. X leaves the button on while it uploads a picture, so four readings in a row must show no `<progress>` of a file (in its tile, or labelled "<name>: Uploading" or "<name>: … media"). With files, any other `<progress>` stops the script |
+| the new post | an article on the profile with a link to `/<handle>/status/<id>` outside a quoted post, newer than all before, with the text. A post with exactly the text comes first, then one with all of it but an address at its end (see below), then one that contains it, unless a word or an address goes on there. When none shows all of a text with more than 80 characters, the first 80 are enough if exactly one new post has them. X shows an address short; the link's `title` has all of it and is compared, without scheme, capital letters of the host and a lone `/` at the end. An address at the very end isn't shown when the post has its card, and one of a post on X normally stands only in the quoted post. If it begins within the first 80 characters, the rest of the text must then fit exactly one new post with a card or with that quoted post, and a post of nothing but an address must be the only new one. The profile is normally loaded once more after about 10 seconds, if it shows posts but not the new one |
+
+Right before the click, one reading checks the text (exactly, with its line breaks), the files and the button. When a second `[role="dialog"]` is open, the script stops.
+
 ## Compose flow
+
+The points below about threads, inserting and comparing the text are about X's old design.
 
 Thread add: prefer `[role="dialog"]`-scoped textareas on compose/post, but add controls may be **global** (`[data-testid="addButton"]` outside dialog). Candidate list includes dialog-scoped then global fallbacks. X lazy-renders add after first tweet has content (~2.5s). **Do not click** add — focus last matching control + Enter (a11y). Duplicate `tweetTextarea_0` slots may appear instead of `tweetTextarea_1`.
 

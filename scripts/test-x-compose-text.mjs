@@ -10,12 +10,14 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 const {
   composeSnapshotFromText,
+  comparableText,
   matchComposeSnapshot,
   normalizeComposeText,
   paragraphBlocks,
   publishedReplyMatches,
   readComposeSnapshotEvalJs,
   selectComposeContentsEvalJs,
+  withoutLastAddress,
 } = require(
   join(
     dirname(fileURLToPath(import.meta.url)),
@@ -248,6 +250,21 @@ const publishSrc = readFileSync(
 if (publishSrc.includes("Control+a") || publishSrc.includes("Meta+a")) {
   console.error("x-publish retry must range-select the editable, not Control/Meta+a");
   process.exit(1);
+}
+
+const texts = [
+  [comparableText("See https://Example.com/ and http://example.com/A/b/"), "See example.com and example.com/A/b/"],
+  [comparableText("Mail Me, e.g. now. Version 1.2"), "Mail Me, e.g. now. Version 1.2"],
+  [withoutLastAddress("Launch day!\n\nhttps://example.com/launch"), "Launch day!"],
+  [withoutLastAddress("Read https://Example.com/a and example.com"), "Read example.com/a and"],
+  [withoutLastAddress("https://example.com/launch"), ""],
+  [withoutLastAddress("Read https://example.com/launch now"), null],
+];
+for (const [got, want] of texts) {
+  if (got !== want) {
+    console.error(`addresses: expected ${JSON.stringify(want)}, got ${JSON.stringify(got)}`);
+    process.exit(1);
+  }
 }
 
 console.log("x-compose-text helpers: OK");
