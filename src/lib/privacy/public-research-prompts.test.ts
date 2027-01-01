@@ -90,7 +90,8 @@ describe("other prompts that lead to a search", () => {
       for (const name of [`Robin Sample ${PHONE}`, PHONE, EMAIL]) {
         const contact = getContactById(createContact({ name, title: `Baker, ${PHONE}`, company: `Acme ${EMAIL}` }).id)!;
         const tactic = generateGoalTactic({ ...contact, platform, platformHandle }, { interests: ["Baking"], conversionTriggers: ["Early access"] }, goal)!;
-        expect(JSON.stringify(tactic), `${platform} ${name}`).not.toMatch(/555|0222|robin@example|robin_private/);
+        // The contact's own ID is random and can have these digits in it.
+        expect(JSON.stringify(tactic).replaceAll(contact.id, "(ID)"), `${platform} ${name}`).not.toMatch(/555|0222|robin@example|robin_private/);
       }
     }
   });

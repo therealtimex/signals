@@ -54,6 +54,8 @@ such as an unreadable `person`. The tool can refuse a call that passes them. Two
   `predictedScore`, `predictionConfidence` or `error` is missing.
 
 `{}` stands for any value, `additionalProperties: true` for keys of your own, and `anyOf` for several kinds of value.
+A tool whose `parameters` take keys of your own, such as `complete_workflow_run`, can't be used with Claude's
+`strict: true`: there, Claude's API refuses every value of `additionalProperties` but `false`.
 Not in the `parameters`: the smallest and largest number and how many entries a list can have, because Claude's API
 refuses a tool with `strict: true` whose schema has these limits; the form of an address, a date or an ID; the longest
 text where Signals trims it first; and most rules about two fields together. The descriptions name some of these. A
@@ -1345,9 +1347,11 @@ reported. An address in any other field, such as a messenger link in `serpCandid
 not as opened. Signals normally takes the value out of every address with `https://` or `http://` in the report:
 the part of the path or query that has it normally becomes `removed`. An entry of `emailPagesVisited`, or of a
 field whose name ends in `url` or `urls`, that is an address is read as one as a whole, also behind a
-label such as `Google: `. So is what follows `source_blocked:` or `auth_state_lost:` in an error. Behind
-other words or signs, as in any text, an address ends at the first space or quote; what a search has
-after that doesn't count.
+simple label such as `Google: `. So is what follows `source_blocked:` or `auth_state_lost:` at the start of
+an error. Elsewhere in text, Signals stops reading a web address at whitespace, a straight double quote or
+an angle bracket, and leaves out some trailing punctuation, such as a period or closing parenthesis; what a
+search has after that normally doesn't count. A single or curly quote inside the address can leave the next
+words in the search.
 
 The agent reports the pages of the email step in `result.emailPagesVisited`; an entry that is no web
 address is left out. Signals works out the outcome from the stored, shared data when the report
@@ -1471,6 +1475,8 @@ changed, 409 for the conflict. The person's `emailStatus` comes from shared addr
   when that one has ended, an older one doesn't hold either. A preview with `dryRun` doesn't have `leftOutJobs`.
 - While the person has a job at the company, the rejection doesn't count; with `includeLocalOnly`, a private job
   counts, too.
+- A merge of companies doesn't look at rejections. When the person has a job at one of the merged companies and another
+  one was rejected, the job stays, and the rejection normally doesn't count while it is there.
 - The company is known by its id: a rejection follows a renamed or merged company, also when a call has the id
   of the one that was merged away, and a merged contact. Another company
   with the same name isn't rejected. A card has only the name, though. It stands for the company that the person's own jobs
