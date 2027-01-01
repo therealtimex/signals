@@ -4,6 +4,7 @@ import { PLATFORM_ENUM } from "@/lib/db/platforms";
 import { getTemplate, listTemplates, createTemplate } from "@/lib/db/queries/workflow-templates";
 import { buildTemplateConfig, templateLimitsSchema } from "@/lib/workflows/template-config";
 import { serializeTemplatesForUi } from "@/lib/workflows/template-serializer";
+import { readPageParams } from "@/lib/pagination";
 
 const createTemplateSchema = z.object({
   name: z.string().min(1, "Name is required"),
@@ -36,8 +37,7 @@ export async function GET(req: NextRequest) {
     | "outreach" | "engagement" | "content" | "nurture" | "prospecting" | "enrichment" | "pruning"
     | null;
   const isSystemParam = url.searchParams.get("isSystem");
-  const page = parseInt(url.searchParams.get("page") ?? "1", 10);
-  const pageSize = parseInt(url.searchParams.get("pageSize") ?? "25", 10);
+  const { page, pageSize } = readPageParams(url.searchParams);
 
   const result = listTemplates({
     status: status ?? undefined,

@@ -9,6 +9,21 @@ export function parsePaginationParams(params: {
   return { page, pageSize };
 }
 
+/** A whole number of at least 1, also one written as "1e3" or "7 rows". SQLite takes none that is larger than 64 bits. */
+const countOr = (value: string | null, usual: number) => {
+  const number = Number(value);
+  const count = Number.isNaN(number) ? parseInt(value!, 10) : Math.trunc(number);
+  return count >= 1 ? Math.min(count, Number.MAX_SAFE_INTEGER) : usual;
+};
+
+/**
+ * `page` and `pageSize` of an API route. One that is negative, zero or no number counts as left out (#934): SQLite
+ * reads a negative size as "all rows". A large size stays, because somebody may read a whole list with it.
+ */
+export function readPageParams(params: URLSearchParams, usualSize = DEFAULT_PAGE_SIZE): { page: number; pageSize: number } {
+  return { page: countOr(params.get("page"), 1), pageSize: countOr(params.get("pageSize"), usualSize) };
+}
+
 /**
  * Where a page begins, for a list that is paged in the database. SQLite takes only whole numbers of at most 64 bits
  * there, so a page that is farther past the end than that begins at the largest one that is exact in JavaScript, and

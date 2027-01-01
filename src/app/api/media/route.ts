@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { listMediaAssets } from "@/lib/db/queries/media";
 import { storeMediaUpload } from "@/lib/media/store-upload";
 import { isPublishPlatformTarget } from "@/lib/publish/payload";
+import { readPageParams } from "@/lib/pagination";
 
 export async function POST(req: NextRequest) {
   try {
@@ -36,8 +37,7 @@ export async function POST(req: NextRequest) {
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const contentItemId = searchParams.get("contentItemId") ?? undefined;
-  const page = parseInt(searchParams.get("page") ?? "1", 10) || 1;
-  const pageSize = parseInt(searchParams.get("pageSize") ?? "50", 10) || 50;
+  const { page, pageSize } = readPageParams(searchParams, 50);
 
   const result = listMediaAssets({ contentItemId, page, pageSize });
   return NextResponse.json({ assets: result.data, total: result.total });

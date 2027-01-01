@@ -17,15 +17,19 @@ import {
   getDeprecatedPlatformFieldsError,
   getImmutableBirthFieldsError,
 } from "@/lib/api/contact-route-validation";
+import { findUnknownValues, startsWithNumber, YES_NO } from "@/lib/api/unknown-values";
 import { validateWorkflowRunAndTemplateIds } from "@/lib/db/creation-provenance-input";
 import type { CreationTag, CreatedSource } from "@/lib/db/creation-sources";
-import { CreatedSourceDetailFilterError } from "@/lib/db/creation-sources";
+import { CREATED_SOURCES, CreatedSourceDetailFilterError } from "@/lib/db/creation-sources";
+import { PLATFORMS } from "@/lib/db/platforms";
+import { contacts } from "@/lib/db/schema";
 import { ChannelWriteError } from "@/lib/db/queries/contact-channel-writes";
 import { EmploymentWriteError } from "@/lib/db/queries/contact-employment-writes";
 import {
   enrichmentTierToScoreRange,
   parseContactListSort,
 } from "@/lib/contacts/list-filters";
+import { readPageParams } from "@/lib/pagination";
 
 import {
   RELATIONSHIP_GOAL_ENUM,
@@ -68,6 +72,20 @@ const createContactSchema = z.object({
   { message: "At least name, firstName, or lastName is required" }
 );
 
+const KNOWN_VALUES = {
+  funnelStage: contacts.funnelStage.enumValues,
+  relationshipGoal: RELATIONSHIP_GOAL_ENUM,
+  relationshipGoalStatus: RELATIONSHIP_GOAL_STATUS_ENUM,
+  platform: PLATFORMS,
+  createdSource: CREATED_SOURCES,
+  minEnrichmentScore: startsWithNumber,
+  maxEnrichmentScore: startsWithNumber,
+  hasRelationshipGoal: YES_NO,
+  includeArchived: YES_NO,
+  sort: ["createdAt", "enrichmentScore", "name"],
+  order: ["asc", "desc"],
+};
+
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const search = searchParams.get("search") ?? undefined;
@@ -75,8 +93,7 @@ export async function GET(req: NextRequest) {
   const relationshipGoal = searchParams.get("relationshipGoal") ?? undefined;
   const relationshipGoalStatus = searchParams.get("relationshipGoalStatus") ?? undefined;
   const platform = searchParams.get("platform") ?? undefined;
-  const page = parseInt(searchParams.get("page") ?? "1", 10) || 1;
-  const pageSize = parseInt(searchParams.get("pageSize") ?? "25", 10) || 25;
+  const { page, pageSize } = readPageParams(searchParams);
 
   const includeArchived = searchParams.get("includeArchived") === "true";
   const createdSource = searchParams.get("createdSource") ?? undefined;
@@ -132,7 +149,7 @@ export async function GET(req: NextRequest) {
         ? { maxEnrichmentScore: tierRange.maxEnrichmentScore }
         : {}),
     });
-    return NextResponse.json({ data: result.data, total: result.total });
+    return NextResponse.json({ ...findUnknownValues(searchParams, KNOWN_VALUES), data: result.data, total: result.total });
   } catch (error) {
     if (error instanceof CreatedSourceDetailFilterError) {
       return NextResponse.json({ error: error.message }, { status: 400 });
