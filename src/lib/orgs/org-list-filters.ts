@@ -62,6 +62,14 @@ export function describeOrgListFilterChips({ tags, excludeTags, nicheId, link, m
   ];
 }
 
+/** Says why nothing matches when a tag is asked for and left out at once. */
+export function findTagClash(tags: string[], others: string[]): { name: string; text: string } | undefined {
+  const other = new Set(others);
+  const [first, ...more] = tags.filter((tag) => other.has(tag));
+  if (first === undefined) return undefined;
+  return { name: `“${first}”`, text: `${more.length ? ` and ${more.length} more are` : " is"} in both Tags and Without tags, so no company matches.` };
+}
+
 /** The query of the address with these values for one filter, from its first page. */
 export function withOrgListFilter(current: string, key: string, values: string[]): string {
   const params = new URLSearchParams(current);

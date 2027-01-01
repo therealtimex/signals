@@ -404,12 +404,156 @@ describe.each(pages)("the filters of the $name page (#935)", ({ label, other, sh
       await arrive("");
       await choose("a");
       await choose("b");
+      // The menu shows it ticked by now, so this takes it off again.
       await choose("b");
-      expect(asked()).toEqual([query("a"), query("a", "b"), query("a", "b")]);
+      expect(asked()).toEqual([query("a"), query("a", "b"), query("a")]);
       await arrive(query("a", "b"));
       await takeOff("a");
       await choose("c");
       expect(asked().slice(3)).toEqual([query("b"), query("b", "c")]);
+    });
+
+    it("shows what was asked for last, so that Clear takes off a tag that the page doesn't show yet", async () => {
+      await arrive(query("a"));
+      await choose("b");
+      expect(container.textContent).toContain(`${name} (2)`);
+      await open();
+      await click([...document.body.querySelectorAll<HTMLElement>('[role="dialog"] button')].find((one) => one.textContent === "Clear")!);
+      await close();
+      expect(asked()).toEqual([query("a", "b"), ""]);
+    });
+
+    /** What the open menu says and shows as ticked. */
+    const menu = () => {
+      const dialog = document.body.querySelector('[role="dialog"]')!;
+      return [
+        [...dialog.querySelectorAll('[role="status"] > p')].map((one) => one.textContent),
+        [...dialog.querySelectorAll('[role="checkbox"][aria-checked="true"]')].map((one) => one.closest("label")!.textContent),
+        [...dialog.querySelectorAll("button")].some((one) => one.textContent === "Clear"),
+      ];
+    };
+
+    it("follows Back while the menu is open, and keeps what was ticked and taken off", async () => {
+      await arrive(query("a", "b"));
+      await open();
+      expect(menu()).toEqual([["2 chosen"], ["a", "b"], true]);
+      await arrive("");
+      expect(menu()).toEqual([["None chosen"], [], false]);
+      await tick("c");
+      expect(menu()).toEqual([["1 chosen"], ["c"], true]);
+      await arrive(query("b"));
+      expect(menu()).toEqual([["2 chosen"], ["b", "c"], true]);
+      await tick("b");
+      await arrive(query("a", "b"));
+      expect(menu()).toEqual([["2 chosen"], ["a", "c"], true]);
+      expect(asked()).toEqual([]);
+      await close();
+      expect(asked()).toEqual([query("a", "c")]);
+    });
+
+    it("counts a tag once that is ticked and also comes with Back, and it can be taken off", async () => {
+      await arrive("");
+      await open();
+      await tick("a");
+      await arrive(query("a"));
+      expect(menu()).toEqual([["1 chosen"], ["a"], true]);
+      await close();
+      expect(asked()).toEqual([]);
+      await arrive("");
+      await open();
+      await tick("a");
+      await arrive(query("a"));
+      await tick("a");
+      expect(menu()).toEqual([["None chosen"], [], false]);
+      await close();
+      expect(asked()).toEqual([""]);
+    });
+
+    it("doesn't lose a tag of the address that was taken off and ticked again, when Back brings 20", async () => {
+      const twenty = [...Array.from({ length: 19 }, (_, index) => `s${index}`), "a"];
+      await arrive(query("a"));
+      await open();
+      await tick("a");
+      await tick("c");
+      await tick("a");
+      await arrive(query(...twenty));
+      expect(menu()[1]).toEqual(twenty);
+      await close();
+      expect(asked()).toEqual([]);
+    });
+
+    it("says in the empty card what holds for the page that is shown, not for the last choice", async () => {
+      await arrive(`${key === "tags" ? "excludeTags" : "tags"}=a`, true);
+      await choose("a");
+      expect(container.textContent).toContain("No companies match your filters.");
+      expect(container.textContent).not.toContain("is in both");
+    });
+
+    it("takes nobody back when it closes after Back to another page, before that page is there", async () => {
+      window.history.replaceState(null, "", "/dashboard/list");
+      await arrive("");
+      await open();
+      await tick("a");
+      window.history.replaceState(null, "", "/dashboard/goals");
+      await close();
+      expect([asked(), document.body.querySelector('[role="dialog"]')]).toEqual([[], null]);
+    });
+
+    it("remembers with Clear, too, what was ticked and taken off, when Back brings it", async () => {
+      await arrive(query("b"));
+      await open();
+      await tick("a");
+      await tick("b");
+      await arrive("");
+      await click([...document.body.querySelectorAll<HTMLElement>('[role="dialog"] button')].find((one) => one.textContent === "Clear")!);
+      await arrive(query("a", "b", "c"));
+      expect(menu()[1]).toEqual(["c"]);
+      await close();
+      expect(asked()).toEqual([query("c")]);
+    });
+
+    it("compares with what was chosen last in the other menu, not with the page", async () => {
+      const other = key === "tags" ? "excludeTags" : "tags";
+      await arrive(`${other}=a`);
+      await click(container.querySelector<HTMLElement>(`[aria-label="Remove ${chip === "Tag" ? "Without tag" : "Tag"}: a"]`)!);
+      await open();
+      await tick("a");
+      expect(menu()[0]).toEqual(["1 chosen"]);
+    });
+
+    it("keeps the keys working when Back brings 20 tags and the one with the focus has no room", async () => {
+      await arrive("");
+      await open();
+      await tick("c");
+      const last = [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] [role="checkbox"]')].find((one) => one.closest("label")!.textContent === "c")!;
+      last.focus();
+      await arrive(query(...Array.from({ length: 20 }, (_, index) => `s${index}`)));
+      expect([last.disabled, document.activeElement?.getAttribute("role")]).toEqual([true, "dialog"]);
+    });
+
+    it("counts several tags that have no room", async () => {
+      await arrive("");
+      await open();
+      await tick("a");
+      await tick("c");
+      await arrive(query(...Array.from({ length: 20 }, (_, index) => `s${index}`)));
+      expect(menu()[0]).toEqual(["20 tags are the most. Take one off to choose another.", "No room for 2 tags: a, c"]);
+    });
+
+    it("has at most 20 tags after Back, and names the one that has no room", async () => {
+      const nineteen = Array.from({ length: 19 }, (_, index) => `s${index}`);
+      await arrive("");
+      await open();
+      await tick("c");
+      await tick("a");
+      await arrive(query(...nineteen));
+      const most = "20 tags are the most. Take one off to choose another.";
+      expect(menu()).toEqual([[most, "No room for a"], [...nineteen, "c"], true]);
+      await tick("s0");
+      expect(menu()).toEqual([["19 chosen"], [...nineteen.slice(1), "c"], true]);
+      await tick("s0");
+      await close();
+      expect(asked()).toEqual([query(...nineteen, "c")]);
     });
 
     it("keeps a tag that arrives while the menu is open, with and without another choice", async () => {

@@ -9,7 +9,8 @@ import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import Database from "better-sqlite3";
 import * as schema from "./schema";
 import { enableWalJournalMode } from "./journal-mode";
-import { foldForSearch, SEARCH_FOLD_SQL_FUNCTION } from "./search-fold";
+import { foldForSearch } from "@/lib/search-text";
+import { SEARCH_FOLD_SQL_FUNCTION } from "./search-fold";
 
 // A Dev instance (SIGNALS_INSTANCE=dev) must never open the canonical ~/.signals database
 // (ADR-541-5): refuse before the data directory is created or SQLite is opened.

@@ -66,7 +66,7 @@ export function useListSearch(path: string) {
     };
   }, [isTyped, text]);
 
-  return { text, type: (typed: string) => setBox({ text: typed, isTyped: true }), search, go };
+  return { text, type: (typed: string) => setBox({ text: typed, isTyped: true }), search, go, address };
 }
 
 export function ListSearchField({ search, label, placeholder, className }: {
