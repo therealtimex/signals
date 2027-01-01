@@ -27,8 +27,10 @@ vi.mock("@/lib/workflows/snowball-sources/public-fetch", async (importOriginal) 
 }));
 
 import { runTemplateViaRtx } from "@/lib/agents/run-template-via-rtx";
+import { db } from "@/lib/db/client";
 import { createTemplate } from "@/lib/db/queries/workflow-templates";
 import { getWorkflowRun, listWorkflowSteps } from "@/lib/db/queries/workflows";
+import { contentItems } from "@/lib/db/schema";
 import { dispatchSnowballCalendarTask } from "@/lib/rtx/snowball-calendar-dispatch";
 import {
   buildNetworkSnowballTemplateConfig,
@@ -129,6 +131,20 @@ describe("#756 a Network Snowball run from an X post that can't be read", () => 
     expectEndedWithoutAgent(
       await launch(shortUrl, redirectTransport(X_POST, 404)), "read_failed", "could not read this X post", shortUrl,
     );
+  });
+
+  it("starts the agent and names the reason in the step when the source is a sign-in page (#921)", async () => {
+    const seedUrl = "https://www.linkedin.com/company/example";
+    const result = await launch(seedUrl, redirectTransport("https://www.linkedin.com/login", 200, "<title>Sign in</title>"));
+
+    expect(result).toMatchObject({ success: true });
+    expect(events).toContain("agent");
+    const run = getWorkflowRun(result.workflowRunId!)!;
+    expect(JSON.parse(run.result!)).toMatchObject({ partial: true });
+    expect(listWorkflowSteps(run.id).find(({ tool }) => tool === "snowball_source_ingest")).toMatchObject({
+      status: "failed", url: "https://linkedin.com/company/example", error: expect.stringContaining("led to a sign-in page"),
+    });
+    expect(db.select().from(contentItems).all()).toEqual([]);
   });
 
   it("still starts the agent when a short link fails on another site", async () => {
