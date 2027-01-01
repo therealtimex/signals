@@ -176,12 +176,6 @@ async function endTerminalRun(
   // A failed goal-tactic dispatch run leaves no in-progress goal or open task behind (#623).
   settleFailedGoalTacticDispatch(updated);
 
-  const terminalSessionTeardown = requestWorkflowTerminalCleanup(
-    updated.id,
-    "workflow_timed_out_resumable",
-    env,
-    fetchImpl,
-  );
   // Bounded like the dispatch-liveness release: this runs inside the always-on maintenance pass,
   // and a hung RTX must not keep that pass from reaching cleanup replay. The run is already failed.
   // Each call has its own deadline, so one that hangs never reports the other as failed.
@@ -206,6 +200,13 @@ async function endTerminalRun(
   ]);
   releaseContactWebResearchTargetFromRunConfig(run.config);
   releaseNetworkSnowballTargetForRun(run.id);
+  // After the release: the clean-up sends the next waiting run, which needs the browser.
+  const terminalSessionTeardown = requestWorkflowTerminalCleanup(
+    updated.id,
+    "workflow_timed_out_resumable",
+    env,
+    fetchImpl,
+  );
 
   const teardownNote = formatDeferredTerminalTeardownNote({
     terminal: terminalSessionTeardown,

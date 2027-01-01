@@ -9,13 +9,13 @@ import { chromium, type Page } from "playwright";
 import { db } from "@/lib/db/client";
 import { getBrowserConnectionBySessionName } from "@/lib/db/queries/platform-targets";
 import { getWorkflowRun, updateWorkflowRun } from "@/lib/db/queries/workflows";
-import { isLeasedToAnother } from "@/lib/leases/session-lease";
+import { getSessionLease, isLeasedToAnother } from "@/lib/leases/session-lease";
 import { LINKEDIN_CHECK_TAB_URL, untilStopped, withPlatformBrowserPage } from "@/lib/platforms/browser-connection";
 import { findRtxBrowserSession, listRtxBrowserSessions, resolveRtxDebugPort } from "@/lib/rtx/browser-sessions";
 import type { EnvLike } from "@/lib/rtx/env";
 import { isPersonInControl } from "@/lib/rtx/resource-teardown";
 import { parseWorkflowRunConfig } from "@/lib/rtx/workflow-terminal-lifecycle";
-import { researchTabAddress } from "@/lib/workflows/contact-web-research";
+import { CONTACT_WEB_RESEARCH_LEASE_HOLDER_PREFIX, researchTabAddress } from "@/lib/workflows/contact-web-research";
 import type { ContactWebResearchTargetPlatform } from "@/lib/workflows/contact-web-research-target";
 
 const RESERVE_LIMIT_MS = 30_000;
@@ -80,6 +80,21 @@ function takeTabFromRun(runId: string): { sessionName: string; tabId: string } |
   }, { behavior: "immediate" });
 }
 
+/**
+ * True when somebody else can be at work in the tab of a run that has ended, because RealTimeX took its time:
+ * a publish job, say, or the next research run if it has this tab, or has none: then it uses any open page,
+ * or Signals is still checking the sign-in for it in one.
+ */
+function isInOtherHands(tabId: string, sessionName: string, runId: string): boolean {
+  const connection = getBrowserConnectionBySessionName(sessionName);
+  if (!connection || !isLeasedToAnother(connection.id, runId)) return false;
+  const holder = getSessionLease(connection.id)?.holder ?? "";
+  if (!holder.startsWith(CONTACT_WEB_RESEARCH_LEASE_HOLDER_PREFIX)) return true;
+  const nextRunId = holder.slice(CONTACT_WEB_RESEARCH_LEASE_HOLDER_PREFIX.length);
+  const { researchTarget } = parseWorkflowRunConfig(getWorkflowRun(nextRunId)?.config);
+  return !researchTarget || (parseWorkflowRunConfig(researchTarget).tabId ?? tabId) === tabId;
+}
+
 async function blankTab(
   runId: string,
   { sessionName, tabId }: { sessionName: string; tabId: string },
@@ -97,10 +112,7 @@ async function blankTab(
     const pages = browser.contexts().flatMap((context) => context.pages());
     const ids = await Promise.all(pages.map((page) => readTabId(page).catch(() => null)));
     const tab = pages[ids.indexOf(tabId)];
-    // When RealTimeX took its time, a publish job can have the session by now, and work in this tab.
-    const connection = getBrowserConnectionBySessionName(sessionName);
-    if (connection && isLeasedToAnother(connection.id, runId)) return;
-    if (tab && !stop.aborted) await tab.goto(LINKEDIN_CHECK_TAB_URL, { timeout: GIVE_BACK_LIMIT_MS });
+    if (tab && !stop.aborted && !isInOtherHands(tabId, sessionName, runId)) await tab.goto(LINKEDIN_CHECK_TAB_URL, { timeout: GIVE_BACK_LIMIT_MS });
   } finally {
     await browser.close().catch(() => undefined);
   }

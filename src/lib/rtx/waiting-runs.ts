@@ -19,6 +19,7 @@ import {
 import { getTemplate } from "@/lib/db/queries/workflow-templates";
 import { getWorkflowRun, updateWorkflowRun } from "@/lib/db/queries/workflows";
 import type { WorkflowRun, WorkflowTemplate } from "@/lib/db/types";
+import { isBrowserInUse, needsSignedInBrowser } from "@/lib/rtx/browser-in-use";
 import { getSignalsRtxWorkspaceSlug } from "@/lib/rtx/cli-provisioning";
 import { isRtxEmbedded, type EnvLike } from "@/lib/rtx/env";
 import type { ReplyThreadInput } from "@/lib/rtx/reply-thread";
@@ -39,6 +40,7 @@ import {
   readGoalTacticDispatchRecord,
   settleGoalTacticDispatchFailure,
 } from "@/lib/workflows/goal-tactic-dispatch-outcome";
+import { mergeRunConfig } from "@/lib/workflows/template-brief";
 
 export const CANCELLED_WHILE_WAITING = "Cancelled while the run waited. No agent got it.";
 export const WAITED_TOO_LONG =
@@ -168,7 +170,8 @@ async function send(
 
 /**
  * End what has waited too long or has nothing left to continue (#850), and send the oldest run of each template if its agent is done. At most
- * one run per template: the next one waits for that one. With a template, RealTimeX is asked only for
+ * one run per template: the next one waits for that one. Runs that need the signed-in browser are normally
+ * sent one after the other, and only while nobody uses it (#948). With a template, RealTimeX is asked only for
  * the runs of that one.
  */
 export async function sendWaitingRuns(
@@ -204,31 +207,48 @@ export async function sendWaitingRuns(
   if (lines.size === 0 || !isRtxEmbedded(env)) return result;
 
   const workspaceSlug = getSignalsRtxWorkspaceSlug(env);
-  await Promise.all(
-    [...lines.values()].map(async ({ template, run, record }) => {
-      const inspect = createInspect(workspaceSlug, env, fetchImpl);
-      const reason = await readWhatRunWaitsFor(
-        { template, workspaceSlug, runId: run.id, waitingSince: record.since, inspect },
-        env,
-      );
-      if (reason) {
-        if (reason.behindRunId !== record.behindRunId) setRunAhead(run.id, reason.behindRunId);
-        return;
-      }
-      // Again: RealTimeX took a moment to answer. The next pass cancels it.
-      if (readReasonNotToSend(run)) return;
-      const claimed = claimWaitingRun(run.id);
-      if (!claimed) return;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const outcome = await Promise.race([
-        send(claimed, record, inspect, env, fetchImpl),
-        new Promise<"waits">((resolve) => {
-          timer = setTimeout(() => resolve("waits"), waitForSendMs);
-        }),
-      ]);
-      clearTimeout(timer);
-      if (outcome !== "waits") result[outcome].push(run.id);
-    }),
-  );
+  type Line = { template: WorkflowTemplate; run: WorkflowRun; record: WaitingRunRecord };
+  // What its start will get. The stored config of a run that continues another one (#850) doesn't name its kind.
+  const configOf = ({ template, record }: Line) => mergeRunConfig(template, record.start.config);
+  const isForBrowser = (line: Line) => needsSignedInBrowser(configOf(line));
+  const sendNext = async (line: Line): Promise<void> => {
+    const { template, run, record } = line;
+    const inspect = createInspect(workspaceSlug, env, fetchImpl);
+    const reason = await readWhatRunWaitsFor(
+      { template, workspaceSlug, runId: run.id, waitingSince: record.since, inspect },
+      env,
+    );
+    if (reason) {
+      if (reason.behindRunId !== record.behindRunId) setRunAhead(run.id, reason.behindRunId);
+      return;
+    }
+    // Before the run gets a thread: that would be made and named again at every try.
+    if (isForBrowser(line) && (await isBrowserInUse(run.id, configOf(line), env, fetchImpl))) {
+      // Its page mustn't name a run ahead that has ended. One that hasn't can be the one in the browser.
+      const ahead = record.behindRunId ? getWorkflowRun(record.behindRunId) : undefined;
+      if (record.behindRunId && ahead?.status !== "running" && ahead?.status !== "pending") setRunAhead(run.id, null);
+      return;
+    }
+    // Again: RealTimeX took a moment to answer. The next pass cancels it.
+    if (readReasonNotToSend(run)) return;
+    const claimed = claimWaitingRun(run.id);
+    if (!claimed) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const outcome = await Promise.race([
+      send(claimed, record, inspect, env, fetchImpl),
+      new Promise<"waits">((resolve) => {
+        timer = setTimeout(() => resolve("waits"), waitForSendMs);
+      }),
+    ]);
+    clearTimeout(timer);
+    if (outcome !== "waits") result[outcome].push(run.id);
+  };
+  const forBrowser: Line[] = [];
+  const others: Line[] = [];
+  for (const line of lines.values()) (isForBrowser(line) ? forBrowser : others).push(line);
+  const sendThoseForBrowser = async () => {
+    for (const line of forBrowser) await sendNext(line);
+  };
+  await Promise.all([...others.map(sendNext), sendThoseForBrowser()]);
   return result;
 }

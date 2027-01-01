@@ -412,6 +412,8 @@ function buildBusinessEmailLines(context: ContactWebResearchBriefContext): strin
   ];
 }
 
+export const CONTACT_WEB_RESEARCH_LEASE_HOLDER_PREFIX = "contact-web-research:";
+
 /** Where Signals leaves the tab of a run for its agent. agent-browser before 0.34.0 shows no target ID. */
 export function researchTabAddress(workflowRunId: string): string {
   return `about:blank#signals-run-${workflowRunId}`;
@@ -500,7 +502,7 @@ export function buildContactWebResearchBriefSection(input: {
     "B3. Navigate ONLY through agent-browser (open <url>) inside this session. Never open URLs through realtimex-pp-cli start-browser-session --url — the session allowlist blocks non-platform origins on that path.",
     tabLines.hops,
     "B5. If B1–B2 fail, do not research in any other profile. Call complete_workflow_run with status \"failed\" and errors [\"browser_session_unavailable: <detail>\"].",
-    `B6. If the lease will expire before you finish, renew: prepare_platform_target { targetId: "${researchTarget.targetId}", intent: "browse", leaseId: "${researchTarget.leaseId}", holder: "contact-web-research:${input.workflowRunId}" }. Do not release the lease yourself; complete_workflow_run releases it.`,
+    `B6. If the lease will expire before you finish, renew: prepare_platform_target { targetId: "${researchTarget.targetId}", intent: "browse", leaseId: "${researchTarget.leaseId}", holder: "${CONTACT_WEB_RESEARCH_LEASE_HOLDER_PREFIX}${input.workflowRunId}" }. Do not release the lease yourself; complete_workflow_run releases it.`,
     "",
     "### Auth-state failures (source failures, never evidence)",
     "- LinkedIn /authwall, /login, /checkpoint/*, /uas/login; Google /sorry/* or any reCAPTCHA interstitial; X /i/flow/login or /login; accounts.google.com.",
