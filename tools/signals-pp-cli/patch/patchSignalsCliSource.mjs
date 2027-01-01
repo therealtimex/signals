@@ -50,6 +50,18 @@ export function replaceAllInTree(rootDir, replacer) {
   }
 }
 
+/** The generated switch over an API error, with the answer's status and code instead of a search in its text. */
+function readsRefusalCode(cases, filePath) {
+  const byStatus = cases.replaceAll('strings.Contains(msg, "HTTP ', 'strings.Contains(client.StatusText(err), "HTTP ');
+  const next = byStatus
+    .replace('"HTTP 400") && cliutil', '"HTTP 400") && client.MayBeAboutToken(err) && cliutil')
+    .replace('"HTTP 403"):', '"HTTP 403") && client.MayBeAboutToken(err):');
+  if (next.split("client.StatusText(err)").length !== 7 || next.split("client.MayBeAboutToken(err)").length !== 3) {
+    throw new Error(`patchSignalsCliSource: the cases of the error classification changed in ${filePath}`);
+  }
+  return next;
+}
+
 /**
  * Patch Printing Press output for Signals artifact distribution (#174).
  */
@@ -228,6 +240,66 @@ func (c *Client) MaskCredentials(text string) string {
     `\t\t\t} else if cfg != nil && signalsNeedsNoToken(cfg.BaseURL) {\n\t\t\t\tauthEnvInfo = append(authEnvInfo, "SIGNALS_AGENT_TOOL_TOKEN not set; Signals on this computer needs no token")\n\t\t\t} else {\n$1`,
     "doctor token check for a local Signals"
   );
+
+  // An error about a value isn't one about the token (#918): the answer's own status and `code` decide, not words
+  // or numbers that stand in its text.
+  const clientPath = path.join(sourceDir, "internal", "client", "client.go");
+  requireReplace(
+    clientPath,
+    /(type APIError struct \{\n(?:\t\w+ +\w+\n)*?\tBody +string\n)\}/,
+    `$1\t// Code is the \`code\` of an answer in the form of Signals' own refusals, otherwise "".\n\tCode string\n}`,
+    "APIError code field"
+  );
+  requireReplace(
+    clientPath,
+    /(\t\t\tBody: +c\.maskCredentialText\(truncateBody\(respBody\), authHeader\),\n)/,
+    `$1\t\t\tCode:       refusalCode(respBody),\n`,
+    "APIError code"
+  );
+  appendToFile(
+    clientPath,
+    `
+// refusalCode reads the code from {"success": false, "code": ...}, the form of Signals' own refusals.
+func refusalCode(body []byte) string {
+	var answer struct {
+		Success *bool  \`json:"success"\`
+		Code    string \`json:"code"\`
+	}
+	if json.Unmarshal(body, &answer) != nil || answer.Success == nil || *answer.Success {
+		return ""
+	}
+	return answer.Code
+}
+
+// StatusText is "HTTP <status>" for an answer of the server, without its text, which can name another
+// status; for any other error it is the error's text.
+func StatusText(err error) string {
+	var answer *APIError
+	if errors.As(err, &answer) {
+		return fmt.Sprintf("HTTP %d", answer.StatusCode)
+	}
+	return err.Error()
+}
+
+// MayBeAboutToken is false when the answer has a code of another reason. Signals refuses a missing or wrong token
+// with UNAUTHORIZED or FORBIDDEN; without a code, only the text can tell.
+func MayBeAboutToken(err error) bool {
+	var answer *APIError
+	if !errors.As(err, &answer) {
+		return true
+	}
+	return answer.Code == "" || answer.Code == "UNAUTHORIZED" || answer.Code == "FORBIDDEN"
+}
+`,
+    "refusal codes"
+  );
+  for (const [name, start] of [
+    ["cli/helpers.go", /(func classifyAPIError\((?:.*\n)*?\tmsg := err\.Error\(\)\n)(\tswitch \{\n(?:.*\n)*?\t\}\n)/],
+    ["mcp/tools.go", /(\t\t\tmsg := err\.Error\(\)\n)(\t\t\tswitch \{\n(?:.*\n)*?\t\t\t\}\n)/],
+  ]) {
+    const filePath = path.join(sourceDir, "internal", ...name.split("/"));
+    requireReplace(filePath, start, (_, head, cases) => head + readsRefusalCode(cases, filePath), "error classification");
+  }
 
   const mainPath = path.join(sourceDir, "cmd", `${CLI_NAME}-pp-cli`, "main.go");
   if (fs.existsSync(mainPath)) {
