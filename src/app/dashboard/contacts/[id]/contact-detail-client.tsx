@@ -74,6 +74,7 @@ import { contactSnowballSeed } from "@/components/snowball-dialog-config";
 import { formatWebsiteLabel, hrefForWebsite, isRedundantHeadline } from "@/lib/contact-detail-format";
 import type { ArppPersonDocument } from "@/lib/arpp/types";
 import { shouldRunWebResearch } from "@/lib/contacts/web-research-router";
+import { PRIVATE_SEARCH_TEXT } from "@/lib/privacy/private-search-text";
 import { EnrichContactButton } from "./enrich-contact-button";
 import { EnrichIdentitiesPrompt } from "./enrich-identities-prompt";
 import type { RejectedOnPage } from "@/lib/orgs/rejected-links";
@@ -99,6 +100,8 @@ interface ContactDetailClientProps {
   contactEvents?: { events: ContactEvent[]; total: number };
   privateJobIds?: string[];
   rejectedCompanies?: RejectedOnPage[];
+  /** The latest research run, when it reported a web search with the contact's own number or address (#743). */
+  privateSearchRunHref?: string | null;
 }
 
 const NO_COMPANIES: RejectedOnPage[] = [];
@@ -127,6 +130,7 @@ export function ContactDetailClient({
   contactEvents,
   privateJobIds,
   rejectedCompanies = NO_COMPANIES,
+  privateSearchRunHref = null,
 }: ContactDetailClientProps) {
   const router = useRouter();
   const [tab, setTab] = useState("details");
@@ -553,6 +557,15 @@ export function ContactDetailClient({
           ) : null}
         </div>
       </div>
+
+      {privateSearchRunHref ? (
+        <p className="text-sm text-warning">
+          {PRIVATE_SEARCH_TEXT}.{" "}
+          <Link className="font-medium underline underline-offset-2" href={privateSearchRunHref}>
+            Open the run
+          </Link>
+        </p>
+      ) : null}
 
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList

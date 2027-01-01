@@ -69,6 +69,12 @@ function brief(person: ContactWebResearchBriefContact): string {
   });
 }
 
+it("the brief asks for the address of every search in the report, and not in log_interaction", () => {
+  const text = brief(contact());
+  expect(text).toContain("Report the address of every search you opened in visitedUrls, too, exactly as you opened it.");
+  expect(text).toContain("log_interaction with the pages you visited, without the addresses of searches");
+});
+
 /** The number in any notation, the address, and the private Telegram name. */
 function expectNothingPrivate(text: string) {
   expect(decodeURIComponent(text.replace(/%(?![0-9a-f]{2})/gi, "%25")).replace(/[\s().-]/g, "")).not.toContain("5550100222");
@@ -213,6 +219,9 @@ describe("the brief of Contact Web Research", () => {
     const older = line({ platform: "x", platformUserId: "568879807", platformHandle: "RobinSample", platformUrl: "https://x.com/RobinSample" });
     expect(older).toContain("platform user ID: not shown; handle: RobinSample;");
     expect(older).toContain(NOT_SHOWN);
+    const handleOnly = line({ platformUserId: "robin.sample", platformHandle: DIGITS });
+    expect(handleOnly).toContain("platform user ID: robin.sample; handle: not shown;");
+    expect(handleOnly).toContain(NOT_SHOWN);
     const shown = line({ platformUserId: "robin.sample" });
     expect(shown).toContain("platform user ID: robin.sample; handle: not recorded;");
     expect(shown).not.toContain(NOT_SHOWN);

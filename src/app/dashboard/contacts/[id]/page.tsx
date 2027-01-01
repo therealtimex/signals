@@ -9,6 +9,7 @@ import { CONTACT_PROFILE_PIPELINE_TEMPLATE_NAME } from "@/lib/db/seed-templates"
 import { loadAndProjectContactToArpp } from "@/lib/arpp/load";
 import { listContactEvents } from "@/lib/db/queries/events";
 import { listRejectedForPage } from "@/lib/orgs/rejected-links";
+import { getContactWebResearchState } from "@/lib/contacts/web-research-state";
 import { ContactDetailClient } from "./contact-detail-client";
 
 export default async function ContactDetailPage({
@@ -39,6 +40,7 @@ export default async function ContactDetailPage({
   const profilePipelineTemplate = getSystemTemplateByName(CONTACT_PROFILE_PIPELINE_TEMPLATE_NAME);
   const agentProfile = loadAndProjectContactToArpp(id, { visibility: "internal" });
   const contactEvents = listContactEvents(id, { includeLocalOnly: true });
+  const research = getContactWebResearchState(id);
 
   return (
     <ContactDetailClient
@@ -52,6 +54,7 @@ export default async function ContactDetailPage({
       profilePipelineTemplateId={profilePipelineTemplate?.id ?? null}
       agentProfile={agentProfile}
       contactEvents={contactEvents}
+      privateSearchRunHref={research.hasPrivateSearch ? `/dashboard/workflows/${research.workflowRunId}` : null}
     />
   );
 }

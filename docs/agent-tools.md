@@ -1290,7 +1290,20 @@ selected email pattern, the brief uses `get_org_email_intelligence`, `generate_o
 (for this contact only), `list_email_candidates` and `update_email_candidate`. It allows `probe` only
 when the operator switched the mailbox check on in Settings.
 
-The agent reports the pages of that step in `result.emailPagesVisited`; an entry that is no web
+The agent reports the address of every search in `result.visitedUrls`, and not in `log_interaction`. When
+`visitedUrls`, `blockedUrls`, `emailPagesVisited` or `errors` has a search that Signals recognizes, with
+one of the contact's own phone numbers or email addresses, the run normally gets the error
+`private_identifier_in_search` and `partial: true`, also when the report says otherwise. A page of
+`wa.me`, `whatsapp.com`, `t.me` or `telegram.me` for one counts as such a search. The status stays as
+reported. An address in any other field, such as a messenger link in `serpCandidates`, counts as found,
+not as opened. Signals normally takes the value out of every address with `https://` or `http://` in the report:
+the part of the path or query that has it becomes `removed`. An entry of `emailPagesVisited`, or of a
+field whose name ends in `url` or `urls`, that is an address is read as one as a whole, also behind a
+label such as `Google: `. So is what follows `source_blocked:` or `auth_state_lost:` in an error. Behind
+other words or signs, as in any text, an address ends at the first space or quote; what a search has
+after that doesn't count.
+
+The agent reports the pages of the email step in `result.emailPagesVisited`; an entry that is no web
 address is left out. Signals works out the outcome from the stored, shared data when the report
 arrives, and ignores an `emailDiscovery` that the agent sends. `complete_workflow_run` answers with
 `emailDiscovery: {outcome, pages}`. For `pages`, Signals

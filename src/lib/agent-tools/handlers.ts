@@ -237,6 +237,9 @@ import {
 } from "@/lib/workflows/contact-web-research";
 import { CONTACT_EMAIL_DISCOVERY_RESULT_KEY } from "@/lib/workflows/contact-email-outcome";
 import { buildContactEmailDiscovery, EMAIL_PAGES_RESULT_KEY } from "@/lib/workflows/contact-email-outcome-record";
+import { listPrivateValues } from "@/lib/workflows/contact-private-search";
+import { PRIVATE_SEARCH_ERROR } from "@/lib/privacy/private-search-text";
+import { cutPrivateSearches } from "@/lib/privacy/reported-searches";
 import {
   getContactWebResearchTargetFromRunConfig,
   releaseContactWebResearchTargetFromRunConfig,
@@ -3153,6 +3156,28 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
     ...(input.errors ?? []),
   ]);
 
+  // #743: a reported search with one of the contact's own numbers or addresses makes the run partial. The
+  // value goes out of every address before anything is stored, shown or passed on.
+  const asReported = { ...callbackResult };
+  let reportedSummary = input.summary;
+  let earlierResult = existingResult;
+  const privateValues = isContactResearch && typeof runConfig.contactId === "string"
+    ? listPrivateValues(runConfig.contactId)
+    : null;
+  if (privateValues) {
+    const reported = cutPrivateSearches({ result: callbackResult, errors: input.errors, summary: input.summary }, privateValues);
+    // The names of the result's own entries can have the value, too.
+    for (const key of Object.keys(callbackResult)) delete callbackResult[key];
+    Object.assign(callbackResult, reported.report.result);
+    reportedSummary = reported.report.summary;
+    earlierResult = cutPrivateSearches(existingResult, privateValues).report;
+    normalizedErrors = uniqueStrings([
+      ...cutPrivateSearches(normalizedErrors, privateValues).report,
+      ...(reported.hasSearch ? [PRIVATE_SEARCH_ERROR] : []),
+    ]);
+    if (normalizedErrors.includes(PRIVATE_SEARCH_ERROR)) callbackResult.partial = true;
+  }
+
   if (isContactResearch) {
     const visitedUrls = Array.isArray(callbackResult.visitedUrls)
       ? callbackResult.visitedUrls.filter((url): url is string => typeof url === "string")
@@ -3192,8 +3217,9 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
     }
   }
 
-  const emailDiscovery = isContactResearch && typeof runConfig.contactId === "string"
-    ? buildContactEmailDiscovery(runConfig.contactId, callbackResult, existingResult)
+  // Judged by the pages as reported: a published address can stand in the address of its own page.
+  const emailDiscovery = privateValues && typeof runConfig.contactId === "string"
+    ? cutPrivateSearches(buildContactEmailDiscovery(runConfig.contactId, asReported, existingResult), privateValues).report
     : null;
   if (isContactResearch) delete callbackResult[EMAIL_PAGES_RESULT_KEY];
   if (emailDiscovery) callbackResult[CONTACT_EMAIL_DISCOVERY_RESULT_KEY] = emailDiscovery;
@@ -3253,7 +3279,7 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
           : []),
       ].join(" · ")
     : null;
-  const completionSummary = [input.summary, snowballOutcomeSummary]
+  const completionSummary = [reportedSummary, snowballOutcomeSummary]
     .filter((value): value is string => Boolean(value))
     .join("\n") || undefined;
   // Our line would replace the agent's words, which a run of another kind keeps when a report has none.
@@ -3267,7 +3293,7 @@ export async function handleCompleteWorkflowRun(input: z.infer<typeof completeWo
     ? [snowballWords, snowballOutcomeSummary].filter(isText).join("\n")
     : completionSummary;
   const resultJson = JSON.stringify({
-    ...existingResult,
+    ...earlierResult,
     ...callbackResult,
     ...(storedSummary ? { summary: storedSummary } : {}),
     ...(cohort.contactIds.length > 0 || xOnlyPeople.length > 0 ? { createdContactIds: cohort.contactIds } : {}),

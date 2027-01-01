@@ -139,7 +139,9 @@ ones, store it with `upsert_edge`: `edgeType: "distinct_from"` from one to the o
 never contact channels and must not be used for outreach until explicit verification promotes
 them. Catch-all and inconclusive probe results remain uncertain.
 
-A Contact Web Research run reports the pages it opened for a business email in
+A Contact Web Research run reports the address of every search in `visitedUrls`; one that Signals recognizes,
+with the contact's own phone number or email address, normally makes the run partial (`private_identifier_in_search`).
+It reports the pages it opened for a business email in
 `complete_workflow_run.result.emailPagesVisited`. Signals works out the outcome from its stored, shared
 data and answers with `emailDiscovery: {outcome, pages}`; an `emailDiscovery` you send is dropped.
 
