@@ -404,6 +404,105 @@ describe("the browser tab of a contact research run", () => {
     expect(tab.url()).toBe("https://x.com/compose/post");
   });
 
+  /** Ends the run while RealTimeX is slow. The blanking goes on once the answer is there. */
+  async function endSlowly(host: ReturnType<typeof fakeRealTimeX>, runId: string) {
+    let answer = () => {};
+    host.answers = new Promise<void>((resolve) => { answer = resolve; });
+    shortenLimit(5_000);
+    await report(runId);
+    vi.mocked(AbortSignal.timeout).mockRestore();
+    host.answers = Promise.resolve();
+    return async () => {
+      vi.mocked(chromium.connectOverCDP).mockClear();
+      answer();
+      await vi.waitFor(() => expect(chromium.connectOverCDP).toHaveBeenCalled());
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    };
+  }
+
+  it("blanks the tabs of slow ends, although the next research run has begun (#948)", async () => {
+    const browser = fakeBrowser();
+    const host = fakeRealTimeX(browser);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const answers = [];
+    for (let count = 0; count < 2; count += 1) {
+      const { runId, brief } = await startRun();
+      await tabOfAgent(browser, brief)!.goto(GOOGLE);
+      answers.push(await endSlowly(host, runId));
+    }
+    const { brief } = await startRun();
+    const tab = tabOfAgent(browser, brief)!;
+    await tab.goto(GOOGLE);
+    for (const answer of answers) await answer();
+    expect(browser.urls()).toEqual([BLANK, BLANK, GOOGLE]);
+    expect(tab.url()).toBe(GOOGLE);
+  });
+
+  it.each(["is being prepared", "is at work"])("leaves the tab to a later run that has it and %s (#948)", async (when) => {
+    const browser = fakeBrowser();
+    const host = fakeRealTimeX(browser);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    // Its agent ended the run before it opened a page, so this tab is free for a later run.
+    const first = await startRun();
+    const answer = await endSlowly(host, first.runId);
+    await report((await startRun()).runId);
+    const next = await startRun();
+    expect(next.target.tabId).toBe(first.target.tabId);
+    const tab = tabOfAgent(browser, next.brief)!;
+    if (when === "is at work") await tab.goto(GOOGLE);
+    else updateWorkflowRun(next.runId, { config: "{}" });
+    const address = tab.url();
+    await answer();
+    expect(tab.url()).toBe(address);
+  });
+
+  it("leaves the page alone in which Signals checks the sign-in for the next run (#948)", async () => {
+    const browser = fakeBrowser({ x: "alice_example" });
+    const host = fakeRealTimeX(browser);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const account = registerPlatformTarget({
+      connectionId: ensureBrowserConnection({ sessionName: "signals-publish" }).id, platform: "x",
+      kind: "profile", name: "@alice_example", handle: "@alice_example", capabilities: ["browse"], source: "test",
+    });
+    const first = await startRun();
+    const tab = tabOfAgent(browser, first.brief)!;
+    await tab.goto("https://x.com/bob_example");
+    const answer = await endSlowly(host, first.runId);
+    // The check reads the first open X page. RealTimeX answers the earlier run in the middle of it.
+    const locate = tab.locator;
+    let address = "";
+    tab.locator = (selector) => {
+      const element = locate(selector);
+      const getAttribute = async () => {
+        if (!address) {
+          await answer();
+          address = tab.url();
+        }
+        return element.getAttribute();
+      };
+      return { ...element, getAttribute, first: () => ({ ...element.first(), getAttribute }) };
+    };
+    await startRun({ targetId: account.id });
+    expect(address).toMatch(/^https:\/\/x\.com\//);
+  });
+
+  it("leaves the page alone when the next run has no tab and may use any open page (#948)", async () => {
+    const browser = fakeBrowser();
+    const host = fakeRealTimeX(browser);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const first = await startRun();
+    const profile = "https://www.linkedin.com/in/alice-example/";
+    await tabOfAgent(browser, first.brief)!.goto(profile);
+    const answer = await endSlowly(host, first.runId);
+    browser.withoutIds = true;
+    const next = await startRun();
+    expect(next.target.tabId).toBeUndefined();
+    expect(next.brief).toContain("select the HTTPS content target whose host is www.linkedin.com");
+    browser.withoutIds = false;
+    await answer();
+    expect(browser.urls()).toContain(profile);
+  });
+
   it("starts the run without a tab of its own when RealTimeX never answers", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     shortenLimit(30_000);

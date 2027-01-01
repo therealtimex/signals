@@ -15,6 +15,7 @@ import { invokeAgentTool } from "@/lib/agent-tools/invoke";
 import { mergeContacts } from "@/lib/contacts/dedupe/merge";
 import { db } from "@/lib/db/client";
 import { archiveContact, createContact, getContactById, updateContact } from "@/lib/db/queries/contacts";
+import { ensureBrowserConnection } from "@/lib/db/queries/platform-targets";
 import { getTaskById } from "@/lib/db/queries/tasks";
 import { claimWaitingRun, putWaitingRunBack, returnInterruptedSends } from "@/lib/db/queries/waiting-runs";
 import { createTemplate } from "@/lib/db/queries/workflow-templates";
@@ -25,6 +26,7 @@ import {
   updateWorkflowRun,
 } from "@/lib/db/queries/workflows";
 import { workflowRuns } from "@/lib/db/schema";
+import { acquireSessionLease, releaseSessionLease } from "@/lib/leases/session-lease";
 import type { PersonalityStatusDependencies } from "@/lib/personality/status";
 import { settleAfterStop } from "@/lib/rtx/interrupted-runs";
 import { isWaitingRun, readWaitingRunRecord, withoutWaitingStart } from "@/lib/rtx/waiting-run-record";
@@ -910,6 +912,20 @@ describe("runs that wait in Signals (#556)", () => {
       freeThread();
       expect((await pass()).sent).toEqual([answer.workflowRunId]);
       expect(lastBrief()).toContain('"name": "Renamed"');
+    });
+
+    it("keeps its goal and its task while the browser is in use (#948)", async () => {
+      const { contact, answer, freeThread } = await dispatchBehindAnother();
+      const connection = ensureBrowserConnection({ sessionName: "signals-publish" });
+      const { leaseId } = acquireSessionLease(connection.id, { holder: "publish-job:1", intent: "publish", ttlSeconds: 600 });
+      const task = getTaskById(answer.taskId);
+      freeThread();
+      expect(await pass()).toEqual({ sent: [], failed: [], cancelled: [] });
+      expect(isWaitingRun(read(answer.workflowRunId))).toBe(true);
+      expect(getContactById(contact.id)?.relationshipGoalStatus).toBe("in_progress");
+      expect(getTaskById(answer.taskId)).toEqual(task);
+      releaseSessionLease(leaseId);
+      expect((await pass()).sent).toEqual([answer.workflowRunId]);
     });
 
     it("gives the goal back and blocks the task when it is cancelled", async () => {
