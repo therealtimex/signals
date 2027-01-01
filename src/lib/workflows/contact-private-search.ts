@@ -6,11 +6,11 @@ import { isResearchPlatform } from "@/lib/privacy/public-research";
 import { readPrivateValues, type PrivateValues } from "@/lib/privacy/reported-searches";
 
 /**
- * Channels whose value is an address or a number: all of it is read. In one of any other kind (Telegram, Signal, Zalo,
- * WeChat, Discord, Slack, other) can also stand a handle, an ID or a page. There only an email address counts, a phone
+ * Channels whose value is normally a phone number: all of it is read. One of any other kind (Telegram, Signal, Zalo, WeChat,
+ * Discord, Slack, email, other) can also have a handle, an ID or a page. There normally count: an email address, a phone
  * number that stands by itself, also behind a label, and the number in an address that a messenger has for it.
  */
-const NUMBER_KINDS = ["email", "phone", "whatsapp", "imessage"];
+const NUMBER_KINDS = ["phone", "whatsapp", "imessage"];
 
 /** The contact's own numbers and addresses, private ones included: a search with one of them is to be noticed (#743). */
 export function listPrivateValues(reportedContactId: string): PrivateValues {

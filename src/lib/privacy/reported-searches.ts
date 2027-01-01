@@ -69,7 +69,7 @@ const NUMBER_ADDRESS = /(?:(?<![\w-])(?:(?:wa|t|telegram|zalo)\.me\/|signal\.me\
 /** "Zalo:", or what else can stand before the plus sign. */
 const LABEL = /^(?:[\p{L}/.]+:|[\p{L}.@]+(?=\+))/u;
 /** A handle, an ID or the address of a page. A bare number of 14 or more digits counts as the ID of an account. */
-const NO_NUMBER = /[\p{L}@#_=]|^[1-9]\d{13,}$/u;
+const NO_NUMBER = /[\p{L}@#]|^[1-9]\d{13,}$/u;
 
 /** The phone numbers that stand by themselves in a channel of any other kind. */
 const numbersInChannel = (text: string) => numbersInText(
