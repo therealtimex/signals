@@ -26,11 +26,11 @@ export function PaginationControls({
   const pages = buildPageWindow(page, totalPages);
 
   return (
-    <div className="flex items-center justify-between pt-4">
+    <div className="flex flex-wrap items-center justify-between gap-2 pt-4">
       <p className="text-sm text-muted-foreground">
         Showing {start}-{end} of {total}
       </p>
-      <div className="flex items-center gap-1">
+      <div className="flex flex-wrap items-center gap-1">
         <Button
           variant="outline"
           size="sm"
