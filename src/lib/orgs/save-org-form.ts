@@ -1,4 +1,5 @@
 import { getOrgById, getOrgDTO, updateOrg, type OrgUpdateInput, type OrgWriteProvenance } from "@/lib/db/queries/orgs";
+import { applyTags, isSameText } from "@/lib/form-changes";
 import { mergedIntoOrgId, resolveSurvivingOrgId } from "@/lib/orgs/tombstone";
 import { OrgValidationError } from "@/lib/orgs/errors";
 import { MAX_TAGS, type OrgOpenedWith } from "@/lib/orgs/schemas";
@@ -20,22 +21,6 @@ export class OrgFormConflictError extends Error {
     this.name = "OrgFormConflictError";
   }
 }
-
-/**
- * The stored tags with what the person added and took out. A tag that every version of the known list has, but not the stored one, was
- * taken out elsewhere. One that only some have was added or taken out by a save of this form that got no answer.
- */
-function applyTags(stored: string[], versions: string[][], typed: string[]): string[] {
-  const now = new Set(stored);
-  const wanted = new Set(typed);
-  const lists = versions.map((tags) => new Set(tags));
-  const left = typed.filter((tag) => now.has(tag) || !lists.every((tags) => tags.has(tag)));
-  return [...left, ...stored.filter((tag) => !wanted.has(tag) && !lists.some((tags) => tags.has(tag)))];
-}
-
-/** Nobody sees the difference between two line ends, or between an empty text and none. */
-const toComparable = (value: string | null) => value?.replace(/\r\n?/g, "\n").trim() || null;
-const isSameText = (a: string | null, b: string | null) => toComparable(a) === toComparable(b);
 
 /** The company that is left after one merge or several in a row, if it can be found. */
 export function findKeptOrg(id: string): { id: string; name: string } | undefined {
