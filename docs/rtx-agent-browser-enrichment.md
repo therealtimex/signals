@@ -124,7 +124,7 @@ Dashboard endpoints:
 
 **Runs that wait (#556).** Research runs normally share one RealTimeX thread and go one after the other. A run
 that starts while the agent works on another one is normally kept in Signals and sent when that
-agent is done, or cancelled after 24 hours. It also waits on while another run, a publish job or a check by
+agent is done, or cancelled after 24 hours. It normally also waits on while another run, a publish job or a check by
 Signals holds the lease of its browser session, or while a person drives that browser. A new start
 isn't kept back for the browser: when no run is ahead of it and no agent works, it ends at once, for a held lease
 with the reason `SESSION_LEASE_HELD`. A run made with **Continue** waits, too. The `GET` reports it as `pending` with `waiting: true`. A new `POST` for
