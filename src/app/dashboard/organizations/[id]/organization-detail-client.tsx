@@ -19,10 +19,12 @@ import type { getOrgRelationshipSummary } from "@/lib/db/queries/org-relationshi
 import type { OrgDTO } from "@/lib/serializers/org";
 import type { ArooOrganizationDocument } from "@/lib/arpp/types";
 import { orgTabHref, parseOrgTab, type OrgTab } from "../organization-tabs";
-import { ArchiveCompanyButton, ArchivedCompanyNotice } from "./archive-company";
+import { ArchiveCompanyButton, ArchivedCompanyNotice, MergedCompanyNotice } from "./archive-company";
 import { EditOrganizationDialog } from "./edit-organization-dialog";
 import { EnrichCompanyButton } from "./enrich-company-button";
+import { useUnansweredSave } from "@/hooks/use-unanswered-save";
 import { isOrgHidden, readOrgArchive } from "@/lib/orgs/archive-state";
+import type { OrgFormChanges } from "@/lib/orgs/org-form";
 import type { OrgSignalScanState } from "@/lib/orgs/signal-scan-state";
 import {
   CompanyFeed,
@@ -30,6 +32,7 @@ import {
   EmailIntelligenceCard,
   RelationshipOverview,
 } from "./company-intelligence-panels";
+
 
 function initials(name: string): string {
   return name
@@ -48,6 +51,7 @@ export function OrganizationDetailClient({
   timeline,
   signalScanState,
   selfContact,
+  keptOrg,
   agentProfile,
 }: {
   org: OrgDTO;
@@ -57,6 +61,8 @@ export function OrganizationDetailClient({
   timeline: ReturnType<typeof listOrgTimeline>;
   signalScanState: OrgSignalScanState;
   selfContact: { id: string; name: string } | null;
+  /** The company that was kept when this one was merged. */
+  keptOrg?: { id: string; name: string };
   agentProfile?: ArooOrganizationDocument;
 }) {
   const router = useRouter();
@@ -72,6 +78,8 @@ export function OrganizationDetailClient({
     setSent(initialOrg);
     if (initialOrg.updatedAt >= org.updatedAt) setOrg(initialOrg);
   }
+  const [saving, setSaving] = useState(false);
+  const [unanswered, setUnanswered] = useUnansweredSave<OrgFormChanges>(initialOrg);
   const [byHand, setByHand] = useState<"archived" | "restored">();
 
   function navigate(tab: string) {
@@ -91,6 +99,7 @@ export function OrganizationDetailClient({
   ];
   const mostlyEmpty = org.completeness.score < 35;
   const archive = readOrgArchive(org.metadata);
+  const isMerged = isOrgHidden(org.metadata) && !archive;
   const isByHand = byHand === (archive ? "archived" : "restored");
   function handleArchived(saved: OrgDTO) {
     setOrg(saved);
@@ -102,6 +111,7 @@ export function OrganizationDetailClient({
     <div className="space-y-6">
       <p role="status" className="sr-only">{isByHand ? `Company ${byHand}.` : null}</p>
       {archive ? <ArchivedCompanyNotice org={org} archive={archive} onSaved={handleArchived} hasFocus={isByHand} /> : null}
+      {isMerged ? <MergedCompanyNotice keptOrg={keptOrg} /> : null}
       <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex min-w-0 items-start gap-4">
           <Avatar className="size-14 rounded-xl">
@@ -133,7 +143,7 @@ export function OrganizationDetailClient({
               >
                 {org.domain}
               </a>
-            ) : (
+            ) : isMerged ? null : (
               <button
                 type="button"
                 className="text-sm text-primary hover:underline"
@@ -155,9 +165,11 @@ export function OrganizationDetailClient({
         </div>
         <div className="flex flex-wrap gap-2">
           <EnrichCompanyButton orgId={org.id} />
-          <Button variant="outline" size="sm" onClick={() => setEditOpen(true)}>
-            <Pencil className="size-3.5" /> Edit
-          </Button>
+          {isMerged ? null : (
+            <Button variant="outline" size="sm" onClick={() => setEditOpen(true)}>
+              <Pencil className="size-3.5" /> Edit
+            </Button>
+          )}
           <Button variant="outline" size="sm" onClick={() => setSnowballOpen(true)}>
             <Sparkles className="size-3.5 text-primary" /> Snowball Network
           </Button>
@@ -175,7 +187,7 @@ export function OrganizationDetailClient({
         </TabsList>
 
         <TabsContent value="overview" className="space-y-4 pt-4">
-          {mostlyEmpty ? (
+          {mostlyEmpty && !isMerged ? (
             <Card className="border-dashed">
               <CardContent className="flex flex-col gap-3 py-6 sm:flex-row sm:items-center sm:justify-between">
                 <div>
@@ -213,6 +225,8 @@ export function OrganizationDetailClient({
                       ) : (
                         <p className="whitespace-pre-wrap">{field.value}</p>
                       )
+                    ) : isMerged ? (
+                      <p>Not set</p>
                     ) : (
                       <Button
                         variant="link"
@@ -250,12 +264,19 @@ export function OrganizationDetailClient({
       </Tabs>
 
       <EditOrganizationDialog
-        key={`${org.id}:${org.updatedAt}:${editOpen ? "open" : "closed"}`}
+        key={`${org.id}:${editOpen || saving ? "open" : "closed"}`}
         org={org}
         selfContact={selfContact}
         open={editOpen}
         onOpenChange={setEditOpen}
-        onSaved={setOrg}
+        saving={saving}
+        onSavingChange={setSaving}
+        onSaved={(saved) => {
+          setOrg(saved);
+          setUnanswered(null);
+        }}
+        unanswered={unanswered}
+        onUnanswered={setUnanswered}
       />
       <SnowballDialog
         open={snowballOpen}

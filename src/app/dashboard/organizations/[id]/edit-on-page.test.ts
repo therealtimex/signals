@@ -14,6 +14,7 @@ import { orgs } from "@/lib/db/schema";
 import { setOrgArchived } from "@/lib/orgs/archive";
 import { mergeOrgs } from "@/lib/orgs/dedupe/merge";
 import { resetCoreTables } from "@/test/db";
+import { opensList } from "@/test/opens-list";
 
 const router = vi.hoisted(() => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }));
 vi.mock("next/navigation", () => ({
@@ -498,6 +499,26 @@ describe("the form for editing a company while others store something for it (#9
       await type("industry", "");
       await press("Save changes");
       expect([dialog(), stored().industry]).toEqual([null, null]);
+    });
+
+    it.each([["is refused", true], ["gets no answer", false]])("no choice opens its list until the save %s", async (_what, isRefused) => {
+      const choices = ["type", "size", "stage", "owner"];
+      const findOpening = async () => {
+        const opening: string[] = [];
+        for (const name of choices) if (await opensList(field(name))) opening.push(name);
+        return opening;
+      };
+      const shown = () => choices.map((name) => field(name).textContent);
+      await open();
+      await choose("size", "51-200 employees");
+      if (isRefused) agent({ industry: "Film production" });
+      await type("industry", "Film");
+      const before = shown();
+      const end = isRefused ? holdAnswer() : await saveHeld();
+      if (isRefused) await press("Save changes");
+      expect([isLocked(), await findOpening(), shown()]).toEqual([true, [], before]);
+      await end();
+      expect([isLocked(), await findOpening(), shown()]).toEqual([false, choices, before]);
     });
 
     it("the wait ends after 30 seconds, and an answer after that changes nothing", async () => {

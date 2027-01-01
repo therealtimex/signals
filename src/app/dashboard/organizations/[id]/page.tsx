@@ -8,6 +8,7 @@ import { getOrgEmailIntelligence } from "@/lib/contacts/email-patterns/intellige
 import { listOrgTimeline } from "@/lib/db/queries/org-activities";
 import { OrganizationDetailClient } from "./organization-detail-client";
 import { getOrgSignalScanState } from "@/lib/orgs/signal-scan-state";
+import { findKeptOrg } from "@/lib/orgs/save-org-form";
 import { loadAndProjectOrgToAroo } from "@/lib/arpp/load";
 
 export default async function OrganizationDetailPage({
@@ -39,6 +40,7 @@ export default async function OrganizationDetailPage({
         timeline={timeline}
         signalScanState={signalScanState}
         selfContact={selfContact ? { id: selfContact.id, name: selfContact.name } : null}
+        keptOrg={findKeptOrg(id)}
         agentProfile={agentProfile}
       />
     </Suspense>

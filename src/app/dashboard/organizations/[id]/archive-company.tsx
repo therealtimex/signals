@@ -118,3 +118,14 @@ export function ArchivedCompanyNotice({ archive, ...props }: Props & { archive: 
     </Card>
   );
 }
+
+/** In the place of the archive note. Without `keptOrg` that company can't be found. */
+export function MergedCompanyNotice({ keptOrg }: { keptOrg?: { id: string; name: string } }) {
+  return (
+    <Card>
+      <CardContent className="py-3 text-sm">
+        This company was merged into {keptOrg ? <Link href={`/dashboard/organizations/${keptOrg.id}`} className="font-medium underline">{keptOrg.name}</Link> : "another one"}.
+      </CardContent>
+    </Card>
+  );
+}
