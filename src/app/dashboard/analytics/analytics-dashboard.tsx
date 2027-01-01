@@ -76,7 +76,10 @@ export function AnalyticsDashboard() {
       setFailed(false);
       let json: unknown = null;
       try {
-        const res = await fetch(`/api/analytics/${tab}?range=${r}`, { signal });
+        const query = new URLSearchParams({ range: r });
+        // The Overview counts by the days of whoever looks at it.
+        if (tab === "overview") query.set("timeZone", Intl.DateTimeFormat().resolvedOptions().timeZone);
+        const res = await fetch(`/api/analytics/${tab}?${query}`, { signal });
         if (res.ok) json = await res.json();
       } catch {
         // No answer: handled below like a refused one.
@@ -101,8 +104,8 @@ export function AnalyticsDashboard() {
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as TabId)} className="w-full">
-          <div className="flex items-center justify-between w-full gap-4">
-            <TabsList>
+          <div className="flex flex-wrap items-center justify-between w-full gap-x-4 gap-y-2">
+            <TabsList className="max-w-full justify-start overflow-x-auto overflow-y-hidden">
               <TabsTrigger value="overview">Overview</TabsTrigger>
               <TabsTrigger value="agents">Agents</TabsTrigger>
               <TabsTrigger value="engagement">Engagement</TabsTrigger>
@@ -110,7 +113,7 @@ export function AnalyticsDashboard() {
               <TabsTrigger value="sync-health">Sync Health</TabsTrigger>
             </TabsList>
             <Select value={range} onValueChange={(v) => setRange(v as TimeRange)}>
-              <SelectTrigger className="w-[130px]">
+              <SelectTrigger className="min-w-[140px]">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -162,7 +165,7 @@ function OverviewTab({ data }: { data: any }) {
     <div className="space-y-4">
       <AreaChartCard
         title="Contact Growth"
-        description="New contacts added over time"
+        description={data.contactGrowthUnit === "month" ? "New contacts per month" : "New contacts per day"}
         data={data.contactGrowth}
         dataKeys={[{ key: "count", label: "Contacts", color: "var(--chart-1)" }]}
         xAxisKey="date"

@@ -22,7 +22,7 @@ The dashboard is organized into five tabs, each answering a different question:
 ### Overview Tab
 **"How is my CRM growing?"**
 
-- **Contact Growth** — Area chart showing new contacts added over time. The tooltip shows exact counts per day.
+- **Contact Growth** — Area chart showing the new contacts of each day up to today, in your time zone. Days without a new contact count as zero. **All time** starts at your first contact and is shown by month once it covers more than 366 days. The tooltip shows exact counts.
 - **Enrichment Score Distribution** — Bar chart showing how many contacts fall into each score range (Sparse, Basic, Good, Rich). A healthy CRM shifts rightward over time as agents enrich data.
 - **Platform Mix** — Donut chart showing contacts by source platform (X, LinkedIn, Gmail). Helps you understand which platform drives the most relationships.
 

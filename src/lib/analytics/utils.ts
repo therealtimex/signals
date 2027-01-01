@@ -2,21 +2,24 @@
  * Analytics utility functions for time range parsing and formatting.
  */
 
-/** Convert a range string ("7d"|"30d"|"90d"|"all") to a Unix timestamp (seconds). */
-export function parseSinceFromRange(range: string | null): number {
-  const now = Math.floor(Date.now() / 1000);
+/** The days in a range string ("7d"|"30d"|"90d"|"all"), or null for all time. */
+export function daysInRange(range: string | null): number | null {
   switch (range) {
     case "7d":
-      return now - 7 * 86400;
-    case "30d":
-      return now - 30 * 86400;
+      return 7;
     case "90d":
-      return now - 90 * 86400;
+      return 90;
     case "all":
-      return 0;
+      return null;
     default:
-      return now - 30 * 86400; // default 30 days
+      return 30;
   }
+}
+
+/** Convert a range string to a Unix timestamp (seconds). */
+export function parseSinceFromRange(range: string | null): number {
+  const days = daysInRange(range);
+  return days === null ? 0 : Math.floor(Date.now() / 1000) - days * 86400;
 }
 
 /** Format a USD cost amount as "$0.42". */

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { parseSinceFromRange } from "@/lib/analytics/utils";
+import { daysInRange } from "@/lib/analytics/utils";
 import {
   getContactGrowth,
   getEnrichmentDistribution,
@@ -7,15 +7,17 @@ import {
 } from "@/lib/db/queries/analytics";
 
 /**
- * GET /api/analytics/overview?range=30d
- * Returns contact growth, enrichment distribution, and platform mix.
+ * GET /api/analytics/overview?range=30d&timeZone=Europe/Berlin
+ * Returns contact growth, enrichment distribution, and platform mix. A day is one of `timeZone`; without
+ * a zone that Intl knows, one of this computer's zone.
  */
 export async function GET(req: NextRequest) {
-  const range = req.nextUrl.searchParams.get("range");
-  const since = parseSinceFromRange(range);
+  const { searchParams } = req.nextUrl;
+  const growth = getContactGrowth(daysInRange(searchParams.get("range")), searchParams.get("timeZone"));
 
   return NextResponse.json({
-    contactGrowth: getContactGrowth(since),
+    contactGrowth: growth.points,
+    contactGrowthUnit: growth.unit,
     enrichmentDistribution: getEnrichmentDistribution(),
     platformMix: getPlatformMix(),
   });
