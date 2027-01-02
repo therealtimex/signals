@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createContactChannel } from "@/lib/db/queries/contact-channels";
 import { createContact } from "@/lib/db/queries/contacts";
 import { createIdentity } from "@/lib/db/queries/identities";
-import { cutPrivateSearches } from "@/lib/privacy/reported-searches";
+import { cutPrivateSearches, readPrivateValues } from "@/lib/privacy/reported-searches";
 import { listPrivateValues } from "@/lib/workflows/contact-private-search";
 import { resetCoreTables } from "@/test/db";
 
@@ -21,7 +21,7 @@ function withChannel(channelType: string, value: string): string {
 const check = (contactId: string, ...visitedUrls: string[]) => cutPrivateSearches({ visitedUrls }, listPrivateValues(contactId));
 const counts = (contactId: string, query: string) => check(contactId, search(query)).hasSearch;
 
-const KINDS = ["telegram", "signal", "zalo", "wechat", "discord", "slack", "other"];
+const KINDS = ["telegram", "signal", "zalo", "wechat", "discord", "slack", "email", "other"];
 
 describe.each(KINDS)("a channel of the kind %s", (kind) => {
   it.each([
@@ -43,6 +43,20 @@ describe.each(KINDS)("a channel of the kind %s", (kind) => {
     ["https://scout.me/12345678", "12345678"],
     ["https://acme.example/robin@example.com/12345678", "12345678"],
     ["Robin, 2019-2024", "2019-2024"],
+    ["https://acme.example/robin%2012345678", "12345678"],
+    ["https://acme.example/robin%252012345678", "12345678"],
+    ["linkedin.com/in/robin%2012345678", "12345678"],
+    ["https://acme.example/?id=%2812345678%29", "12345678"],
+    ["https://zalo.me/12345678%2Drobin", "12345678"],
+    ["https://zalo.me/robin.12345678", "12345678"],
+    ["https://zalo.me/@12345678", "12345678"],
+    ["https://zalo.me/12345678_robin", "12345678"],
+    ["https://t.me/robin%2F12345678", "12345678"],
+    ["https://t.me/+12345678abcdef", "12345678"],
+    ["https://t.me/robin?start=12345678", "12345678"],
+    ["https://t.me/robin%202019-2024", "2019-2024"],
+    ["https://t.me/robin 2019-2024", "2019-2024"],
+    ["https://wa.me/p/12345678", "12345678"],
   ])("with %s has no phone number", (value, digits) => {
     const id = withChannel(kind, value);
     const pages = [`https://www.linkedin.com/in/robin-sample-${digits}/`, `https://www.facebook.com/profile.php?id=${digits}`, search(digits)];
@@ -52,7 +66,14 @@ describe.each(KINDS)("a channel of the kind %s", (kind) => {
   it.each([
     "+1 555 010 0222", "15550100222", "(555) 010-0222", "0015550100222", "tel:+15550100222", "Zalo: +1 555 010 0222", "Zalo:15550100222", "ĐT/Zalo:15550100222", "Tel.+15550100222", "@+15550100222",
     "@robin, +1 555 010 0222", "+1 555 010 0222 (Robin, 2019-2024)", "https://www.linkedin.com/in/robin-sample-12345678/ +1 555 010 0222", "robin@example.com/15550100222",
-    "https://t.me/+15550100222", "t.me/15550100222", "https://telegram.me/+15550100222", "https://zalo.me/15550100222?src=qr", "https://signal.me/#p/+15550100222", "https://wa.me/15550100222", "https://wa.me/+1-555-010-0222", "https://api.whatsapp.com/send?text=Hi&phone=%2B15550100222", "https://api.whatsapp.com/send?phone=15550100222",
+    "https://t.me/+15550100222", "t.me/15550100222", "https://telegram.me/+15550100222", "https://zalo.me/15550100222?src=qr", "https://signal.me/#p/+15550100222", "https://wa.me/15550100222", "https://wa.me/+1-555-010-0222",
+    "https://zalo.me/%2B1%20555%20010%200222", "https://api.example/send?phone=%2B1%20555%20010%200222", "https://api.example/send?phone=%2B1%205550100222", "https://api.example/send?phone=%252B1%2520555%2520010%25200222", "https://signal.me/#p/%2B1%205550100222", "https://signal.me/%23p%2F%2B15550100222",
+    "https://api.example/send?phone=(1)5550100222", "https://api.example/send?phone=%2B1%28555%29010%2D0222", "https://wa.me/1+555+010+0222", "https://wa.me/[1][555]0100222", "https://wa.me/1%A0555%A00100222",
+    "https://wa.me/1 555 010 0222", "https://wa.me/155 501 002 22", "https://api.example/send?phone=155 501 002 22&text=Hi", "https://zalo.me/155-50 100-222, 2019-2024", "https://zalo.me/15550100222 2019", "https://zalo.me/155 501 002 22 2019-2024",
+    "https://l.example/?u=https%3A%2F%2Fwa.me%2F15550100222", "https://l.example/?u=https%3A%2F%2Fapi.example%2F%3Fphone%3D15550100222", "https://wa.me/c/15550100222", "https://wa.me/p/1234567890123456/15550100222", "https://wa.me:443//15550100222",
+    "https://wa.me/15550100222%40c.us", "https://wa.me/15550100222%20Robin", "https://wa.me/1%20555%20010%200222-robin", "_https://wa.me/15550100222_", "https://wa.me/15550100222-", "https://t.me/15550100222/2019", "https://t.me/robin,https://t.me/15550100222",
+    "https://api.example/send?phone=tel:+15550100222", "https://api.example/send?phone=15550100222x5", "https://api.example/send?phone=1/555/0100222", "https://api.example/send?phone=15550100222,https://www.linkedin.com/in/robin-12345678", "phone=15550100222", "tel:%2B15550100222", "tel:%2B1%20555%20010%200222",
+    "https://api.whatsapp.com/send?text=Hi&phone=%2B15550100222", "https://api.whatsapp.com/send?phone=15550100222",
   ])("with %s has that phone number, and no other one", (value) => {
     const id = withChannel(kind, value);
     expect(counts(id, NUMBER)).toBe(true);
@@ -62,6 +83,37 @@ describe.each(KINDS)("a channel of the kind %s", (kind) => {
 
   it.each(["robin@example.com", "Robin <robin@example.com>", "https://mail.example/?to=robin@example.com"])("with %s has that email address", (value) => {
     expect(counts(withChannel(kind, value), "robin@example.com")).toBe(true);
+  });
+});
+
+describe("a phone number in an address of a messenger or with phone=, in a channel of another kind", () => {
+  const ADDRESSES = ["https://wa.me/", "https://t.me/", "https://telegram.me/", "https://zalo.me/", "https://signal.me/#p/", "https://api.example/send?phone=", "https://api.example/send?text=Hi&phone="];
+  const SIGNS = [" ", "-", ".", "+", "(", ")", ") ", " (", " - ", "\u2013", "\u00a0", "/"];
+  const encode = (text: string) => [...text].map((sign) => (/[\w\u0080-\uffff]/.test(sign) ? encodeURIComponent(sign) : `%${sign.charCodeAt(0).toString(16).toUpperCase()}`)).join("");
+  const WRITTEN = { "as they are": (sign: string) => sign, "encoded once": encode, "encoded twice": (sign: string) => encode(encode(sign)) };
+  const GROUPS = [["1", "555", "010", "0222"], ["1", "5550100222"], ["1", "555", "0100222"], ["155", "501", "002", "22"], ["1555", "010", "0222"]];
+
+  it.each(ADDRESSES.flatMap((address) => Object.entries(WRITTEN).map(([name, write]) => ({ address, name, write }))))("$address: signs between the digits, $name", ({ address, write }) => {
+    const missed = SIGNS.flatMap((sign) => SIGNS.flatMap((other) => GROUPS.flatMap((groups) => ["", "+"].flatMap((plus) => {
+      const value = address + write(plus) + groups.reduce((all, group, at) => all + write(at % 2 ? sign : other) + group);
+      return readPrivateValues([], [], [value]).numbers.includes("50100222") ? [] : [value];
+    }))));
+    expect(missed).toEqual([]);
+  });
+
+  it("finds each of two numbers", () => {
+    for (const between of [",", "%2C", "%20", "+", "%2B", " "]) {
+      const { numbers } = readPrivateValues([], [], [`https://wa.me/15550100222${between}15550100333`]);
+      expect(numbers, between).toEqual(expect.arrayContaining(["50100222", "50100333"]));
+    }
+  });
+
+  it("reads a long channel in time", () => {
+    for (const part of ["t.me/1", "t.me/1 ", "phone=", "phone=1,", "1", "a", "1-", "%2520", "wa.me/p/1", "t.me/robin/", "https://t.me/1%20"]) {
+      const before = performance.now();
+      readPrivateValues([], [], [part.repeat(4_000), `https://t.me/${part.repeat(4_000)}`]);
+      expect(performance.now() - before, part).toBeLessThan(2_000);
+    }
   });
 });
 
