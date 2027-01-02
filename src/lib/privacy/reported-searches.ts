@@ -74,7 +74,7 @@ function numbersInText(text: string): string[] {
 }
 
 /** A messenger's page for a phone number. */
-const NUMBER_PAGE = String.raw`(?<![\w-])(?:wa\.me(?::\d+)?/+(?:c/+|p/+\d+/+)?|(?:t|telegram|zalo)\.me(?::\d+)?/+|signal\.me(?::\d+)?/*#p/+)`;
+const NUMBER_PAGE = String.raw`(?<![\w-])(?:wa\.me(?::\d+)?/(?:c/|p/\d+/)?|(?:t|telegram|zalo)\.me(?::\d+)?/|signal\.me(?::\d+)?/?#p/)`;
 /** An address with a phone number in it: such a page, or a parameter with this name. What follows is read up to the next part of the address. */
 const NUMBER_ADDRESS = new RegExp(`(?:(${NUMBER_PAGE})|phone=)(?=([^?&#=]{0,99}))`, "gu");
 /** One that ends within its number, or before it: "https://wa.me/1 555 010 0222". */
