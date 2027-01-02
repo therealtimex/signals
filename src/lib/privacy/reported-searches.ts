@@ -84,9 +84,9 @@ const HANDLE = /(?:(?<=^|\/)\+?[\d\p{Pd}]+)?(?:[\p{L}@]|_(?=[\p{L}\d]))[^\s,;|()
 
 /** One number with the signs of `DIGITS` between its digits, or more than one with a plus sign, space or slash between them. Years count only when nothing else is there. */
 function numbersWithSigns(text: string, hasName: boolean): string[] {
-  return [text, ...["+", /\s/, "/"].flatMap((sign) => text.split(sign))]
-    .flatMap((part) => part.match(DIGITS) ?? []).flatMap(withAndWithoutYears)
-    .filter((found) => !ONLY_YEARS.test(found) || (!hasName && countDigits(found) === countDigits(text)));
+  const counts = (found: string) => !ONLY_YEARS.test(found) || (!hasName && countDigits(found) === countDigits(text));
+  const parts = [text, ...["+", /\s/, "/"].flatMap((sign) => text.split(sign))];
+  return parts.flatMap((part) => (part.match(DIGITS) ?? []).flatMap((digits) => withAndWithoutYears(digits).filter(counts)));
 }
 
 /** The phone numbers in the addresses of a channel, however the signs between their digits are written. */
