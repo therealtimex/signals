@@ -56,6 +56,8 @@ describe.each(KINDS)("a channel of the kind %s", (kind) => {
     ["https://t.me/robin?start=12345678", "12345678"],
     ["https://t.me/robin%202019-2024", "2019-2024"],
     ["https://t.me/robin 2019-2024", "2019-2024"],
+    ["https://t.me/ 2019-2024", "2019-2024"],
+    ["https://zalo.me/12345 2019-2024", "2019-2024"],
     ["https://wa.me/p/12345678", "12345678"],
   ])("with %s has no phone number", (value, digits) => {
     const id = withChannel(kind, value);
@@ -69,7 +71,8 @@ describe.each(KINDS)("a channel of the kind %s", (kind) => {
     "https://t.me/+15550100222", "t.me/15550100222", "https://telegram.me/+15550100222", "https://zalo.me/15550100222?src=qr", "https://signal.me/#p/+15550100222", "https://wa.me/15550100222", "https://wa.me/+1-555-010-0222",
     "https://zalo.me/%2B1%20555%20010%200222", "https://api.example/send?phone=%2B1%20555%20010%200222", "https://api.example/send?phone=%2B1%205550100222", "https://api.example/send?phone=%252B1%2520555%2520010%25200222", "https://signal.me/#p/%2B1%205550100222", "https://signal.me/%23p%2F%2B15550100222",
     "https://api.example/send?phone=(1)5550100222", "https://api.example/send?phone=%2B1%28555%29010%2D0222", "https://wa.me/1+555+010+0222", "https://wa.me/[1][555]0100222", "https://wa.me/1%A0555%A00100222",
-    "https://wa.me/1 555 010 0222", "https://wa.me/155 501 002 22", "https://api.example/send?phone=155 501 002 22&text=Hi", "https://zalo.me/155-50 100-222, 2019-2024", "https://zalo.me/15550100222 2019", "https://zalo.me/155 501 002 22 2019-2024",
+    "https://wa.me/1 555 010 0222", "https://wa.me/155 501 002 22", "https://api.example/send?phone=155 501 002 22&text=Hi", "https://zalo.me/155-50 100-222, 2019-2024", "https://zalo.me/15550100222 2019", "https://zalo.me/155 501 002 22 2019-2024", "(https://zalo.me/15550100222)2019",
+    "https://wa.me/155%2F501 002%2022;", "https://wa.me/155 501%20002%2022?src=qr", "https://wa.me/ 15550100222#x", "https://wa.me/1555/0100222;", "https://wa.me/155501/00222%20Robin",
     "https://l.example/?u=https%3A%2F%2Fwa.me%2F15550100222", "https://l.example/?u=https%3A%2F%2Fapi.example%2F%3Fphone%3D15550100222", "https://wa.me/c/15550100222", "https://wa.me/p/1234567890123456/15550100222", "https://wa.me:443//15550100222",
     "https://wa.me/15550100222%40c.us", "https://wa.me/15550100222%20Robin", "https://wa.me/1%20555%20010%200222-robin", "_https://wa.me/15550100222_", "https://wa.me/15550100222-", "https://t.me/15550100222/2019", "https://t.me/robin,https://t.me/15550100222",
     "https://api.example/send?phone=tel:+15550100222", "https://api.example/send?phone=15550100222x5", "https://api.example/send?phone=1/555/0100222", "https://api.example/send?phone=15550100222,https://www.linkedin.com/in/robin-12345678", "phone=15550100222", "tel:%2B15550100222", "tel:%2B1%20555%20010%200222",
@@ -99,6 +102,10 @@ describe("a phone number in an address of a messenger or with phone=, in a chann
       return readPrivateValues([], [], [value]).numbers.includes("50100222") ? [] : [value];
     }))));
     expect(missed).toEqual([]);
+  });
+
+  it("counts a number that looks like years when nothing else is there", () => {
+    for (const address of ["https://wa.me/", "https://api.example/?phone="]) expect(readPrivateValues([], [], [`${address}2019-2024`]).numbers).toEqual(["20192024"]);
   });
 
   it("finds each of two numbers", () => {

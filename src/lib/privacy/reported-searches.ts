@@ -49,6 +49,7 @@ const allNumbers = (text: string) => text.split("+").flatMap((part) => part.matc
 const NUMBER_IN_TEXT = /\p{Nd}(?:[\s\p{Pd}.()/]{0,4}\p{Nd})*/gu;
 const YEAR = String.raw`(?:19|20)\d\d(?:\p{Pd}\d\d)?`;
 const YEAR_FIRST = new RegExp(String.raw`^\D*${YEAR}(?!\d)`, "u");
+const ONLY_YEARS = new RegExp(String.raw`^${YEAR}(?:\D+${YEAR})*$`, "u");
 const YEARS_BESIDE = [new RegExp(String.raw`^${YEAR}[\s\p{Pd}.()/]+`, "u"), new RegExp(String.raw`[\s\p{Pd}.()/]+${YEAR}$`, "u")];
 
 /** A number can end like a year. So it counts as it is, and also without the years when ten digits are left. */
@@ -76,11 +77,17 @@ function numbersInText(text: string): string[] {
 const NUMBER_PAGE = String.raw`(?<![\w-])(?:wa\.me(?::\d+)?/+(?:c/+|p/+\d+/+)?|(?:t|telegram|zalo)\.me(?::\d+)?/+|signal\.me(?::\d+)?/*#p/+)`;
 /** An address with a phone number in it: such a page, or a parameter with this name. What follows is read up to the next part of the address. */
 const NUMBER_ADDRESS = new RegExp(`(?:(${NUMBER_PAGE})|phone=)(?=([^?&#=]{0,99}))`, "gu");
-/** One that ends within its number: "https://wa.me/1 555 010 0222". */
+/** One that ends within its number, or before it: "https://wa.me/1 555 010 0222". */
 const NUMBER_START = new RegExp(String.raw`(?:${NUMBER_PAGE}|phone=)([\s\d\p{Pd}.()+/]*)$`, "u");
-const NUMBER_REST = /^\s[\s\p{Pd}.()+/]{0,3}\d(?:[\s\p{Pd}.()+/]{0,4}\d)*/u;
 /** A name in a page's address, with digits joined to it and the pages below it. */
 const HANDLE = /(?:(?<=^|\/)\+?[\d\p{Pd}]+)?(?:[\p{L}@]|_(?=[\p{L}\d]))[^\s,;|()+/]*(?:\/.*)?/gsu;
+
+/** One number with any signs between its digits, or more than one with a plus sign, space or slash between them. Years count only when nothing else is there. */
+function numbersWithSigns(text: string, hasName: boolean): string[] {
+  return [text, ...["+", /\s/, "/"].flatMap((sign) => text.split(sign))]
+    .flatMap((part) => part.match(DIGITS) ?? []).flatMap(withAndWithoutYears)
+    .filter((found) => !ONLY_YEARS.test(found) || (!hasName && countDigits(found) === countDigits(text)));
+}
 
 /** The phone numbers in the addresses of a channel, however the signs between their digits are written. */
 function numbersInAddresses(text: string): string[] {
@@ -88,16 +95,15 @@ function numbersInAddresses(text: string): string[] {
     const address = decoded(written);
     const numbers = [...address.matchAll(NUMBER_ADDRESS)].flatMap(([, page, value = ""]) => {
       // Another address can follow behind a comma.
-      const own = (page ? value.replace(HANDLE, ";") : value.split(/[,;|]\s*(?=\p{L})/u)[0]!).replace(/[[\]]/g, " ");
-      // One number with these signs in it, or more than one with such a sign between them.
-      const parts = [own.replace(/\+/g, " "), ...own.split("+"), ...own.split(/\s/), ...own.split("/")];
-      // Beside a name there can be years, too.
-      return parts.flatMap((part) => (page && own.includes(";") ? numbersInText(part) : part.match(DIGITS) ?? []));
+      const own = page ? value.replace(HANDLE, ";") : value.split(/[,;|]\s*(?=\p{L})/u)[0]!;
+      return numbersWithSigns(own.replace(/[[\]]/g, " "), own !== value);
     });
-    const start = NUMBER_START.exec(address)?.[1] ?? "";
-    const rest = /\d/.test(start) ? NUMBER_REST.exec(text.slice(index + written.length))?.[0] : undefined;
-    if (!rest || (countDigits(start) >= 10 && YEAR_FIRST.test(rest))) return numbers;
-    return [...numbers, ...[...(start + rest).match(DIGITS) ?? [], ...allNumbers(start + rest)].flatMap(withAndWithoutYears)];
+    const start = NUMBER_START.exec(address)?.[1];
+    if (start === undefined) return numbers;
+    const end = index + written.length;
+    const [rest] = /^[\s\d\p{Pd}.()+/]*/u.exec(decoded(text.slice(end, end + 200)))!;
+    if (countDigits(start) >= 10 && YEAR_FIRST.test(rest)) return numbers;
+    return [...numbers, ...numbersWithSigns(start + rest, !/\d/.test(start))];
   });
 }
 
