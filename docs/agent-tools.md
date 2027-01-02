@@ -54,8 +54,11 @@ such as an unreadable `person`. The tool can refuse a call that passes them. Two
   `predictedScore`, `predictionConfidence` or `error` is missing.
 
 `{}` stands for any value, `additionalProperties: true` for keys of your own, and `anyOf` for several kinds of value.
-A tool whose `parameters` take keys of your own, such as `complete_workflow_run`, can't be used with Claude's
-`strict: true`: there, Claude's API refuses every value of `additionalProperties` but `false`.
+Not every tool can be used with Claude's `strict: true`. There, Claude's API refuses, among other things, every value of
+`additionalProperties` but `false`, and an `anyOf` beside `type` or `properties`. The first rules out each tool with a value
+that takes other keys than the named ones, such as `metadata` of `enrich_contact` or `result` of `complete_workflow_run`; the
+second rules out `upsert_goal`. The API can refuse other tools, too, for example when the schemas of a request are too
+complex together.
 Not in the `parameters`: the smallest and largest number and how many entries a list can have, because Claude's API
 refuses a tool with `strict: true` whose schema has these limits; the form of an address, a date or an ID; the longest
 text where Signals trims it first; and most rules about two fields together. The descriptions name some of these. A
@@ -69,7 +72,8 @@ In Signals 0.2.48 and older, the `parameters` also rule out some values that the
 - **`query_contacts`** lists your own contact first, then the newest, or with `order: "asc"` the oldest. In a search, an
   exact name normally comes before the newest, see below. With
   `sort: "enrichmentScore"`, your own contact has its place by its score; in Signals 0.2.49 and older it is on top there,
-  too. By `fitScore` it normally comes among those without a score, at the end.
+  too. By `fitScore` it normally has no score and comes
+  among those without one, at the end; a contact that got a score before it became your own keeps it and has its place by it.
 - **`query_orgs`** begins with the company that was changed last, or in a search with an exact name.
 - **Equal rows:** those with the same date or enrichment score come by their ID, and those with the same `fitScore` newest
   first, then by ID. So each row is on exactly one page as long as nothing changes meanwhile. IDs are random: contacts
@@ -83,7 +87,7 @@ In Signals 0.2.48 and older, the `parameters` also rule out some values that the
 | | `GET /api/contacts` | `GET /api/orgs` |
 |---|---|---|
 | Fixed values | `funnelStage`, `relationshipGoal`, `relationshipGoalStatus`, `platform`, `createdSource`: the values of `query_contacts`. `enrichmentTier`: `rich`, `good`, `basic`, `sparse`, `minimal`, `all`; another one is refused with 400 | `stage`: the values of `query_orgs`. `people`: `multiple`, `unlinked`, `any`. `source`: `import`, `agent`, `any`. `nicheLink`, only with `nicheId`: `member`, `employer`. `missing`: `domain` |
-| `true` or `false` | `hasRelationshipGoal`, `includeArchived`; `false` is the same as left out | `followed`; `includeLocalOnly`, where `false` is the same as left out |
+| `true` or `false` | `hasRelationshipGoal`, `includeArchived`; `false` is the same as left out | `followed`: `true` lists only the companies that are followed, `false` only those that aren't; `includeLocalOnly`, where `false` is the same as left out |
 | Numbers | `minEnrichmentScore`, `maxEnrichmentScore` | |
 | Texts and IDs | `search`, `createdSourceDetail` (one that fits several kinds of origin is refused with 400), `createdWorkflowRunId`, `createdTemplateId` | `search`, `owner`, `tag`, `nicheId`; `tags` and `excludeTags`, each repeated for every tag, `tags=tea&tags=vip`; the first 20 count |
 | `sort` | `createdAt`, `enrichmentScore`, `name`; with `order` `asc` or `desc` | `updated`, `people`, `name` |
@@ -100,8 +104,9 @@ In Signals 0.2.48 and older, the `parameters` also rule out some values that the
   page. It calls two of them `niche` and `link`: `niche` counts when `nicheId` isn't sent, and `link` when `nicheLink` isn't.
   For the niche, `any` means no filter on the page; here it is read as an ID, so no company matches.
   Signals 0.2.49 and older ignore all of them in `GET /api/orgs`.
-- **A `page` or `pageSize`** that is below 1 or no number counts as left out: page 1, or 25 rows. A large
-  `pageSize` is accepted, and `1e3` is 1000. The same holds for `GET /api/content`, `/api/goals`, `/api/media`, `/api/workflows`,
+- **A `page` or `pageSize`** that is below 1, or that is neither a number nor begins with one, counts as left out: page 1,
+  or 25 rows. `1e3` is 1000, and `7 rows` counts as 7. `Infinity` counts as a very large number: as a `page`, it gives an
+  empty list. A large `pageSize` is accepted. The same holds for `GET /api/content`, `/api/goals`, `/api/media`, `/api/workflows`,
   `/api/workflows/templates`, `/api/orgs/:id/contacts`, `/api/orgs/:id/timeline` and `/api/contacts/:id/timeline`; media
   and a contact's timeline have 50 rows.
 
@@ -1373,8 +1378,8 @@ secondary provenance details rather than user-facing labels.
 Contact web research is a seeded **Contact Web Research** template, dispatched from
 `POST /api/contacts/:id/web-research`; it is not a new search agent tool. The RTX terminal agent
 works in the persistent **Contact Enrich Profile** thread. Before dispatch, Signals selects the
-default LinkedIn browse target (falling back to X only when LinkedIn has no eligible target),
-prepares and leases its exact authenticated RealTimeX Browser session, and freezes that target,
+chosen account, or without one the account that is signed in to LinkedIn. X comes next only when LinkedIn is signed out,
+or when its page or account can't be read. Signals prepares and leases the exact authenticated RealTimeX Browser session, and freezes that target,
 session name, verified handle, start URL, and lease into the run brief. The agent attaches to that
 already-running session; it must not create or substitute a profile. It then collects and visits
 scored candidates and composes existing tools:
