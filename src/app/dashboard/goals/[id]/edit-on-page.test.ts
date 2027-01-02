@@ -24,6 +24,8 @@ vi.mock("@/components/charts/area-chart-card", () => ({ AreaChartCard: () => nul
 const { default: GoalDetailPage } = await import("./page");
 const { default: GoalsPage } = await import("../page");
 
+/** `Number` rounds each of these to a whole number. */
+const ROUNDED = ["1.0000000000000001", "4503599627370496.5", "999999999999999.99"];
 const day = (text: string, hour = 0) => Date.parse(`${text}T00:00:00Z`) / 1000 + hour * 3600;
 const SAYS = "Signals did not answer, so it isn't known whether";
 
@@ -228,6 +230,13 @@ describe("the form for editing a goal while others store something for it (#941)
     await type("target-value", text);
     await press("Update");
     expect([alert(), field("target-value").value, sent]).toEqual([expect.stringContaining(says), text, []]);
+  });
+
+  it.each(ROUNDED)("doesn't round a target of %s to a whole number, and keeps it", async (text) => {
+    await open();
+    await type("target-value", text);
+    await press("Update");
+    expect([alert(), field("target-value").value, sent, stored().targetValue]).toEqual(["Enter the target as a whole number from 1.", text, [], 100]);
   });
 
   it("can't be saved without a name or a target, and takes 1e3 as 1000", async () => {
@@ -602,7 +611,7 @@ describe("progress added by hand (#941)", () => {
     expect(total()).toBe(995);
   });
 
-  it.each(["2.5", "0", "0.5", "1e16"])("says which numbers can be added instead of %s, and keeps it", async (text) => {
+  it.each(["2.5", "0", "0.5", "1e16", ...ROUNDED])("says which numbers can be added instead of %s, and keeps it", async (text) => {
     await load();
     await add(text);
     expect([alert(), amount().value, sent, total()]).toEqual(["Enter a whole number other than 0 with at most 15 digits, for example 10 or -10.", text, [], 10]);
@@ -805,6 +814,13 @@ describe("the form for a new goal (#941)", () => {
     await type("target-value", "1.5");
     await press("Create");
     expect([alert(), sent.length]).toEqual(["Enter the target as a whole number from 1.", 1]);
+  });
+
+  it.each(ROUNDED)("doesn't round a target of %s to a whole number, and keeps it", async (text) => {
+    await fill();
+    await type("target-value", text);
+    await press("Create");
+    expect([alert(), field("target-value").value, sent, count()]).toEqual(["Enter the target as a whole number from 1.", text, [], 0]);
   });
 
   it.each([true, false])("says that it may have been created when no answer comes, and reads the list again: closed %s", async (isClosed) => {

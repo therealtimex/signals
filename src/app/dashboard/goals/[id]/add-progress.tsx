@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { Goal } from "@/lib/db/types";
+import { readWholeNumber } from "@/lib/goals/goal-form";
 import { isGatewayError, isSignalsThere } from "@/lib/is-signals-there";
 import { addLateNotice } from "@/lib/late-notices";
 import { saveErrorMessage } from "@/lib/save-error-message";
@@ -58,7 +59,7 @@ export function AddProgress({ goal, onTotal }: { goal: Goal; onTotal: (total: nu
 
   async function add() {
     if (adding) return;
-    const amount = Number(text);
+    const amount = readWholeNumber(text);
     setAdded(null);
     if (!Number.isSafeInteger(amount) || amount === 0) {
       setError("Enter a whole number other than 0 with at most 15 digits, for example 10 or -10.");

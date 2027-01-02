@@ -58,9 +58,20 @@ export const toGoalFormText = (goal: KnownGoal, field: GoalFormField) => toText(
 export const isSameGoalValue = (field: GoalFormField, a: GoalFormValue, b: GoalFormValue) =>
   a === b || toText(a, field).trim() === toText(b, field).trim();
 
+/**
+ * A typed whole number, NaN for one with a fraction. The text decides, because `Number` rounds: 1.0000000000000001 would be 1.
+ * Whether the number is one that can be counted exactly is left to the caller.
+ */
+export function readWholeNumber(text: string): number {
+  const [, whole = "", fraction = "", exponent = "0"] = /^[+-]?(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(text.trim()) ?? [];
+  /** How many of the digits are behind the point once the exponent has moved it. */
+  const behind = fraction.length - Number(exponent);
+  return behind > 0 && /[1-9]/.test((whole + fraction).slice(-behind)) ? NaN : Number(text);
+}
+
 function readField(text: string, field: GoalFormField): GoalFormValue {
   if (field === "name") return text.trim();
-  if (field === "targetValue") return Number(text);
+  if (field === "targetValue") return readWholeNumber(text);
   // A year of five digits would be read as another kind of date.
   if (field === "deadline") return text ? (/^\d{4}-/.test(text) ? Date.parse(text) / 1000 : NaN) : null;
   return field === "platform" && text === ALL_PLATFORMS ? null : text;
