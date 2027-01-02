@@ -215,11 +215,12 @@ Rules (deterministic, table-tested): trim → if empty `EMPTY` → prefix `https
 | Method | Path | Body / Query | Response |
 |---|---|---|---|
 | GET | `/api/orgs/[id]` | — | `OrgDTO` (additive superset of today's raw `Org`) |
-| **PATCH** | `/api/orgs/[id]` | `{ name?, orgType?, domain?, website?, description?, location?, industry?, companySize?, tags?: string[], ownerContactId?: string\|null, accountStage?: string\|null, avatarUrl?: string\|null }` (zod; `avatarUrl` http(s) only, no `file://`) | `200 OrgDTO` · `400 VALIDATION_ERROR` (details = zod flatten or `{field:"domain", code}`) · `400` birth fields ("creation provenance is immutable") · `404 NOT_FOUND` · `409 CONFLICT {details:{domain, orgId}}` |
+| **PATCH** | `/api/orgs/[id]` | `{ name?, orgType?, domain?, website?, description?, location?, industry?, companySize?, tags?: string[], ownerContactId?: string\|null, accountStage?: string\|null, avatarUrl?: string\|null, updatedVia?: "manual", openedWith? }` (zod; `avatarUrl` http(s) only, no `file://`; `openedWith`, only with `updatedVia`: for each field that the form sends, the values that it knew as stored) | `200 OrgDTO` · `400 VALIDATION_ERROR` (details = zod flatten or `{field:"domain", code}`) · `400` birth fields ("creation provenance is immutable") · `404 NOT_FOUND` · `409 CONFLICT {details:{domain, orgId}}` · with `openedWith`: `409 CHANGED_MEANWHILE {details:{stored, ownerName?}}`, `409 MERGED_MEANWHILE {details:{keptOrg?}}` |
 | **POST** | `/api/orgs/[id]/enrich` | `{}` | `202 { workflowRunId, threadPath? }` — starts the "Company Profile Enrichment" template via `runTemplateViaRtx({ config: { orgId } })`; `409 CONFLICT code:"ENRICHMENT_IN_PROGRESS"` if a run for this org is `pending|running`; `503 RTX_UNAVAILABLE` when not embedded (UI shows "Enrichment needs RealTimeX") |
 | GET | `/api/orgs/[id]/enrichment` | — | `EnrichmentState` (§4.6) — polled by the UI every 5 s while pending |
 | GET | `/api/orgs` | + `stage`, `owner`, `followed`, `tag` filters | `{data: OrgListRow[], total}` (additive) |
 Owner validation: `ownerContactId` must reference a contact with `isSelf=true` else `400 VALIDATION_ERROR {field:"ownerContactId"}`.
+`openedWith` counts only together with `updatedVia: "manual"`. It names every field that is sent, each with a non-empty list of the values that the caller knew as stored, for example `{"name": ["Old"], "tags": [["red", "blue"]]}`; for `tags`, each value is itself a list. With another shape it is ignored as a whole and without a notice, and a field left out of it isn't compared with what is stored.
 
 ### 4.4 Field provenance (in `orgs.metadata`)
 ```ts

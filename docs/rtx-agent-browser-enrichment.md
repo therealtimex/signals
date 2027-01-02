@@ -43,9 +43,9 @@ The contact detail **Enrich profile** action is a smart router:
   contact into Contact profile pipeline.
 
 Before a terminal agent is dispatched, Signals chooses and verifies one browser target. An
-explicit `targetId` is fail-closed. Otherwise the default LinkedIn target with `browse` capability
-is preferred; X is used only when no eligible LinkedIn target exists. A selected LinkedIn target
-that is signed out, unavailable, or leased does not silently fall through to X. Signals prepares
+explicit `targetId` is fail-closed. Without one, Signals first checks the account that is signed in to LinkedIn
+in the `signals-publish` session. X comes next only when LinkedIn is signed out there, or when its page or account
+can't be read. Any other error, such as a session that something else has leased, doesn't lead to X. Signals prepares
 the exact target with `intent: browse`, holds a 600-second lease, and writes its target ID,
 session name, start URL, expected/verified handle, and lease ID into the frozen run config and
 brief. The agent may only attach `agent-browser` to that already-running session and CDP port; it
@@ -55,10 +55,13 @@ Signals also takes a blank tab of its own for the run and stores its CDP target 
 `researchTarget.tabId`. The agent works only in that tab, over an `agent-browser` connection named
 `<session>-research`: a pinned tab stays pinned for its name, and the publishing scripts use the plain
 one. When the run ends, Signals normally blanks the tab before it releases the lease, so the next run uses it
-again. It waits at most five seconds for that and goes on for up to a minute meanwhile. The tab keeps its
+again. It waits up to five seconds for that. After a minute it doesn't start blanking the tab any more, but a
+navigation already underway can finish later. The tab keeps its
 page when a person drives the browser then, when RealTimeX doesn't answer, when Signals stops just then, when
 something other than a web research run with a tab of its own has reserved the session by then, or when Signals
-cancelled the run without ending its agent's session; the next run then normally opens another tab. If Signals can't get a tab for the run, the agent uses an open page of the
+cancelled the run without a confirmed end of its agent's session; the next run then normally opens another tab. After such a
+cancel, the browser session normally stays reserved until its lease runs out. A run that already waits is normally sent after that;
+a new start can end at once with the reason `SESSION_LEASE_HELD` meanwhile. If Signals can't get a tab for the run, the agent uses an open page of the
 platform, even one that a person opened, and without one the run ends as failed.
 
 The agent of a Contact Relationship Nurture run opens its tab itself. RealTimeX refuses `agent-browser tab new`,
@@ -129,7 +132,7 @@ Dashboard endpoints:
 
 **Runs that wait (#556).** Research runs normally share one RealTimeX thread and go one after the other. A run
 that starts while the agent works on another one is normally kept in Signals and sent when that
-agent is done, or cancelled after 24 hours. It normally also waits on while another run, a publish job or a check by
+agent is done, or cancelled after 24 hours. It normally also keeps waiting while another run, a publish job or a check by
 Signals holds the lease of its browser session, or while a person drives that browser. A new start
 isn't kept back for the browser: when no run is ahead of it and no agent works, it ends at once, for a held lease
 with the reason `SESSION_LEASE_HELD`. A run made with **Continue** waits, too. The `GET` reports it as `pending` with `waiting: true`. A new `POST` for

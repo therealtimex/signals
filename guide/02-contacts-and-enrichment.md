@@ -19,7 +19,7 @@ The Contacts page is your central directory. Every person in your CRM appears he
 
 Key features of the contacts list:
 
-- **Search** — Find contacts by name, company, job title, headline, account or email address. Capital letters and accents normally don't matter: "nguyen" also finds "Nguyễn"
+- **Search** — Find contacts by name, company, job title, account, the headline of an account, or email address. Capital letters and accents normally don't matter: "nguyen" also finds "Nguyễn"
 - **Stage filter** — Filter by funnel stage (All Stages, Prospect, Engaged, Qualified, Opportunity, Customer, Advocate)
 - **Any niche** — Show the contacts that belong to a niche. Niches and memberships marked as private don't show here.
 - **Missing or not** — Show the contacts without an account, a current job, an email address, a fit score or tags, or those with neither a headline nor a bio. An address that is only the ID or handle of a Gmail account, or only predicted, doesn't count as an email address.
