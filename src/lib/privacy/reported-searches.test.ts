@@ -19,7 +19,7 @@ describe("cutPrivateSearches (#743)", () => {
     "https://duckduckgo.com/?q=robin%40example.com", "https://www.bing.com/search?q=15550100222", "https://search.brave.com/search?q=15550100222",
     "https://www.baidu.com/s?wd=15550100222", "https://www.qwant.com/?q=15550100222", "https://search.naver.com/search.naver?query=15550100222", "https://m.search.naver.com/?query=15550100222", "https://google.com/?q=15550100222", "https://news.google.com/?q=15550100222",
     "https://acme.example/search#q=15550100222", "https://acme.example/search.php?q=15550100222", "https://acme.example/search.html?q=robin@example.com", "https://x.com/search?q=15550100222", "https://www.linkedin.com/search/results/people/?keywords=robin%40example.com",
-    "https://www.youtube.com/results?search_query=15550100222", "https://wa.me/15550100222", "https://api.whatsapp.com/send?phone=15550100222",
+    "https://www.youtube.com/results?search_query=15550100222", "https://wa.me/15550100222", "https://api.whatsapp.com/send?phone=15550100222", "https://t.me/+15550100222", "https://t.me/15550100222", "https://telegram.me/+15550100222",
     `https://www.google.com/sorry/index?continue=${encodeURIComponent(google("+1 555 010 0222"))}`,
     `https://consent.google.com/ml?continue=${encodeURIComponent(google("robin@example.com"))}`,
     `https://www.linkedin.com/authwall?sessionRedirect=${encodeURIComponent("https://www.linkedin.com/search/results/all/?keywords=robin%2540example.com")}`,

@@ -64,6 +64,11 @@ cancel, the browser session normally stays reserved until its lease runs out. A 
 a new start can end at once with the reason `SESSION_LEASE_HELD` meanwhile. If Signals can't get a tab for the run, the agent uses an open page of the
 platform, even one that a person opened, and without one the run ends as failed.
 
+The agent of a Contact Relationship Nurture run opens its tab itself. RealTimeX refuses `agent-browser tab new`,
+so the brief names `start-browser-session <session> --url <address>`, the pin, and the connection name
+`<session>-nurture-<end of the run's ID>`. It also says to close the tab and end that connection once the pages
+are read, and before the agent waits for the operator.
+
 The web-research run uses `get_contact_arpp` as its v1 gap checklist (`sameAs`, biography/headline,
 and experience). It is identity-first: an existing primary profile URL is opened before Google.
 Otherwise the generated brief provides a deterministic primary query and one quoted LinkedIn

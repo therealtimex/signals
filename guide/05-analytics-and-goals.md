@@ -115,7 +115,7 @@ The detail page has these sections:
 ### Progress Tracker
 - **Current value** — How much you've achieved so far
 - **Progress bar** — Visual percentage
-- **Manual adjustment** — Enter the change (the increment) in the number field, then click **Add Progress**
+- **Manual adjustment** — Enter the change (the increment) in the number field, then click **Add Progress**. When another total than the one shown is stored by then, nothing is added at first: the page says what is stored now, and a second click normally adds to that
 
 ### Members
 The companies and people that the goal works with, such as the shortlist of partner firms for a tender. Each has a link to its page and, when they are set, its role and status; above the lists, the page counts the members by status when at least one has a status, and by role when at least one has a role, the ten most frequent of each. The page shows the first 100 companies and the first 100 people. When the company, or a link that makes it or the person a member, is private, the member is marked **Private**: it is listed here with its role and status, too, and an agent sees what is private only when it asks for private data. If a member has more than one link, the page shows the first role and the first status on them, private links included, so it can show another one than your agent tells you. The dashboard has no control to change members: ask your agent, and it calls `upsert_goal` with `members` or `removeMembers`. Members don't count as progress and don't achieve the goal.
@@ -129,7 +129,7 @@ Click **Link Workflow** to record which templates support this goal. After a run
 ### Editing and Managing Goals
 
 The detail page toolbar includes:
-- **Edit** — Modify title, target, deadline, or type
+- **Edit** — Modify title, target, deadline, or type. Only the fields that you change are saved; when one of them was changed elsewhere meanwhile, the form normally asks before it replaces it
 - **Pause** — Temporarily suspend tracking
 - **Delete** — Remove the goal entirely
 

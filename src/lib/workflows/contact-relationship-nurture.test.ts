@@ -317,6 +317,35 @@ describe("the brief's browser lines agree with the platform the dispatch check r
     expect(brief).toContain("check in your tab that the page's address and the name on it are that contact's.");
   });
 
+  it("says how to open that tab in RealTimeX, and how to stay in it (#947)", () => {
+    const brief = buildContactNurtureBriefSection({
+      workflowRunId: "run-tab",
+      config: { ...buildContactNurtureTemplateConfig(), targetPlatform: "linkedin", ...checked("linkedin") },
+      signalsBaseUrl: "http://127.0.0.1:3000",
+    });
+    // RealTimeX refuses agent-browser's own way to open a tab.
+    expect(brief).toContain("RealTimeX refuses `agent-browser tab new`");
+    expect(brief).toContain("`realtimex-pp-cli start-browser-session signals-publish --url '<address of the first page>'`");
+    // Publishing uses the session's name, and two runs can work at once, so each connection has a name of its own.
+    expect(brief).toContain("`agent-browser --session signals-publish-nurture-run-tab connect <remoteDebugPort>`");
+    expect(brief).toContain("`agent-browser --session signals-publish-nurture-run-tab --pin-tab tab <its targetId>`");
+    // While the run waits for the operator, its tab can be in the way of publishing, and its connection is a process.
+    expect(brief).toContain(
+      "As soon as you have read the pages, and always before you wait for the operator or end the run, close it with `agent-browser --session signals-publish-nurture-run-tab tab close <its targetId, or its ID before 0.34.0>`",
+    );
+    expect(brief).toContain("and then run `agent-browser --session signals-publish-nurture-run-tab close`");
+    expect(brief).toContain('it prints "Browser closed", but the RealTimeX Browser stays open.');
+    // Without the connection, agent-browser opens the page in a browser of its own and reports no error.
+    expect(brief).toContain("If you need a page later, run `agent-browser --session signals-publish-nurture-run-tab connect <remoteDebugPort>` again first");
+    // The tab is closed by the time the run records something.
+    expect(brief).toContain("While a contact's page is open, and before you use anything from it, check in your tab");
+    expect(brief).toContain("Never run `close` without `--session signals-publish-nurture-run-tab`, and never `close --all`.");
+    expect(brief).toContain("That command opens only the websites allowed for this session");
+    expect(brief).not.toContain("never use another session name");
+    expect(brief).not.toMatch(/--session signals-publish[ `]/);
+    expect(brief).toContain('"Unknown command: --pin-tab"');
+  });
+
   it("adds no caveat when the run's platform is the checked one", () => {
     const brief = buildContactNurtureBriefSection({
       workflowRunId: "run-linkedin",

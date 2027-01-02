@@ -15,7 +15,6 @@ import {
   Pause,
   Play,
   Trash2,
-  Plus,
   Link2,
   Unlink,
 } from "lucide-react";
@@ -44,9 +43,11 @@ import {
 } from "@/components/ui/alert-dialog";
 import { AreaChartCard } from "@/components/charts/area-chart-card";
 import { GoalDialog } from "../goal-dialog";
+import { AddProgress } from "./add-progress";
 import { LinkWorkflowDialog } from "./link-workflow-dialog";
 import type { GoalWithWorkflows } from "@/lib/db/queries/goals";
-import type { GoalProgress } from "@/lib/db/types";
+import type { Goal, GoalProgress } from "@/lib/db/types";
+import { formatDate } from "@/lib/goals/goal-form";
 
 const GOAL_TYPE_LABELS: Record<string, string> = {
   audience_growth: "Audience Growth",
@@ -69,12 +70,22 @@ interface GoalDetailClientProps {
   children?: ReactNode;
 }
 
-export function GoalDetailClient({ goal, progress, children }: GoalDetailClientProps) {
+export function GoalDetailClient({ goal: initialGoal, progress, children }: GoalDetailClientProps) {
   const router = useRouter();
   const [editOpen, setEditOpen] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
-  const [addingProgress, setAddingProgress] = useState(false);
-  const [manualDelta, setManualDelta] = useState("");
+  const [goal, setGoal] = useState(initialGoal);
+  const [sent, setSent] = useState(initialGoal);
+  // What the server sends after a refresh counts.
+  if (sent !== initialGoal) {
+    setSent(initialGoal);
+    setGoal(initialGoal);
+  }
+  /** At once, so that the next change starts from it, and then with what others stored meanwhile. */
+  function show(saved: Partial<Goal>) {
+    setGoal((before) => ({ ...before, ...saved }));
+    router.refresh();
+  }
 
   const Icon = GOAL_TYPE_ICONS[goal.goalType] ?? Target;
   const pct = goal.targetValue > 0
@@ -111,36 +122,6 @@ export function GoalDetailClient({ goal, progress, children }: GoalDetailClientP
     router.refresh();
   }
 
-  async function handleManualProgress() {
-    const delta = parseInt(manualDelta, 10);
-    if (!delta || isNaN(delta)) return;
-
-    setAddingProgress(true);
-    try {
-      // Update current value and create progress snapshot
-      await fetch(`/api/goals/${goal.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ currentValue: goal.currentValue + delta }),
-      });
-      // Create a progress record via the progress endpoint indirectly —
-      // we'll do a manual entry by POSTing to the goals API
-      // For now, refresh to show updated value
-      setManualDelta("");
-      router.refresh();
-    } finally {
-      setAddingProgress(false);
-    }
-  }
-
-  function formatDate(unix: number): string {
-    return new Date(unix * 1000).toLocaleDateString("en-US", {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-    });
-  }
-
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -165,7 +146,7 @@ export function GoalDetailClient({ goal, progress, children }: GoalDetailClientP
             {goal.platform && (
               <Badge variant="outline" className="capitalize">{goal.platform}</Badge>
             )}
-            {goal.deadline && (
+            {goal.deadline !== null && (
               <span className="text-sm text-muted-foreground flex items-center gap-1">
                 <Clock className="h-3 w-3" />
                 Due {formatDate(goal.deadline)}
@@ -218,24 +199,7 @@ export function GoalDetailClient({ goal, progress, children }: GoalDetailClientP
             <span className="text-lg font-semibold">{pct}%</span>
           </div>
           <Progress value={pct} className="h-3 mb-4" />
-          <div className="flex items-center gap-2">
-            <input
-              type="number"
-              className="flex h-9 w-24 rounded-md border border-input bg-background px-3 py-1 text-sm"
-              placeholder="+10"
-              value={manualDelta}
-              onChange={(e) => setManualDelta(e.target.value)}
-            />
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={handleManualProgress}
-              disabled={addingProgress || !manualDelta}
-            >
-              <Plus className="h-3 w-3 mr-1" />
-              Add Progress
-            </Button>
-          </div>
+          <AddProgress goal={goal} onTotal={(currentValue) => show({ currentValue })} />
           <p className="mt-2 text-sm text-muted-foreground">
             An active goal about exactly one person, however many members it has, is marked achieved when that person&apos;s LinkedIn connect goal is achieved by an accepted or imported connection. Otherwise the value changes only with Add Progress or your agent&apos;s updates.
           </p>
@@ -349,8 +313,10 @@ export function GoalDetailClient({ goal, progress, children }: GoalDetailClientP
       <GoalDialog
         open={editOpen}
         onOpenChange={setEditOpen}
-        onSuccess={() => router.refresh()}
+        // An amount can have been added since this answer was made, or the goal paused.
+        onSuccess={({ currentValue: _currentValue, status: _status, ...saved }) => show(saved)}
         editGoal={goal}
+        page={initialGoal}
       />
 
       <LinkWorkflowDialog

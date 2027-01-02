@@ -1,4 +1,5 @@
 import { normalizeOrgName } from "@/lib/db/backfills/org-names";
+import { leaveOutSame, readTags, type FormValue } from "@/lib/form-changes";
 import { normalizeOrgWebsiteUrl } from "@/lib/org-website";
 import { normalizeOrgDomain } from "@/lib/orgs/domain";
 import type { OrgDTO } from "@/lib/serializers/org";
@@ -28,32 +29,16 @@ const FIELDS = Object.keys(ORG_FORM_FIELDS) as OrgFormField[];
 const NOT_SET = "none";
 const CHOICES: OrgFormField[] = ["companySize", "accountStage", "ownerContactId"];
 
-const toText = (value: OrgFormValue, field: OrgFormField) =>
+const toText = (value: FormValue, field: OrgFormField) =>
   Array.isArray(value) ? value.join(", ") : (value ?? (CHOICES.includes(field) ? NOT_SET : ""));
 export const toOrgFormText = (org: OrgDTO, field: OrgFormField) => toText(org[field], field);
 
 export const toOrgFormTexts = (org: OrgDTO) =>
   Object.fromEntries(FIELDS.map((field) => [field, toOrgFormText(org, field)])) as OrgFormTexts;
 
-const splitTags = (text: string) => text.split(",").map((tag) => tag.trim()).filter(Boolean);
-
-/** The tags in the field. One that was stored with a comma in it is there once, whole, while its parts stand there one after the other. */
-function readTags(text: string, stored: string[]): string[] {
-  const typed = splitTags(text);
-  const whole = stored.flatMap((tag) => (tag.includes(",") && splitTags(tag).length > 0 ? [{ tag, parts: splitTags(tag) }] : []));
-  const tags: string[] = [];
-  while (typed.length > 0) {
-    const at = whole.findIndex(({ parts }) => parts.length <= typed.length && parts.every((part, place) => part === typed[place]));
-    const found = at < 0 ? undefined : whole.splice(at, 1)[0];
-    tags.push(found?.tag ?? typed[0]!);
-    typed.splice(0, found?.parts.length ?? 1);
-  }
-  return tags;
-}
-
 /** As the server would store it, when that can be said here. */
-function readField(text: string, field: OrgFormField, knownTags: string[]): OrgFormValue {
-  if (field === "tags") return [...new Set(readTags(text, knownTags))];
+function readField(text: string, field: OrgFormField, knownTags: string[]): FormValue {
+  if (field === "tags") return readTags(text, knownTags);
   if (field === "name") return normalizeOrgName(text);
   if (field === "domain") {
     const result = normalizeOrgDomain(text);
@@ -70,10 +55,9 @@ function readField(text: string, field: OrgFormField, knownTags: string[]): OrgF
   return text.trim() || null;
 }
 
-export type OrgFormValue = string | string[] | null;
-export type OrgFormValues = Partial<Record<OrgFormField, OrgFormValue>>;
+export type OrgFormValues = Partial<Record<OrgFormField, FormValue>>;
 /** For a field, each value that can be the stored one, as far as the form knows. */
-export type OrgFormVersions = Partial<Record<OrgFormField, OrgFormValue[]>>;
+export type OrgFormVersions = Partial<Record<OrgFormField, FormValue[]>>;
 export type OrgFormChanges = {
   patch: OrgFormValues;
   /** For the same fields. */
@@ -87,11 +71,9 @@ export type OrgFormState = {
   unclear: ReadonlySet<OrgFormField>;
 };
 
-const leaveOutSame = (values: OrgFormValue[]) => [...new Map(values.map((value) => [JSON.stringify(value), value])).values()];
-
 /** After a save without an answer, what it sent can be the stored value, too. */
 export function noteUnanswered(form: OrgFormState, { patch }: OrgFormChanges): OrgFormState {
-  const sent = Object.entries(patch) as [OrgFormField, OrgFormValue][];
+  const sent = Object.entries(patch) as [OrgFormField, FormValue][];
   return {
     ...form,
     versions: { ...form.versions, ...Object.fromEntries(sent.map(([field, value]) => [field, leaveOutSame([...form.versions[field]!, value])])) },
@@ -107,7 +89,7 @@ export function noteUnanswered(form: OrgFormState, { patch }: OrgFormChanges): O
 export function openOrgForm(org: OrgDTO, unanswered: OrgFormChanges | null): OrgFormState {
   const form = { texts: toOrgFormTexts(org), versions: Object.fromEntries(FIELDS.map((field) => [field, [org[field]]])), unclear: new Set<OrgFormField>() };
   if (!unanswered) return form;
-  const typed = (Object.entries(unanswered.patch) as [OrgFormField, OrgFormValue][]).map(([field, value]) => [field, toText(value, field)]);
+  const typed = (Object.entries(unanswered.patch) as [OrgFormField, FormValue][]).map(([field, value]) => [field, toText(value, field)]);
   return noteUnanswered({ ...form, texts: { ...form.texts, ...Object.fromEntries(typed) }, versions: { ...form.versions, ...unanswered.openedWith } }, unanswered);
 }
 
@@ -121,7 +103,7 @@ export function takeStored(form: OrgFormState, stored: OrgFormValues): OrgFormSt
 }
 
 /** A text field turns every line end into the same one. */
-const toComparable = (value: OrgFormValue) => JSON.stringify(typeof value === "string" ? value.replace(/\r\n?/g, "\n") : value);
+const toComparable = (value: FormValue) => JSON.stringify(typeof value === "string" ? value.replace(/\r\n?/g, "\n") : value);
 
 /** The fields that the person changed, and those of saves that got no answer. Null when there are none. */
 export function readOrgFormChanges({ texts, versions, unclear }: OrgFormState, known: OrgDTO): OrgFormChanges | null {

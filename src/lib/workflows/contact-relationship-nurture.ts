@@ -266,11 +266,15 @@ export interface ContactNurtureTargetInfo {
 function buildContactNurtureBrowserLines(
   target: ContactNurtureBrowserTarget | null,
   runPlatform: string | null,
+  workflowRunId: string,
 ): string[] {
   const session = target?.sessionName ?? RTX_PUBLISH_SESSION_NAME;
   const checked = target
     ? ` Signals checked at dispatch that it is signed in to ${CONTACT_NURTURE_PLATFORM_LABELS[target.platform]}${target.verifiedHandle ? ` as ${target.verifiedHandle}` : ""}.`
     : " It is the session the operator signed in to in Settings → Platform connections.";
+  // A connection is tied to one tab at a time, and two runs can work at once. Publishing uses the plain name.
+  const connection = `${session}-nurture-${workflowRunId.slice(-8)}`;
+  const ab = `agent-browser --session ${connection}`;
   // The check reads one platform. When the run's own platform is another one, or unresolved, say so
   // rather than imply every platform was checked.
   const otherPlatforms = target && runPlatform !== target.platform
@@ -279,8 +283,10 @@ function buildContactNurtureBrowserLines(
   return [
     `    Browser: use only the RealTimeX Browser session \`${session}\` for every page you read.${checked}`,
     ...otherPlatforms,
-    `    Other agents can use \`${session}\` at the same time. Open a tab of your own in it, work only in that tab, close it at the end, and leave the other tabs alone. Before you record anything about a contact, check in your tab that the page's address and the name on it are that contact's.`,
-    "    Never run `create-browser-session`, `stop-browser-session` or `delete-browser-session`, and never use another session name, even if a skill suggests an isolated session.",
+    `    Other agents can use \`${session}\` at the same time. Open a tab of your own in it, work only in that tab, and leave the other tabs alone. As soon as you have read the pages, and always before you wait for the operator or end the run, close it with \`${ab} tab close <its targetId, or its ID before 0.34.0>\` and then run \`${ab} close\`, which ends only this run's agent-browser connection: it prints "Browser closed", but the RealTimeX Browser stays open. Never run \`close\` without \`--session ${connection}\`, and never \`close --all\`. If you need a page later, run \`${ab} connect <remoteDebugPort>\` again first, and then open a new tab the same way. Without it, agent-browser starts another browser, where nobody is signed in. While a contact's page is open, and before you use anything from it, check in your tab that the page's address and the name on it are that contact's.`,
+    `    Your tab: run \`${ab} connect <remoteDebugPort>\`, with the remoteDebugPort that \`realtimex-pp-cli list-browser-sessions --agent --compact=false --data-source live --no-cache\` gives for \`${session}\`, and note the tabs that \`${ab} tab --json\` lists. RealTimeX refuses \`agent-browser tab new\`, so open the first page with \`realtimex-pp-cli start-browser-session ${session} --url '<address of the first page>'\`, and only while that list shows \`${session}\` running. That command opens only the websites allowed for this session: if it refuses your first page, open the home page of the platform that the session is signed in to, and go on from there with agent-browser. List the tabs again: yours is the new one. Other agents open tabs, too, so check its address. Run \`${ab} --pin-tab tab <its targetId>\`, and then \`${ab} open '<address>'\` for the next pages. Use \`--session ${connection}\` in every agent-browser command of this run: it names only agent-browser's own connection.`,
+    `    agent-browser before 0.34.0 answers "Unknown command: --pin-tab". Then run \`${ab} tab <ID of your tab, such as t3>\` before every page command, because this version goes over to every tab that opens. Before 0.26.0 that ID is a number that changes when a tab closes, so look it up by its page each time. If your tab is closed before you are done (tab_gone), open a new one the same way.`,
+    "    Never run `create-browser-session`, `stop-browser-session` or `delete-browser-session`, and never browse in another RealTimeX Browser session, even if a skill suggests an isolated one.",
     `    If \`${session}\` is missing, stopped, or no longer signed in when you browse, read nothing: call complete_workflow_run with status "failed", result.errorCode "${NO_SIGNED_IN_SESSION_ERROR_CODE}" and the reason.`,
   ];
 }
@@ -375,7 +381,7 @@ export function buildContactNurtureBriefSection(input: {
     `N0. Goal filter: ${goalText}. Max targets to inspect: ${nurture.maxTargets}. Max touchpoint proposals: ${nurture.maxActionsPerRun}. Approval gate: ${gate.mode} (${gate.reason}).`,
     `    Acting Profile: ${targetName}. Active Platform: ${resolvedPlatform ?? "unresolved — detect per contact"}.`,
     "    Mandate: assist_only. This workflow drafts, audits, and proposes. It never publishes, comments, replies, sends a message, opens a publish job, or schedules one.",
-    ...buildContactNurtureBrowserLines(readContactNurtureBrowserTarget(input.config), resolvedPlatform),
+    ...buildContactNurtureBrowserLines(readContactNurtureBrowserTarget(input.config), resolvedPlatform, input.workflowRunId),
     `N1. Query unachieved contacts via query_contacts({ relationshipGoalStatus: "not_started" }) and query_contacts({ relationshipGoalStatus: "in_progress" }).`,
     `N2. For each contact, call get_contact({ contactId, runId: ${JSON.stringify(input.workflowRunId)} }) for recipient context — persona, conversion triggers, tone, platform. This answers "who is receiving and what is relevant"; it never answers "who is speaking" and never becomes a fact in the artifact.`,
     isLinkedIn

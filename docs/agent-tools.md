@@ -1301,7 +1301,8 @@ event, contact and launch links go with it. `eventId` links one event the same w
   would reject.
 - **Progress.** `currentValue` replaces the stored value with the new absolute total. The dashboard's
   **Add Progress** control instead adds the entered increment to the current value: from 40 to 45,
-  enter 5 there or send `currentValue: 45` here. Neither changes `status`: reaching `targetValue` leaves an active goal active and writes no
+  enter 5 there or send `currentValue: 45` here. When you stored another total since its page was read,
+  it normally asks the person before it adds to yours. Neither changes `status`: reaching `targetValue` leaves an active goal active and writes no
   progress snapshot. Workflow template links are informational. Completing a linked run leaves the goal
   value and status unchanged. Send `status: "achieved"` to mark it achieved yourself. The one
   automatic change is a single-person goal's achievement (below).
