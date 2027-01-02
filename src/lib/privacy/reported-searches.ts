@@ -40,7 +40,7 @@ const plainText = (text: string) => plainDigits(text.replace(/\p{Cf}/gu, "")).to
 const countDigits = (text: string) => text.replace(/\D/g, "").length;
 /** The part of a WhatsApp ID before its @ is a number, too. */
 const withoutEmails = (text: string) => text.replace(/@s\.whatsapp\.net|@c\.us/g, " ").replace(EMAIL, ";");
-/** Plain text, decoded as often as it is encoded. What can't be decoded counts as a space. */
+/** Plain text, decoded up to four times. What can't be decoded counts as a space. */
 const decoded = (text: string) => withoutEmails(plainText(readings(text).at(-1)!.replace(/%[0-9a-f]{2}/gi, " ")));
 
 /** Every row of digits in a detail that is a number, an address or an account. */
@@ -75,14 +75,14 @@ function numbersInText(text: string): string[] {
 
 /** A messenger's page for a phone number. */
 const NUMBER_PAGE = String.raw`(?<![\w-])(?:wa\.me(?::\d+)?/(?:c/|p/\d+/)?|(?:t|telegram|zalo)\.me(?::\d+)?/|signal\.me(?::\d+)?/?#p/)`;
-/** An address with a phone number in it: such a page, or a parameter with this name. What follows is read up to the next part of the address. */
+/** An address with a phone number in it: such a page, or a parameter whose name ends with "phone". What follows is read up to the next part of the address. */
 const NUMBER_ADDRESS = new RegExp(`(?:(${NUMBER_PAGE})|phone=)(?=([^?&#=]{0,99}))`, "gu");
 /** One that ends within its number, or before it: "https://wa.me/1 555 010 0222". */
 const NUMBER_START = new RegExp(String.raw`(?:${NUMBER_PAGE}|phone=)([\s\d\p{Pd}.()+/]*)$`, "u");
 /** A name in a page's address, with digits joined to it and the pages below it. */
 const HANDLE = /(?:(?<=^|\/)\+?[\d\p{Pd}]+)?(?:[\p{L}@]|_(?=[\p{L}\d]))[^\s,;|()+/]*(?:\/.*)?/gsu;
 
-/** One number with any signs between its digits, or more than one with a plus sign, space or slash between them. Years count only when nothing else is there. */
+/** One number with the signs of `DIGITS` between its digits, or more than one with a plus sign, space or slash between them. Years count only when nothing else is there. */
 function numbersWithSigns(text: string, hasName: boolean): string[] {
   return [text, ...["+", /\s/, "/"].flatMap((sign) => text.split(sign))]
     .flatMap((part) => part.match(DIGITS) ?? []).flatMap(withAndWithoutYears)
@@ -112,13 +112,13 @@ const LABEL = /^(?:[\p{L}/.]+:|[\p{L}.@]+(?=\+))/u;
 /** A handle, an ID or the address of a page. A bare number of 14 or more digits counts as the ID of an account. */
 const NO_NUMBER = /[\p{L}@#]|^[1-9]\d{13,}$/u;
 
-/** The phone numbers that stand by themselves in a channel of any other kind. */
-const numbersInChannel = (text: string) => [...numbersInAddresses(text), ...numbersInText(
+/** The phone numbers that stand by themselves in a channel of any other kind. Words outside an address are read as written and decoded: an encoded space can also stand between two numbers. */
+const numbersInChannel = (text: string) => [...numbersInAddresses(text), ...[(word: string) => word, decoded].flatMap((read) => numbersInText(
   text.replace(/(?<![\w+.-])[a-z][\w+.-]*:\/\/[^\s<>"]*/g, ";").replace(/[^\s,;|<>()[\]"']+/g, (written) => {
-    const word = decoded(written);
+    const word = read(written);
     return NO_NUMBER.test(word.replace(LABEL, "")) ? ";" : word;
   }),
-)];
+))];
 
 type Stored = readonly (string | null | undefined)[];
 

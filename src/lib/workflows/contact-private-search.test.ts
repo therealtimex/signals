@@ -78,6 +78,7 @@ describe.each(KINDS)("a channel of the kind %s", (kind) => {
     "https://l.example/?u=https%3A%2F%2Fwa.me%2F15550100222", "https://l.example/?u=https%253A%252F%252Fwa.me%252F15550100222", "https://l.example/?u=https%3A%2F%2Fapi.example%2F%3Fphone%3D15550100222", "https://wa.me/c/15550100222", "https://wa.me/p/1234567890123456/15550100222", "https://wa.me:443//15550100222",
     "https://wa.me/15550100222%40c.us", "https://wa.me/15550100222%20Robin", "https://wa.me/1%20555%20010%200222-robin", "_https://wa.me/15550100222_", "https://wa.me/15550100222-", "https://t.me/15550100222/2019", "https://t.me/robin,https://t.me/15550100222",
     "https://api.example/send?phone=tel:+15550100222", "https://api.example/send?phone=15550100222x5", "https://api.example/send?phone=1/555/0100222", "https://api.example/send?phone=15550100222,https://www.linkedin.com/in/robin-12345678", "phone=15550100222", "tel:%2B15550100222", "tel:%2B1%20555%20010%200222",
+    "15550100222%2015550100333", "Robin: 15550100222%20123456", "15550100222%205", "15550100222%40", "15550100222%23",
     "https://api.whatsapp.com/send?text=Hi&phone=%2B15550100222", "https://api.whatsapp.com/send?phone=15550100222",
   ])("with %s has that phone number, and no other one", (value) => {
     const id = withChannel(kind, value);
@@ -118,6 +119,13 @@ describe("a phone number in an address of a messenger or with phone=, in a chann
     for (const between of [",", "%2C", "%20", "+", "%2B", " "]) {
       const { numbers } = readPrivateValues([], [], [`https://wa.me/15550100222${between}15550100333`]);
       expect(numbers, between).toEqual(expect.arrayContaining(["50100222", "50100333"]));
+    }
+  });
+
+  it("finds each of two numbers outside an address, also with an encoded space between them", () => {
+    for (const between of ["%20", "%2520", "%2C", ", "]) {
+      const { numbers } = readPrivateValues([], [], [`0901234567${between}0901234568`]);
+      expect(numbers, between).toEqual(expect.arrayContaining(["01234567", "01234568"]));
     }
   });
 
