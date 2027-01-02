@@ -111,7 +111,8 @@ describe("a phone number in an address of a messenger or with phone=, in a chann
   it("reads a long channel in time", () => {
     for (const part of ["t.me/1", "t.me/1 ", "phone=", "phone=1,", "1", "a", "1-", "%2520", "wa.me/p/1", "t.me/robin/", "https://t.me/1%20"]) {
       const before = performance.now();
-      readPrivateValues([], [], [part.repeat(4_000), `https://t.me/${part.repeat(4_000)}`]);
+      const long = part.repeat(Math.ceil(12_000 / part.length));
+      readPrivateValues([], [], [long, `https://t.me/${long}`]);
       expect(performance.now() - before, part).toBeLessThan(2_000);
     }
   });

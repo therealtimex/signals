@@ -97,7 +97,7 @@ function numbersInAddresses(text: string): string[] {
     const start = NUMBER_START.exec(address)?.[1] ?? "";
     const rest = /\d/.test(start) ? NUMBER_REST.exec(text.slice(index + written.length))?.[0] : undefined;
     if (!rest || (countDigits(start) >= 10 && YEAR_FIRST.test(rest))) return numbers;
-    return [...numbers, ...allNumbers(start + rest).flatMap(withAndWithoutYears)];
+    return [...numbers, ...[...(start + rest).match(DIGITS) ?? [], ...allNumbers(start + rest)].flatMap(withAndWithoutYears)];
   });
 }
 
