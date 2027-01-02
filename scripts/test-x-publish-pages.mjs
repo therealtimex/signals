@@ -54,6 +54,13 @@ async function run({ site = {}, payload = {}, dryRun = false, isRepeated = false
   }
 }
 
+const LONG = "A text of more than forty letters, which X can show cut in the window of a quote";
+const FORTY = "abcdefghij".repeat(4);
+const HINDI = "नदी के किनारे 1.5 किमी";
+const RANGE = "Open 9–17, tickets 10–15 €, kids 3-5 €";
+const TWO_WAYS = { quotes: ["example", "Cafe\u0301 \u2764 1"], sourceText: "Caf\u00e9 \u2764\ufe0f 1\u20e3" };
+const REPOST = { kind: "repost", sourcePostUrl: "https://x.com/example/status/12345", text: undefined };
+const QUOTE = { ...REPOST, kind: "quote", text: "One line" };
 const sends = (state) => state.clicks.filter((click) => click?.endsWith("-send"));
 
 async function publishes(site, payload = {}) {
@@ -251,10 +258,94 @@ const cases = {
     const { out, state } = await run({ site: { watch: "unsaid" } });
     assert.deepEqual([out.errorCode, out.postSubmitted, sends(state), state.watch], ["unknown", undefined, [], null]);
   },
+  "reposts and quotes with the button of the approved post": async () => {
+    for (const site of [{}, { above: 0 }, { above: 2 }, { above: 2, quoted: true }, { edited: true }, { menu: "timeout" }, { watch: "lost" }, { aboveId: "123456" }, { late: 3 }]) {
+      for (const payload of [REPOST, QUOTE]) {
+        const { out, state } = await run({ site: { design: "old", ...site }, payload });
+        assert.deepEqual([out.success, out.kind, state.menus, state.reposts, state.posts.length], [true, payload.kind, ["12345"], ...(payload === REPOST ? [1, 0] : [0, 1])], JSON.stringify(out));
+      }
+    }
+  },
+  "finds the approved post by each form of its address": async () => {
+    const forms = ["https://X.com/Example/Status/12345?s=20", "https://x.com/example/status/12345/photo/1", "https://twitter.com/example/statuses/12345", "https://t.co/abc"];
+    for (const payload of [...forms.map((sourcePostUrl) => ({ sourcePostUrl })), { sourcePostUrl: undefined, sourcePostId: "12345" }, { sourcePostUrl: "https://t.co/late", leadsAfter: 4 }]) {
+      const { leadsAfter } = payload;
+      const { out, state } = await run({ site: { design: "old", leadsTo: "https://x.com/example/status/12345", leadsAfter }, payload: { ...REPOST, ...payload } });
+      assert.deepEqual([out.success, out.platformPostId, state.menus, state.commands.some((command) => command.includes("/photo/"))], [true, "12345", ["12345"], false], JSON.stringify([payload, out]));
+    }
+  },
+  "stops before the click when the approved post isn't on its page": async () => {
+    const [none, two] = [/doesn't show the approved post with a button to repost it/, /more than one repost button/];
+    for (const [site, reason, sourcePostUrl = REPOST.sourcePostUrl] of [[{ gone: true }, none], [{ gone: true, quoted: true }, none], [{ reposted: true }, none], [{ bareTime: true }, none], [{ leaves: true }, none], [{ leadsTo: "https://x.com/example/status/12345", leadsAfter: 99 }, none, "https://t.co/late"], [{ twice: true }, two]]) {
+      for (const payload of [REPOST, QUOTE]) {
+        const { out, state } = await run({ site: { design: "old", ...site }, payload: { ...payload, sourcePostUrl } });
+        assert.deepEqual([out.success, out.postSubmitted, state.menus, sends(state)], [false, undefined, [], []], JSON.stringify([site, out]));
+        assert.match(out.error, reason);
+        assert.match(out.error, /Nothing was sent\.$/);
+      }
+    }
+  },
+  "quotes on the old design, in the window that the post's button opens": async () => {
+    for (const [site, mediaPaths] of [[{}], [{}, ["/tmp/a.png"]], [{ design: "both" }], [{ keepsUrl: true }], [{ inlineBox: true, miscounts: true }, ["/tmp/a.png"]],
+      [{ quotes: ["Example", `${LONG.slice(0, 20)}…`], sourceText: LONG }], [{ quotes: ["example", `${LONG.slice(0, 60)} and more`], sourceText: LONG }], [{ quotes: ["example", "Words in another language", "12345"] }],
+      [{ sourceText: "" }], [{ sourceText: "🚀" }], [{ name: "@smith" }], [{ ownName: true }], [{ quotes: ["example", "Words in another language", "12345"], videoOf: "77" }], [{ sourceText: 'See <a href="/fan/status/77">this</a>' }], [{ sourceText: 'See <a href="/i/status/12345">this</a>' }], [{ quotes: ["example", "Read example.com/a first"], sourceText: "Read https://example.com/a first" }],
+      [{ quotes: ["example", `${FORTY} and more`], sourceText: FORTY }], [{ quotes: ["example", `${FORTY} and more`], sourceText: `${FORTY} with another end` }],
+      [{ quotes: ["example", "Read example.com and www.example.org/b… first"], sourceText: "Read https://www.Example.com and https://example.org/b/long first" }], [{ quotes: ["example", "Read https://exam… or example.com:8080/b first"], sourceText: "Read https://example.com/a or https://example.com:8080/b first" }], [{ quotes: ["example", "Read https://example.com?a=1 first"], sourceText: "Read example.com?a=1#b first" }], [{ sourceText: HINDI }], [{ sourceText: RANGE }], [TWO_WAYS], [{ quotes: ["example"], sourceText: "https://example.com/a" }]]) {
+      const { out, state } = await run({ site: { design: "old", ...site }, payload: { ...QUOTE, mediaPaths } });
+      assert.deepEqual([out.success, out.kind, sends(state)], [true, "quote", ["window-send"]], JSON.stringify([site, out]));
+      assert.deepEqual(state.posts.map(({ id, text, quoted }) => [id, text, quoted]), [[out.platformPostId, "One line", "12345"]]);
+      assert.deepEqual([out.platformUrl, state.uploads], [`https://x.com/smokeuser/status/${out.platformPostId}`, mediaPaths ? [mediaPaths] : []]);
+      if (mediaPaths) assert.equal(state.uploadedTo, "window-files");
+    }
+    for (const site of [{}, { sourceText: HINDI }, { sourceText: RANGE }, TWO_WAYS, { sourceText: "🚀" }, { quotes: ["example", `${FORTY} and more`], sourceText: FORTY }]) {
+      const { out, state } = await run({ dryRun: true, site: { design: "old", ...site }, payload: QUOTE });
+      assert.deepEqual([out.success, out.dryRun, out.kind, sends(state)], [true, true, "quote", []], JSON.stringify([site, out]));
+    }
+  },
+  "stops before the click when the window doesn't quote the approved post": async () => {
+    const wrong = /doesn't show the approved post as the one that is quoted/;
+    for (const [site, reason] of [...[
+      { quotes: ["parent", "Before it"] }, { quotes: ["example", "Another text"] }, { quotes: ["example"] }, { quotes: "none" }, { quotes: "none", sourceText: "" }, { quotes: "none", suggests: "@example", sourceText: "" }, { quotes: ["example", LONG, "11"], sourceText: LONG },
+      { quotes: ["example2"], sourceText: "" }, { quotes: ["example", LONG, "11"], videoOf: "77", sourceText: LONG }, { quotes: ["parent", "Before it"], ownName: true, account: "example" }, { quotes: ["example", "Another text"], sourceText: "🚀" }, { quotes: ["example", "Wednesday is off"], sourceText: "We" }, { quotes: ["example", "Now we can say it: yes"], sourceText: "No" },
+    ].map((site) => [site, wrong]), [{ noWindow: true }, /wait for the window of the quote/]]) {
+      for (const dryRun of [false, true]) {
+        const { out, state } = await run({ dryRun, site: { design: "old", ...site }, payload: { ...QUOTE, text: "Thanks\n@example", expectedHandle: site.account ?? "@SmokeUser" } });
+        assert.deepEqual([out.success, out.postSubmitted, sends(state)], [false, undefined, []], JSON.stringify([site, out]));
+        assert.match(out.error, reason);
+        assert.match(out.error, /Nothing was sent\.$/);
+      }
+    }
+  },
+  "stops before the click when the window doesn't show the approved post's words": async () => {
+    const [source, bold] = ["See https://example.com/aを見て", "𝗮".repeat(20)];
+    for (const site of [
+      // The names, the buttons and the settings in the window aren't the post's text.
+      ...["example", "@Example", "Jane Doe", "Post", "Everyone can reply", FORTY, `${FORTY} and more`].map((sourceText) => ({ quotes: ["example"], name: sourceText.startsWith(FORTY) ? FORTY : "Jane Doe", sourceText })),
+      { quotes: ["example"], name: FORTY.slice(1), sourceText: FORTY }, { quotes: ["example", `${FORTY.slice(1)} and more`], sourceText: FORTY.slice(1) }, { quotes: ["example", `${FORTY.slice(0, 39)} and more`], sourceText: `${FORTY} and more` },
+      ...[["Only 99.000 today", "Only 10.000 today"], ["Version 0.2.40 is out", "Version 0.2.39 is out"], ["", "4.99"], ...[".", ",", ":", "/", "-", "–", "\u2212"].map((sign) => ["Only 15 % today", `Only 1${sign}5 % today`]), ["ทุนี", "ที่นี่"], ["\u0661\u0665", "\u0661\u066b\u0665"], ["\u0661\u0665", "\u0661\u066c\u0665"], ["", "Node.js"], ["Node.js https://example.com", "Vue.js https://example.com"], ["See", source], ["New post: https://example.com/a-long-na…", "New post: we open on Monday"],
+        ["Another text…"], ["🚀…"], ["A text… of more", LONG], ["A text… https://example.com/a", LONG], ["New post: example.com/a-long-na…", "New post: we open, see https://example.com/b"], ["Read example.com.au https://example.com", "Read example.com.nz https://example.com"], [LONG.slice(0, 20), LONG], [`${bold} gold`, `${bold} silver`]].map(([text, sourceText]) => ({ quotes: ["example", text], sourceText })), { quotes: ["parent", "Before it", "12345"] },
+    ]) {
+      for (const dryRun of [false, true]) {
+        const { out, state } = await run({ dryRun, site: { design: "old", ...site }, payload: QUOTE });
+        assert.deepEqual([out.success, out.postSubmitted, sends(state)], [false, undefined, []], JSON.stringify([site, out]));
+        assert.match(out.error, /doesn't show the approved post as the one that is quoted\. Nothing was sent\.$/);
+      }
+    }
+  },
+  "stops when the button of the approved post gets no click": async () => {
+    for (const [site, reason] of [[{ menu: "none" }, /got no click/], [{ menu: "covered" }, /is covered by/], [{ menu: "timeout", watch: "lost" }, /timed out/], [{ watch: "fails" }, /couldn't prepare the click/]]) {
+      for (const payload of [REPOST, QUOTE]) {
+        const { out, state } = await run({ site: { design: "old", above: 2, ...site }, payload });
+        assert.deepEqual([out.success, out.postSubmitted, state.reposts, sends(state), state.posts], [false, undefined, 0, [], []], JSON.stringify([site, out]));
+        if (site.watch !== "lost") assert.equal(state.watch, null, "the listener is still there");
+        assert.match(out.error, reason);
+        assert.match(out.error, /Nothing was sent\.$/);
+      }
+    }
+  },
   "reposts on the old design with one click": async () => {
-    const payload = { kind: "repost", sourcePostUrl: "https://x.com/example/status/12345", text: undefined };
     const repost = async (site) => {
-      const { out, state } = await run({ site: { design: "old", ...site }, payload });
+      const { out, state } = await run({ site: { design: "old", ...site }, payload: REPOST });
       return [out.success, out.errorCode, out.postSubmitted, state.reposts, state.watch, /Nothing was sent\.$/.test(out.error)];
     };
     assert.deepEqual(await repost({}), [true, undefined, undefined, 1, null, false]);

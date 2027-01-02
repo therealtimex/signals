@@ -24,6 +24,15 @@
  * accountInUpload (from the end of the upload on), ownQuote (a newer post of the account quotes the new one), slow (the old box
  * comes late, and other readings fail until then),
  * stays (the window stays open), quoted (another article quotes the source post), twice (the source post is there twice), replyButtons.
+ * For reposts and quotes: above (so many posts stand above the source post), gone (it isn't on its page), reposted (its button takes a repost
+ * back), quotes (what the window shows of a post: its author, its text and its ID, or "none"), sourceText (the source post's own text), suggests (a name
+ * that the window suggests), inlineBox (the page of a post has a box for a reply), miscounts (the first count of the window's file field and button is 0), edited (the source post was edited), leadsTo (where a short address leads),
+ * keepsUrl (the address stays that of the source post while the window is open), leadsAfter (the short address leads there only after so many waits), name (the
+ * display name of the source post's author), bareTime (its time has no link), leaves (it goes away before it is read), menu (what comes of the click that opens the menu:
+ * "covered", "timeout", or "none": the button gets none), aboveId (the ID of the posts above), late (the source post shows after so many
+ * looks for its button), ownName (the window names the own account above its text box), videoOf (the window has a link to this post above the quoted one).
+ * happy-dom reads `:has(div[role="link"] X)` as "has such a div, or X". So these pages can't show that an article which only quotes the source post
+ * doesn't count, or how a source post is found that quotes another one. That needs a real browser.
  */
 "use strict";
 
@@ -33,10 +42,11 @@ const site = { design: "new", lang: "en", account: "smokeuser", boxes: 1, button
 const hasNew = site.design !== "old" && site.design !== "other";
 const hasOld = site.design === "old" || site.design === "both";
 const LABEL = "What's happening?";
+const SOURCE = "Source text, a long one of more than forty letters";
 const QUESTION = '<div role="dialog"><h2>Discard post?</h2><button>Discard</button></div>';
 const ADDRESS = /https?:\/\/(\S+)/g;
 const PROGRESS = '<progress aria-label="a.png: Uploading"></progress>';
-let state = { url: "https://x.com/home", html: "", clicks: [], commands: [], posts: [], loads: 0, closingLooks: 0, profileLooks: 0, looks: 0, uploadLooks: 0, watch: null, reposts: 0 };
+let state = { buttonLooks: 0, menus: [], uploads: [], url: "https://x.com/home", html: "", clicks: [], commands: [], posts: [], loads: 0, closingLooks: 0, profileLooks: 0, looks: 0, uploadLooks: 0, watch: null, reposts: 0 };
 try {
   state = JSON.parse(fs.readFileSync(process.env.FAKE_AB_STATE_FILE, "utf8"));
 } catch {
@@ -60,11 +70,12 @@ function mark(name) {
 }
 
 /** happy-dom's innerText knows no <br> and drops a text's first line break, so each one gets a space. */
-function article(handle, id, text, extra = "") {
-  const link = `<a href="/${handle}/status/${id}">${hasOld ? '<time datetime="2026-12-19">Dec 19</time>' : "1:00 AM · Dec 19, 2026"}</a>`;
+function article(handle, id, text, extra = "", repost = "retweet") {
+  const link = `<a href="/${handle}/status/${id}${site.edited && handle === "example" ? "/history" : ""}">${hasOld ? '<time datetime="2026-12-19">Dec 19</time>' : "1:00 AM · Dec 19, 2026"}</a>`;
+  const name = site.name && handle === "example" ? `<span>${site.name}</span>` : "";
   const buttons = `<button ${mark("reply")} aria-label="2 Replies. Reply" data-fake="reply-${id}">2</button>`.repeat(site.replyButtons);
-  return `<article ${mark("tweet")}><a href="/${handle}"><div dir="auto">${handle}</div></a>${text.trim() && `<div ${mark("tweetText")} dir="auto" ${site.noLang ? "" : 'lang="en"'}>${text.replaceAll("\n", "\n ").replace(/\p{Extended_Pictographic}/gu, '<img alt="$&">')}</div>`}
-    ${extra}${hasOld ? '<button data-testid="retweet" data-fake="menu">1</button>' : ""}<a href="/${handle}/status/${id}/photo/1">Photo</a>${link}<div role="group" aria-label="2 replies, 15 views">${buttons}<button aria-label="0 Likes. Like">0</button></div></article>`;
+  return `<article ${mark("tweet")}>${name}<a href="/${handle}"><div dir="auto">${handle}</div></a>${text.trim() && `<div ${mark("tweetText")} dir="auto" ${site.noLang ? "" : 'lang="en"'}>${text.replaceAll("\n", "\n ").replace(/\p{Extended_Pictographic}/gu, '<img alt="$&">')}</div>`}
+    ${extra}${hasOld ? `<button data-testid="${repost}" data-fake="menu"><span>1</span></button>` : ""}<a href="/${handle}/status/${id}/photo/1">Photo</a>${site.bareTime && handle === "example" ? link.replace(/<time.*<\/time>/, "Link") + "<time>Dec 19</time>" : link}<div role="group" aria-label="2 replies, 15 views">${buttons}<button aria-label="0 Likes. Like">0</button></div></article>`;
 }
 
 /** A text as a profile shows it. */
@@ -93,10 +104,10 @@ function composer(where, name, label) {
     ${`<button ${mark("tweetButton")} data-fake="${where}-send" ${off}><span>${name}</span></button>`.repeat(isWindow ? site.buttons : 1)}`;
 }
 
-function inWindow(name, label) {
+function inWindow(name, label, quoted = "") {
   if (site.noWindow) return "";
   const question = site.question === true ? QUESTION : "";
-  return `${question}<div role="dialog"><button aria-label="Close">x</button>${site.counter ? '<progress aria-label="12 of 280 characters"></progress>' : ""}${composer("window", name, label)}</div>`;
+  return `${question}<div role="dialog"><button aria-label="Close">x</button>${site.ownName ? `<span>@${site.account}</span>` : ""}${site.counter ? '<progress aria-label="12 of 280 characters"></progress>' : ""}${composer("window", name, label)}${quoted}</div>`;
 }
 
 function page() {
@@ -110,12 +121,12 @@ function page() {
   const nav = isCompose && site.noAccountLater ? "" : `<a ${mark("AppTabBar_Profile_Link")} aria-label="${label}" href="/${account}">P</a>`;
   const other = site.secondAccount ? `<a aria-label="Profile" href="/${site.secondAccount}">P</a>` : "";
   const start = `<nav ${mark("primaryColumn")} ${isCompose ? 'aria-hidden="true" inert' : ""}>${nav}${other}<button aria-label="Account menu">A</button></nav>`;
-  const [, id] = /\/status\/(\d+)/.exec(state.url) || [];
+  const [, id] = /\/status(?:es)?\/(\d+)/i.exec(state.url) || [];
   if (isCompose) return `${start}<main>${hasOld && site.design !== "both" ? "" : composer("page", "Post", LABEL)}</main>${inWindow("Post", site.lang === "en" ? LABEL : "Quoi de neuf ?")}`;
   const quoteOf = (handle, quotedId, text) =>
-    `<div role="link"><article> <div dir="auto" lang="en">${text}</div> </article><a href="/${handle}/status/${quotedId}">Dec 19</a></div>`;
+    `<div role="link"><article> <div dir="auto" lang="en">${text}</div> </article><a href="/${handle}/status/${quotedId}">${hasOld ? "<time>Dec 19</time>" : "Dec 19"}</a></div>`;
   if (id) {
-    return `${start}<main>${article("parent", "11", "Before it")}${article("example", id, "Source text").repeat(site.twice ? 2 : 1)}
+    return `${start}<main>${site.inlineBox ? composer("page", "Reply", LABEL) : ""}${article("parent", site.aboveId ?? "11", "Before it").repeat(site.above ?? 1)}${site.gone || state.buttonLooks < site.late ? "" : article("example", id, site.sourceText ?? SOURCE, "", site.reposted ? "unretweet" : "retweet").repeat(site.twice ? 2 : 1)}
       ${article("someone", "12", "An answer")}${site.quoted ? article("fan", "13", "Look at this", quoteOf("example", id, "Source text")) : ""}</main>`;
   }
   const sent = site.hidden || (site.secondLoad && state.loads < 2) ? [] : state.posts;
@@ -127,11 +138,17 @@ function page() {
 
 // These need no page, and loading the DOM takes longer than all the rest.
 if (cmd === "wait" && Number(sub) >= 2000 && state.posts.length && !state.loads) state.hadTime = true;
+if (cmd === "wait" && state.url.includes("t.co/") && ++state.leadWaits === site.leadsAfter) {
+  state.url = site.leadsTo;
+  state.html = page();
+}
 if (["connect", "wait"].includes(cmd)) done();
 if (cmd === "tab") done(sub === "list" ? JSON.stringify({ data: { tabs: [{ tabId: "t1", title: "X", url: state.url }] } }) : "");
 if (cmd === "get" && sub === "url") done(state.url);
 if (cmd === "open") {
-  state.url = sub;
+  if (sub.includes("/compose/")) state.isWindowOpened = true;
+  state.url = site.leadsTo && !site.leadsAfter && sub.includes("t.co/") ? site.leadsTo : sub;
+  state.leadWaits = 0;
   if (state.posts.length) state.loads += 1;
   state.profileLooks = 0;
   if (state.watch) state.isWatchLeft = true;
@@ -187,7 +204,15 @@ switch (cmd) {
     done(String(Boolean(document.querySelector(more[0]))));
     break;
   case "get":
+    if (site.miscounts && sub === "count" && /^\[role="dialog"\] \S+$/.test(more[0].replace("input[", "[")) && /fileInput|tweetButton/.test(more[0]) && !state.miscounted?.includes(more[0])) {
+      state.miscounted = [...(state.miscounted ?? []), more[0]];
+      done("0");
+    }
     if (sub === "count" && site.slow && more[0].includes("tweetTextarea_0") && ++state.looks < 6) done("0");
+    if (sub === "count" && site.late && more[0].includes('"retweet"')) {
+      state.buttonLooks += 1;
+      document.body.innerHTML = state.html = page();
+    }
     if (sub === "count") done(String(document.querySelectorAll(more[0]).length));
     done(find(more[0]).getAttribute(more[1]) ?? "");
     break;
@@ -202,21 +227,34 @@ switch (cmd) {
     }
     state.uploadLooks = 0;
     state.uploadedTo = find(sub).getAttribute("data-fake");
+    state.uploads.push(more);
     keep();
     done();
     break;
   }
   case "click": {
     const element = find(sub);
+    const isMenu = element.getAttribute("data-fake") === "menu";
     const action = element.getAttribute("data-fake");
     if (action?.endsWith("-send") && site.click === "covered") done("Element is covered by <div>", 1);
     if (action?.endsWith("-send") && site.click === "unanswered") done("timed out waiting for response", 1);
+    if (isMenu && site.menu === "covered") done("Element is covered by <div>", 1);
+    // As X does, the page listens on its root, and the browser clicks on what is inside the button.
+    const press = (button) => button.firstElementChild.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true, composed: true }));
+    if (isMenu && site.menu !== "none") press(element);
+    if (isMenu) keepWatch(state.watch?.js);
     state.clicks.push(action);
     if (action?.endsWith("-box")) focus(element, false);
     if (action?.startsWith("reply-")) document.body.insertAdjacentHTML("beforeend", inWindow("Reply", "Post your reply"));
-    if (action === "menu") document.body.insertAdjacentHTML("beforeend", '<div role="menu"><button data-testid="retweetConfirm" data-fake="repost-send"><span>Repost</span></button></div>');
-    // As X does, the page listens on its root, and the browser clicks on what is inside the button.
-    const press = (button) => button.firstElementChild.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true, composed: true }));
+    if (action === "menu") state.menus.push(/\/status\/(\d+)/.exec(Array.from(element.closest("article").querySelectorAll('a[href*="/status/"]')).find((link) => link.querySelector("time") && !link.closest('[role="link"]')).getAttribute("href"))[1]);
+    if (action === "menu") document.body.insertAdjacentHTML("beforeend", '<div role="menu"><button data-testid="retweetConfirm" data-fake="repost-send"><span>Repost</span></button><a data-testid="quoteTweet" data-fake="quote">Quote</a></div>');
+    if (action === "quote") {
+      const [author, text, quotedId] = site.quotes === "none" ? [] : site.quotes ?? ["example", site.sourceText ?? SOURCE];
+      const own = text ? `<div data-testid="tweetText">${text}</div>` : "";
+      if (!site.keepsUrl) state.url = "https://x.com/compose/post";
+      document.querySelector('[role="menu"]').remove();
+      document.body.insertAdjacentHTML("beforeend", inWindow("Post", LABEL, author ? `${site.videoOf ? `<a href="/fan/status/${site.videoOf}">From Fan</a>` : ""}<div role="link">${site.name ? `<span>${site.name}</span>` : author}<span>@${author}</span>${own}${quotedId ? `<a href="/${author}/status/${quotedId}">Dec 19</a>` : ""}</div>` : site.suggests ? `<div role="listbox"><div role="option"><span>${site.suggests}</span></div></div>` : "").replace(/<\/div>$/, "<button>Everyone can reply</button></div>"));
+    }
     const isOn = action?.endsWith("-send") && !element.disabled && element.getAttribute("aria-disabled") !== "true";
     document.body.addEventListener("click", ({ target }) => {
       if (action === "repost-send") {
@@ -226,7 +264,7 @@ switch (cmd) {
       const box = target.closest('[role="dialog"], main').querySelector('[data-fake$="-box"]');
       const text = box.value ?? Array.from(box.children, (line) => line.textContent).join("\n");
       const id = String((BigInt(Date.now() + 600_000 - 1288834974657) << 22n) + BigInt(state.posts.length));
-      state.posts.push({ id, text, isUploading: Boolean(document.querySelector('[data-fake="window-media"] progress')) || (site.upload === "late" && state.uploadLooks < 9), shown: shownText(text) });
+      state.posts.push({ id, text, quoted: state.clicks.includes("quote") && !state.isWindowOpened ? state.menus.at(-1) : undefined, isUploading: Boolean(document.querySelector('[data-fake="window-media"] progress')) || (site.upload === "late" && state.uploadLooks < 9), shown: shownText(text) });
       if (!site.stays && !site.closesLate) document.querySelector('[role="dialog"]').remove();
     });
     if (isOn) {
@@ -238,6 +276,7 @@ switch (cmd) {
       keepWatch(state.watch?.js);
     }
     keep();
+    if (isMenu && site.menu === "timeout") done("timed out waiting for response", 1);
     if (action?.endsWith("-send") && site.click === "answered") done("Element is covered by <div>", 1);
     if (action?.endsWith("-send") && site.click === "timeout") done("timed out waiting for response", 1);
     if (action?.endsWith("-send") && site.click === "gone") done(`✗ Element not found: ${sub}. Verify the selector, role, or name is correct.`, 1);
@@ -263,6 +302,7 @@ switch (cmd) {
     if (site.lateProfile && state.posts.length && sub.includes("ownedCandidates") && (++state.profileLooks < 3 || site.lateProfile === "never")) done('"[]"');
     if (site.watch === "fails" && sub.includes("function watchClicks")) done("✗ Execution context was destroyed", 1);
     if (site.watch === "lost" && sub.includes("function endWatch")) done("✗ Execution context was destroyed", 1);
+    if (site.leaves && sub.includes("function readApproved")) document.querySelectorAll("article").forEach((each) => each.remove());
     let value;
     try {
       value = inPage(sub);

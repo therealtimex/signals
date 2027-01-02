@@ -48,7 +48,7 @@ const SHOWN_CHARACTERS = 80;
 const RELOAD_PROFILE_MS = 10_000;
 
 let activeComposeScope = null;
-/** From the beginning of the work in the window for a new post, or from the click that reposts. */
+/** From the beginning of the work in the window for a new post, or of a repost or a quote. */
 let isWriting = false;
 /** From the click that sends on, unless the button got none. */
 let postMayBeOut = false;
@@ -1099,11 +1099,12 @@ function send(selector, context) {
 }
 
 /** The last checks, and then the only click that sends the post. */
-function submitCompose(payload, handle, context) {
+function submitCompose(payload, handle, context, assertLast = () => {}) {
   // These can wait long for an upload, so the account comes last.
   assertAllComposeSlotsReadyToSubmit(payload);
   waitForSelector(activeComposeScope.tweetButton, `wait for ${context}`);
   assertStillSameAccount(handle);
+  assertLast();
   send(preferFirst(activeComposeScope.tweetButton), `click ${context}`);
   if (activeComposeScope.mode === "new") onNewDesign.waitUntilClosed(NEW_POST);
 }
@@ -1206,10 +1207,10 @@ function uploadMedia(paths, scope) {
   sleep(1000);
 }
 
-function fillCompose(payload) {
+function fillCompose(payload, opened) {
   const threadTexts = normalizeThreadTexts(payload);
   logPhase(`fillCompose threadSlots=${threadTexts.length}`);
-  activeComposeScope = resolveComposeScope();
+  activeComposeScope = opened ?? resolveComposeScope();
   const scope = activeComposeScope;
   if (scope.mode === "new") {
     fillNewDesign(payload);
@@ -1287,14 +1288,95 @@ function waitForVerifiedPost(expectedText, handle, baseline, timeoutMs) {
   };
 }
 
+const NOT_SHOWN = { message: "X's page doesn't show the approved post with a button to repost it.", errorCode: "timeout" };
+
+/** The approved post's ID and its repost button. Its page can show other posts above and below it, also one that quotes it. */
+function waitForRepostButton(sourceUrl) {
+  const readId = (address) => /\/status(?:es)?\/(\d+)/i.exec(address)?.[1];
+  const deadline = Date.now() + COMPOSE_WAIT_TIMEOUT_MS;
+  let [sourceId, button, count] = [undefined, "", 0];
+  while (!count && Date.now() < deadline) {
+    // A short address leads to the one with the ID, and that can take a while.
+    sourceId = readId(sourceUrl) ?? readId(abUrl());
+    // The address of an edited post can lead to its history.
+    const link = `:is(a[href$="/status/${sourceId}"], a[href$="/status/${sourceId}/history"])`;
+    button = `article[data-testid="tweet"]:has(${link} time):not(:has(div[role="link"] ${link})) [data-testid="retweet"]`;
+    count = sourceId ? abCount(button) : 0;
+    if (!count) sleep(300);
+  }
+  if (count === 1) return { button, sourceId };
+  throw count ? { message: "X's page shows more than one repost button for the approved post.", errorCode: "unknown" } : NOT_SHOWN;
+}
+
+/** Calls a function in the page. */
+function askPage(pageFunction, input) {
+  return parseEvalJsonValue(requireAb(["eval", `(${pageFunction})(${JSON.stringify(input)})`], "read X's page").stdout);
+}
+
+/** In the page: the text of the post that this button belongs to, and its author's names: the one in its address, and the first one shown with "@". */
+function readApproved({ button, sourceId }) {
+  const article = document.querySelector(button)?.closest("article");
+  // A text can have a link with the same ID.
+  const link = article?.querySelector(`a[href*="/status/${sourceId}"]:has(time)`);
+  if (!link) return null;
+  const text = Array.from(article.querySelectorAll('[data-testid="tweetText"]')).find((node) => !node.closest('div[role="link"]'));
+  const name = Array.from(article.querySelectorAll("*")).find((node) => !node.children.length && /^@\w+$/.test(node.textContent.trim()));
+  const names = [/([^/]+)\/status\//.exec(link.getAttribute("href"))?.[1], name?.textContent.trim().slice(1)].filter(Boolean);
+  return { names, text: text ? text.textContent : "" };
+}
+
+/** In the page: what the window shows of a post. The text box, suggestions of names and the own name above the box don't count. */
+function readQuoteWindow() {
+  const shown = document.querySelector('[role="dialog"]').cloneNode(true);
+  const isBox = '[data-testid^="tweetTextarea_"]';
+  const parts = Array.from(shown.querySelectorAll("*"));
+  const below = parts.slice(parts.findIndex((node) => node.matches(isBox)) + 1);
+  shown.querySelectorAll(`${isBox}, [role="listbox"]`).forEach((part) => part.remove());
+  const name = below.find((node) => shown.contains(node) && !node.children.length && /^@\w+$/.test(node.textContent.trim()));
+  // A link in the text isn't the post's own address.
+  const links = Array.from(shown.querySelectorAll('a[href*="/status/"]')).filter((link) => !link.closest('[data-testid="tweetText"]'));
+  const text = shown.querySelector('[data-testid="tweetText"]');
+  return {
+    author: name ? name.textContent.trim().slice(1) : "",
+    ids: links.map((link) => /\/status\/(\d+)|$/.exec(link.getAttribute("href"))[1]),
+    text: text ? text.textContent : "",
+  };
+}
+
+/** The window has to name the author of the approved post and, if the post has words, to show its address or at least how they begin. */
+function assertQuotesApproved(approved, sourceId) {
+  const shown = askPage(readQuoteWindow);
+  // X can show an address in another way there, without "https://" too, or leave it out. Any other word with a dot is compared.
+  const address = /https?:\/\/(?:www\.)?([\w.-]*)[!-~]*…?/g;
+  const texts = [approved.text, shown.text].map((text) => text.toLowerCase());
+  const sites = texts.flatMap((text) => Array.from(text.matchAll(address), ([, site]) => site.replace(/\.+$/, "")));
+  const isSite = (word) => sites.some((site) => word.startsWith(site) && /^(?:[/?#:]|$)/.test(word.slice(site.length)));
+  const [ownText, shownText] = texts.map((text) => text.replace(address, "|").replace(/[\w-]+(?:\.[\w-]+)+(?:(?:[/?#]|:\d)[!-~]*…?)?/g, (word) => (isSite(word.replace(/^www\./, "")) ? "|" : word)));
+  // Letters count with their accents and vowel marks, and of the signs only some between digits, such as "." and "-".
+  const [own, there] = [ownText, shownText].map((text) => text.normalize("NFC").replace(/[\uFE0E\uFE0F\u20E3]|(?!(?<=\p{N})[.,:/\u066B\u066C\u2010-\u2015\u2212-]\p{N})[^\p{L}\p{M}\p{N}]/gu, ""));
+  const isCut = there !== "" && /…\s*$/.test(shownText) && own.startsWith(there);
+  const beginning = /^.{40}/u.exec(own)?.[0];
+  const isLong = Boolean(beginning) && there.startsWith(beginning);
+  const isSame = there === own || isCut || isLong;
+  if (approved.names.some((name) => name.toLowerCase() === shown.author.toLowerCase()) && (shown.ids.length ? shown.ids.includes(sourceId) : isSame)) return;
+  throw { message: "X's window doesn't show the approved post as the one that is quoted.", errorCode: "compose_invalid" };
+}
+
 function runRepostOrQuote({ payload, kind, handle, dryRun }) {
   if (isNewDesign()) stopNotSupported(kind === "quote" ? "quote a post" : "repost");
   const sourceUrl = resolvePayloadSourceUrl(payload);
-  requireAb(["open", sourceUrl], "open source post");
+  isWriting = true;
+  // The profile comes first, because the window with the text has to stay open.
+  const baseline = kind === "quote" && !dryRun ? captureProfileStatusBaseline(handle) : null;
+  // What can follow the ID, such as /photo/1, shows more than the post.
+  requireAb(["open", sourceUrl.replace(/(\/status(?:es)?\/\d+).*$/i, "$1")], "open source post");
   sleep(2000);
-  waitForSelector('[data-testid="retweet"]', "wait for repost button on source post");
-  requireAb(["click", '[data-testid="retweet"]'], "open repost menu");
-  sleep(500);
+  const { button, sourceId } = waitForRepostButton(sourceUrl);
+  const approved = askPage(readApproved, { button, sourceId });
+  if (!approved) throw NOT_SHOWN;
+  const opened = sending.click(button);
+  // When the page doesn't say the count, the browser's answer has to be enough.
+  if (!opened.isClicked || opened.count === 0) throw { message: `open repost menu: ${opened.isClicked ? "the approved post's button got no click." : opened.message}`, errorCode: "unknown" };
 
   if (kind === "repost") {
     waitForSelector('[data-testid="retweetConfirm"]', "wait for repost confirm");
@@ -1310,12 +1392,11 @@ function runRepostOrQuote({ payload, kind, handle, dryRun }) {
     }
     const { isClicked, message } = send('[data-testid="retweetConfirm"]', "confirm repost");
     if (!isClicked) throw { message: `confirm repost: ${message}` };
-    const postId = extractStatusIdFromHref(sourceUrl);
     emit({
       success: true,
       handle,
       kind,
-      platformPostId: postId ?? undefined,
+      platformPostId: sourceId,
       platformUrl: sourceUrl,
     });
     return;
@@ -1324,11 +1405,13 @@ function runRepostOrQuote({ payload, kind, handle, dryRun }) {
   waitForSelector('[data-testid="quoteTweet"]', "wait for quote option");
   requireAb(["click", '[data-testid="quoteTweet"]'], "open quote compose");
   sleep(1000);
-  isWriting = true;
-  activeComposeScope = resolveComposeScope();
-  fillCompose({ ...payload, threadTexts: [] });
+  // Only this window quotes the post. One that the script opens by its address is for a new post.
+  waitForSelector(X_SELECTORS.composeTweetTextarea(0), "wait for the window of the quote");
+  const { composeTweetButton: tweetButton, composeFileInput: fileInput, attachments } = X_SELECTORS;
+  fillCompose({ ...payload, threadTexts: [] }, { ...buildComposeScope("modal"), tweetButton, fileInput, attachments });
 
   if (dryRun) {
+    assertQuotesApproved(approved, sourceId);
     emit({
       success: true,
       dryRun: true,
@@ -1339,8 +1422,7 @@ function runRepostOrQuote({ payload, kind, handle, dryRun }) {
     return;
   }
 
-  const baseline = captureProfileStatusBaseline(handle);
-  submitCompose(payload, handle, "quote tweet button");
+  submitCompose(payload, handle, "quote tweet button", () => assertQuotesApproved(approved, sourceId));
 
   const result = waitForVerifiedPost(payload.text, handle, baseline);
   emit(result.success ? { ...result, handle, kind: "quote" } : result);

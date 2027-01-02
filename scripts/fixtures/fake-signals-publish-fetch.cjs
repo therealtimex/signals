@@ -72,6 +72,7 @@ global.fetch = async (input, init) => {
           text: payload.text,
           threadTexts: payload.threadTexts,
           sourcePostUrl: payload.sourcePostUrl,
+          sourcePostId: payload.sourcePostId,
           sourcePost: payload.sourcePost,
           platforms: ["x", "facebook", "linkedin"],
           mediaAssetIds,

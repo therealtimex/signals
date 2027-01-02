@@ -63,7 +63,7 @@ function clickOnce({ runAb, sleep }) {
   };
 
   return {
-    /** `isClicked` is false only when the button got no click, so nothing was sent. */
+    /** `isClicked` is false only when the button got no click, so nothing was sent. `count` is null or missing when the page didn't say it. */
     click(css) {
       if (ask(watchClicks, { css, limit: WATCH_MS }) !== true) {
         release();
@@ -75,7 +75,7 @@ function clickOnce({ runAb, sleep }) {
       if (!isRefused) giveTime();
       const count = release();
       if (isRefused && count !== 0) giveTime();
-      return { isClicked: answer.ok || count > 0 ? true : isRefused && count === 0 ? false : null, message: answer.combined || "agent-browser command failed" };
+      return { count, isClicked: answer.ok || count > 0 ? true : isRefused && count === 0 ? false : null, message: answer.combined || "agent-browser command failed" };
     },
   };
 }
