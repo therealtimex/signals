@@ -57,7 +57,7 @@ describe.each(KINDS)("a channel of the kind %s", (kind) => {
     ["https://t.me/robin%202019-2024", "2019-2024"],
     ["https://t.me/robin 2019-2024", "2019-2024"],
     ["https://t.me/ 2019-2024", "2019-2024"],
-    ["https://zalo.me/12345 2019-2024", "2019-2024"],
+    ["https://zalo.me/12345678 2019-2024", "2019-2024"],
     ["https://wa.me/p/12345678", "12345678"],
   ])("with %s has no phone number", (value, digits) => {
     const id = withChannel(kind, value);
